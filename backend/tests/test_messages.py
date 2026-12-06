@@ -34,7 +34,9 @@ def test_agent_header_marks_presence(client):
 
 def test_edit_own_message_and_delete_any_message(client):
     """Desde los chats se editan mensajes propios y se elimina cualquier mensaje."""
-    task = client.post("/api/tasks", json={"project_id": "alpha", "title": "Editar conversación"}).json()
+    task = client.post("/api/tasks", json={
+        "project_id": "alpha", "title": "Editar conversación", "agent": "OpenCode",
+    }).json()
     mine = client.post("/api/messages", json={
         "body": "Texto original", "recipient": "OpenCode", "task_id": task["id"],
     }).json()
@@ -63,6 +65,14 @@ def test_edit_own_message_and_delete_any_message(client):
     assert retargeted.json()["recipient"] == "Antigravity"
     assert retargeted.json()["read_at"] is None
     assert retargeted.json()["read_by"] is None
+    assert client.get(f"/api/tasks/{task['id']}").json()["agent"] == "Antigravity"
+
+    broadcast = client.patch(f"/api/messages/{mine['id']}", json={
+        "body": "Texto corregido",
+        "recipient": "*",
+    })
+    assert broadcast.status_code == 200
+    assert client.get(f"/api/tasks/{task['id']}").json()["agent"] == ""
 
     # La restricción de edición se aplica en el backend, no solo ocultando botones.
     assert client.patch(f"/api/messages/{answer['id']}", json={"body": "Manipulado"}).status_code == 403
