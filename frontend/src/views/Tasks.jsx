@@ -586,7 +586,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
     ['files', L('Archivos', 'Files'), files.length],
     ['commits', 'Commits', commitsData ? (commitsData.commits?.length ?? 0) : ''],
     ['tests', 'Tests', t?.tests.length ?? ''],
-    ['chat', L('Conversación', 'Chat'), unread ? L(`${unread} nuevo${unread > 1 ? 's' : ''}`, `${unread} new`) : (t?.messages.length || '')],
+    ['chat', L('Conversación', 'Chat'), unread ? L(`${unread} nuevo${unread > 1 ? 's' : ''}`, `${unread} new`) : ''],
     ['activity', L('Actividad', 'Activity'), t?.logs.length ?? ''],
   ]
 
