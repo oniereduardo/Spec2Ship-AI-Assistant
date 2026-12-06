@@ -24,7 +24,7 @@ if [[ ! -x .venv/bin/uvicorn ]]; then
     echo "✗ Hace falta Python 3.11 o superior para crear el entorno virtual." >&2
     exit 1
   fi
-  echo "→ Creando entorno Python con $PY…"
+  echo "→ Creando entorno Python con ${PY}…"
   "$PY" -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q -r requirements.txt
 fi
 if port_in_use "$ORCH_PORT"; then
