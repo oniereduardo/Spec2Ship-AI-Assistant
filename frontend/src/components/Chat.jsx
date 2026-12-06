@@ -340,8 +340,8 @@ export default function Chat({
   const toast = useToast();
   const confirm = useConfirm();
   const [editingId, setEditingId] = useState(null);
-  const [editText, setEditText] = useState("");
   const [messageBusy, setMessageBusy] = useState("");
+  const composerBeforeEdit = useRef(null);
   // Borrador persistente: la clave es por proyecto y por tarea (draftId) si se
   // proporciona, de modo que cada conversación conserva su propio borrador.
   const draftKey = useMemo(
@@ -377,6 +377,7 @@ export default function Chat({
   }, [draftKey]);
   const savedKeyRef = useRef(draftKey);
   useEffect(() => {
+    if (editingId !== null) return;
     try {
       if (savedKeyRef.current !== draftKey) {
         savedKeyRef.current = draftKey;
@@ -384,7 +385,7 @@ export default function Chat({
       }
       localStorage.setItem(draftKey, text);
     } catch { /* */ }
-  }, [text, draftKey]);
+  }, [text, draftKey, editingId]);
   const [attachments, setAttachments] = useState([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [artQuery, setArtQuery] = useState("");
@@ -392,10 +393,24 @@ export default function Chat({
   const { data: allArtifacts } = useData("/api/artifacts", ["artifact"]);
   const end = useRef(null);
   const listRef = useRef(null);
+  const composerRef = useRef(null);
   useEffect(() => {
     setTo(defaultRecipient);
+    const draft = composerBeforeEdit.current;
+    if (draft) {
+      composerBeforeEdit.current = null;
+      if (draft.key === draftKey) {
+        setText(draft.text);
+        setAttachments(draft.attachments);
+      } else {
+        setAttachments([]);
+      }
+    }
     setEditingId(null);
-  }, [defaultRecipient, draftId]);
+  }, [defaultRecipient, draftKey]);
+  useEffect(() => {
+    if (editingId !== null) composerRef.current?.focus();
+  }, [editingId]);
 
   useEffect(() => {
     if (!pickerOpen) return undefined;
@@ -479,25 +494,47 @@ export default function Chat({
   }, [messages?.length, fill, defaultRecipient]);
 
   const beginEdit = (m) => {
+    const parsed = parseMessageBody(m.body);
+    composerBeforeEdit.current = { text, attachments, key: draftKey };
     setEditingId(m.id);
-    setEditText(parseMessageBody(m.body).text);
+    setText(parsed.text);
+    setAttachments(parsed.attachments.map((att) => ({
+      ...att,
+      project_id: projectId || "general",
+      type: "doc",
+    })));
+    setPickerOpen(false);
   };
 
-  const saveEdit = async (m) => {
+  const cancelEdit = () => {
+    const draft = composerBeforeEdit.current;
+    composerBeforeEdit.current = null;
+    setEditingId(null);
+    if (draft) {
+      setText(draft.text);
+      setAttachments(draft.attachments);
+    }
+  };
+
+  const saveEdit = async () => {
+    const m = (messages ?? []).find((message) => message.id === editingId);
     if (!onEdit || messageBusy) return;
-    const parsed = parseMessageBody(m.body);
-    const body = [editText.trim(), ...parsed.attachments.map(attachmentLine)]
+    if (!m) {
+      cancelEdit();
+      return;
+    }
+    const body = [text.trim(), ...attachments.map(attachmentLine)]
       .filter(Boolean)
       .join("\n");
     if (!body) return;
     if (body === String(m.body || "").trim()) {
-      setEditingId(null);
+      cancelEdit();
       return;
     }
     setMessageBusy(`edit:${m.id}`);
     try {
       await onEdit(m.id, body);
-      setEditingId(null);
+      cancelEdit();
       toast(L("Mensaje actualizado", "Message updated"));
     } catch (e) {
       toast(L("No se pudo editar el mensaje", "Could not edit message"), e.message, true);
@@ -536,6 +573,10 @@ export default function Chat({
   };
 
   const send = async () => {
+    if (editingId !== null) {
+      await saveEdit();
+      return;
+    }
     if ((!text.trim() && attachments.length === 0) || busy) return;
     setBusy(true);
     stick.current = true; // al enviar, ve a tu mensaje y a la respuesta
@@ -551,13 +592,14 @@ export default function Chat({
     }
   };
 
+  const visibleMessages = (messages ?? []).filter((m) => m.id !== editingId);
   const pending = (messages ?? []).filter(
     (m) =>
       m.sender === "Usuario" &&
       !m.read_at &&
       (to === "*" || m.recipient === to),
   ).length;
-  const effectiveSubmit = submitLabel ?? L("Enviar", "Send");
+  const effectiveSubmit = editingId !== null ? L("Actualizar", "Update") : submitLabel ?? L("Enviar", "Send");
   const effectivePlaceholder =
     placeholder ??
     L(
@@ -584,7 +626,7 @@ export default function Chat({
           : { display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }
       }
     >
-      {!messages?.length && (
+      {!visibleMessages.length && editingId === null && (
         <div
           style={{
             padding: compact ? 10 : 24,
@@ -598,11 +640,10 @@ export default function Chat({
           {emptyText}
         </div>
       )}
-      {(messages ?? []).map((m) => {
+      {visibleMessages.map((m) => {
         const mine = m.sender === "Usuario";
         const k = KIND[m.kind] ?? KIND.comment;
         const parsed = parseMessageBody(m.body);
-        const editing = editingId === m.id;
         return (
           <div
             key={m.id}
@@ -710,14 +751,14 @@ export default function Chat({
                     {L("● nuevo", "● new")}
                   </span>
                 )}
-                {!editing && ((mine && onEdit) || onDelete) && (
+                {((mine && onEdit) || onDelete) && (
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 2, marginLeft: 2 }}>
                     {mine && onEdit && (
                       <button
                         type="button"
                         className="hv"
                         onClick={() => beginEdit(m)}
-                        disabled={!!messageBusy}
+                        disabled={!!messageBusy || busy || editingId !== null}
                         aria-label={L("Editar mensaje", "Edit message")}
                         title={L("Editar mensaje", "Edit message")}
                         style={{ width: 22, height: 22, padding: 0, display: "grid", placeItems: "center", color: "var(--muted)" }}
@@ -741,135 +782,57 @@ export default function Chat({
                   </span>
                 )}
               </div>
-              {editing ? (
-                <div
-                  style={{
-                    width: "min(440px, 100%)",
-                    maxWidth: "100%",
-                    padding: 8,
-                    borderRadius: 9,
-                    border: "1px solid var(--acc)",
-                    background: "var(--bg)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                    boxSizing: "border-box",
-                  }}
-                >
-                  <textarea
-                    autoFocus
-                    value={editText}
-                    onChange={(e) => setEditText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setEditingId(null);
-                      } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                        e.preventDefault();
-                        saveEdit(m);
-                      }
-                    }}
-                    rows={4}
-                    aria-label={L("Editar mensaje", "Edit message")}
-                    style={{
-                      width: "100%",
-                      minHeight: 88,
-                      maxHeight: 240,
-                      resize: "vertical",
-                      padding: "7px 9px",
-                      borderRadius: 6,
-                      border: "1px solid var(--line)",
-                      background: "var(--card)",
-                      lineHeight: 1.5,
-                      boxSizing: "border-box",
-                    }}
-                  />
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 7, flexWrap: "wrap" }}>
-                    {parsed.attachments.length > 0 && (
-                      <span className="mono" style={{ marginRight: "auto", fontSize: 10.5, color: "var(--muted)" }}>
-                        {L(
-                          `${parsed.attachments.length} adjunto${parsed.attachments.length === 1 ? " conservado" : "s conservados"}`,
-                          `${parsed.attachments.length} attachment${parsed.attachments.length === 1 ? " kept" : "s kept"}`,
-                        )}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      className="hv"
-                      onClick={() => setEditingId(null)}
-                      disabled={messageBusy === `edit:${m.id}`}
-                      style={{ padding: "4px 9px", borderRadius: 6, border: "1px solid var(--line)", fontSize: 11.5 }}
-                    >
-                      {L("Cancelar", "Cancel")}
-                    </button>
-                    <Btn
-                      primary
-                      type="button"
-                      onClick={() => saveEdit(m)}
-                      disabled={!editText.trim() && parsed.attachments.length === 0}
-                      loading={messageBusy === `edit:${m.id}`}
-                      style={{ padding: "4px 10px", borderRadius: 6, fontSize: 11.5 }}
-                    >
-                      {L("Guardar", "Save")}
-                    </Btn>
+              <div
+                style={{
+                  padding: "8px 11px",
+                  borderRadius: mine ? "10px 2px 10px 10px" : "2px 10px 10px 10px",
+                  background: mine ? "rgba(124,124,240,.14)" : "var(--elev)",
+                  border: "1px solid var(--line)",
+                  whiteSpace: "pre-wrap",
+                  lineHeight: 1.5,
+                  overflowWrap: "anywhere",
+                  maxWidth: "100%",
+                  minWidth: 0,
+                  boxSizing: "border-box",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: parsed.attachments.length ? 8 : 0,
+                }}
+              >
+                {parsed.text && <span>{parsed.text}</span>}
+                {parsed.attachments.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0, maxWidth: "100%" }}>
+                    {parsed.attachments.map((att) => (
+                      <button
+                        key={att.ref}
+                        type="button"
+                        className="hv"
+                        onClick={() => onOpenArtifact?.(att.ref)}
+                        disabled={!onOpenArtifact}
+                        title={L("Abrir artefacto", "Open artifact")}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          padding: "4px 9px",
+                          borderRadius: 7,
+                          border: `1px solid ${tint("#7C7CF0", 0.4)}`,
+                          background: "var(--card)",
+                          fontSize: 11.5,
+                          color: "var(--fg)",
+                          cursor: onOpenArtifact ? "pointer" : "default",
+                          maxWidth: "100%",
+                          minWidth: 0,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        <Icon name="doc" size={12} stroke={2} style={{ color: "var(--acc)", flex: "none" }} />
+                        <span className="trunc" style={{ fontWeight: 500, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{att.title}</span>
+                      </button>
+                    ))}
                   </div>
-                </div>
-              ) : (
-                  <div
-                    style={{
-                      padding: "8px 11px",
-                      borderRadius: mine
-                        ? "10px 2px 10px 10px"
-                        : "2px 10px 10px 10px",
-                      background: mine ? "rgba(124,124,240,.14)" : "var(--elev)",
-                      border: "1px solid var(--line)",
-                      whiteSpace: "pre-wrap",
-                      lineHeight: 1.5,
-                      overflowWrap: "anywhere",
-                      maxWidth: "100%",
-                      minWidth: 0,
-                      boxSizing: "border-box",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: parsed.attachments.length ? 8 : 0,
-                    }}
-                  >
-                    {parsed.text && <span>{parsed.text}</span>}
-                    {parsed.attachments.length > 0 && (
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0, maxWidth: "100%" }}>
-                        {parsed.attachments.map((att) => (
-                          <button
-                            key={att.ref}
-                            type="button"
-                            className="hv"
-                            onClick={() => onOpenArtifact?.(att.ref)}
-                            disabled={!onOpenArtifact}
-                            title={L("Abrir artefacto", "Open artifact")}
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 6,
-                              padding: "4px 9px",
-                              borderRadius: 7,
-                              border: `1px solid ${tint("#7C7CF0", 0.4)}`,
-                              background: "var(--card)",
-                              fontSize: 11.5,
-                              color: "var(--fg)",
-                              cursor: onOpenArtifact ? "pointer" : "default",
-                              maxWidth: "100%",
-                              minWidth: 0,
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            <Icon name="doc" size={12} stroke={2} style={{ color: "var(--acc)", flex: "none" }} />
-                            <span className="trunc" style={{ fontWeight: 500, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{att.title}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
         );
@@ -945,14 +908,19 @@ export default function Chat({
           {L("Mensaje", "Message")}
         </label>
         <textarea
+          ref={composerRef}
           id={`chat-${defaultRecipient}`}
           value={text}
           onChange={(e) => setText(e.target.value)}
+          disabled={!!messageBusy}
           rows={compact ? 2 : 3}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
               e.preventDefault();
               send();
+            } else if (editingId !== null && e.key === "Escape") {
+              e.preventDefault();
+              cancelEdit();
             }
           }}
           placeholder={effectivePlaceholder}
@@ -1129,12 +1097,17 @@ export default function Chat({
           >
             {L("⌘↵ para enviar", "⌘↵ to send")}
           </span>
+          {editingId !== null && (
+            <button type="button" className="hv" onClick={cancelEdit} disabled={!!messageBusy} style={{ padding: "5px 10px", borderRadius: 6, fontSize: 12 }}>
+              {L("Cancelar", "Cancel")}
+            </button>
+          )}
           <Btn
             primary
             type="button"
             onClick={send}
-            disabled={!text.trim() && attachments.length === 0}
-            loading={busy}
+            disabled={(!text.trim() && attachments.length === 0) || !!messageBusy}
+            loading={busy || (editingId !== null && messageBusy === `edit:${editingId}`)}
             style={{ padding: "5px 12px", borderRadius: 6, fontSize: 12 }}
           >
             {effectiveSubmit}
