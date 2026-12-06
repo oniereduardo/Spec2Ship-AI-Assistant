@@ -231,7 +231,7 @@ function AgentChatPane({ agent: a, project = 'all', go, onClose, onInstallHook }
         showTask
         messages={conv}
         onSend={send}
-        onEdit={(messageId, body) => api.patch(`/api/messages/${messageId}`, { body })}
+        onEdit={(messageId, body, recipient) => api.patch(`/api/messages/${messageId}`, { body, recipient })}
         onDelete={(messageId) => api.del(`/api/messages/${messageId}`)}
         defaultRecipient={a.name}
         projectId={project !== 'all' ? project : null}

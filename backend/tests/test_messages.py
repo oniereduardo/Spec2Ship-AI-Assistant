@@ -49,6 +49,21 @@ def test_edit_own_message_and_delete_any_message(client):
     for key in ("sender", "recipient", "task_id", "project_id", "kind", "created_at"):
         assert edited.json()[key] == mine[key]
 
+    client.post("/api/inbox/read", json={"reader": "OpenCode", "ids": [mine["id"]]})
+    marked_read = next(
+        m for m in client.get(f"/api/tasks/{task['id']}").json()["messages"] if m["id"] == mine["id"]
+    )
+    assert marked_read["read_at"] and marked_read["read_by"] == "OpenCode"
+
+    retargeted = client.patch(f"/api/messages/{mine['id']}", json={
+        "body": "Texto corregido",
+        "recipient": "Antigravity",
+    })
+    assert retargeted.status_code == 200
+    assert retargeted.json()["recipient"] == "Antigravity"
+    assert retargeted.json()["read_at"] is None
+    assert retargeted.json()["read_by"] is None
+
     # La restricción de edición se aplica en el backend, no solo ocultando botones.
     assert client.patch(f"/api/messages/{answer['id']}", json={"body": "Manipulado"}).status_code == 403
     assert client.patch(f"/api/messages/{mine['id']}", json={"body": "   "}).status_code == 400

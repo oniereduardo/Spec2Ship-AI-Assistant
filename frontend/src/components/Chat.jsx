@@ -495,8 +495,9 @@ export default function Chat({
 
   const beginEdit = (m) => {
     const parsed = parseMessageBody(m.body);
-    composerBeforeEdit.current = { text, attachments, key: draftKey };
+    composerBeforeEdit.current = { text, attachments, to, key: draftKey };
     setEditingId(m.id);
+    setTo(m.recipient || defaultRecipient);
     setText(parsed.text);
     setAttachments(parsed.attachments.map((att) => ({
       ...att,
@@ -513,6 +514,7 @@ export default function Chat({
     if (draft) {
       setText(draft.text);
       setAttachments(draft.attachments);
+      setTo(draft.to);
     }
   };
 
@@ -527,13 +529,13 @@ export default function Chat({
       .filter(Boolean)
       .join("\n");
     if (!body) return;
-    if (body === String(m.body || "").trim()) {
+    if (body === String(m.body || "").trim() && to === m.recipient) {
       cancelEdit();
       return;
     }
     setMessageBusy(`edit:${m.id}`);
     try {
-      await onEdit(m.id, body);
+      await onEdit(m.id, body, to);
       cancelEdit();
       toast(L("Mensaje actualizado", "Message updated"));
     } catch (e) {
@@ -606,6 +608,9 @@ export default function Chat({
       "Escribe una instrucción o respuesta para el agente…",
       "Write an instruction or reply for the agent…",
     );
+  const recipientOptions = recipients && recipients.some(([value]) => value === to)
+    ? recipients
+    : recipients ? [[to, to], ...recipients] : null;
 
   const thread = (
     <div
@@ -950,7 +955,7 @@ export default function Chat({
             borderBottomRightRadius: 8,
           }}
         >
-          {recipients && (
+          {recipientOptions && (
             <label
               style={{
                 display: "flex",
@@ -973,7 +978,7 @@ export default function Chat({
                   background: "var(--card)",
                 }}
               >
-                {recipients.map(([v, l]) => (
+                {recipientOptions.map(([v, l]) => (
                   <option key={v} value={v}>
                     {l}
                   </option>

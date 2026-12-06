@@ -676,7 +676,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           {t && tab === 'tests' && <TestsTab last={last} runs={t.tests} task={t} />}
           {t && tab === 'chat' && (
             <div style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column' }}>
-              <Chat key={t.id} fill draftId={t.id} messages={t.messages} onSend={sendMessage} onEdit={(messageId, body) => api.patch(`/api/messages/${messageId}`, { body })} onDelete={(messageId) => api.del(`/api/messages/${messageId}`)} defaultRecipient={t.agent || '*'} projectId={t.project_id} onOpenArtifact={(ref) => go('artifacts', ref)} emptyText={L('Sin mensajes. Lo que escribas aquí le llega al agente elegido.', 'No messages yet. Anything you write here is sent to the selected agent.')}
+              <Chat key={t.id} fill draftId={t.id} messages={t.messages} onSend={sendMessage} onEdit={(messageId, body, recipient) => api.patch(`/api/messages/${messageId}`, { body, recipient })} onDelete={(messageId) => api.del(`/api/messages/${messageId}`)} defaultRecipient={t.agent || '*'} projectId={t.project_id} onOpenArtifact={(ref) => go('artifacts', ref)} emptyText={L('Sin mensajes. Lo que escribas aquí le llega al agente elegido.', 'No messages yet. Anything you write here is sent to the selected agent.')}
                 recipients={[...new Set([t.agent, ...agentsList].filter(Boolean))].map((a) => [a, a]).concat([['*', L('Cualquier agente', 'Any agent')]])}>
               </Chat>
             </div>
