@@ -152,6 +152,10 @@ export function EnterpriseMemoryGraph({
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState(initialSelected || null)
   const [rightOpen, setRightOpen] = useState(false)
+  const [dockOpen, setDockOpen] = useState(() => {
+    try { const s = localStorage.getItem('memory-graph-dock-open'); return s === null ? true : JSON.parse(s) } catch { return true }
+  })
+  useEffect(() => { try { localStorage.setItem('memory-graph-dock-open', JSON.stringify(dockOpen)) } catch { /* */ } }, [dockOpen])
   const [syncing, setSyncing] = useState(false)
   const [ingesting, setIngesting] = useState(false)
 
@@ -957,57 +961,117 @@ export function EnterpriseMemoryGraph({
         </button>
       </div>
 
-      {/* Dock de acceso rápido a proyectos activos (1 clic = vuelo suave con zoom) */}
+      {/* Dock vertical compacto a la izquierda con animación slideIn / slideOut */}
       {activeProjectNodes.length > 0 && (
-        <div
-          data-panel
-          style={{
-            position: 'absolute',
-            left: '50%',
-            bottom: 14,
-            transform: rightOpen ? 'translateX(calc(-50% - 160px))' : 'translateX(-50%)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 5,
-            maxWidth: rightOpen ? 'calc(100% - 540px)' : 'calc(100% - 220px)',
-            overflowX: 'auto',
-            padding: '5px 8px',
-            borderRadius: 999,
-            background: 'rgba(13, 17, 26, 0.82)',
-            backdropFilter: 'blur(12px)',
-            WebkitBackdropFilter: 'blur(12px)',
-            border: '1px solid rgba(148, 163, 184, 0.16)',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
-            zIndex: 4,
-            cursor: 'default',
-          }}
-        >
-          {activeProjectNodes.map((pn) => {
-            const active = selectedId === pn.id
-            const pObj = projectById[pn.project_id]
-            return (
+        <>
+          <div
+            data-panel
+            aria-hidden={!dockOpen}
+            style={{
+              position: 'absolute',
+              left: 14,
+              top: 74,
+              width: 156,
+              maxHeight: 'calc(100% - 144px)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 3,
+              padding: '6px',
+              borderRadius: 10,
+              background: 'rgba(13, 17, 26, 0.8)',
+              backdropFilter: 'blur(12px)',
+              WebkitBackdropFilter: 'blur(12px)',
+              border: '1px solid rgba(148, 163, 184, 0.16)',
+              boxShadow: '0 8px 24px rgba(0,0,0,0.42)',
+              zIndex: 4,
+              cursor: 'default',
+              overflowY: 'auto',
+              transform: dockOpen ? 'translateX(0)' : 'translateX(calc(-100% - 22px))',
+              opacity: dockOpen ? 1 : 0,
+              pointerEvents: dockOpen ? 'auto' : 'none',
+              transition: 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 210ms ease',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1px 4px 4px' }}>
+              <span className="mono" style={{ fontSize: 9.5, letterSpacing: '.07em', textTransform: 'uppercase', color: '#94A3B8' }}>
+                {L('Proyectos', 'Projects')}
+              </span>
               <button
-                key={pn.id}
                 type="button"
-                onClick={() => flyToNode(pn, true)}
-                style={{
-                  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px 4px 6px', borderRadius: 999,
-                  whiteSpace: 'nowrap', fontSize: 11.5,
-                  border: `1px solid ${active ? pn.project_color : 'rgba(148,163,184,0.16)'}`,
-                  background: active ? `${pn.project_color}26` : 'rgba(9,11,16,0.5)',
-                  color: active ? '#FFFFFF' : '#CBD5E1',
-                }}
+                className="hv"
+                onClick={() => setDockOpen(false)}
+                title={L('Ocultar proyectos', 'Hide projects')}
+                aria-label={L('Ocultar dock de proyectos', 'Hide projects dock')}
+                style={{ width: 20, height: 20, borderRadius: 5, display: 'grid', placeItems: 'center', color: '#94A3B8', fontSize: 12 }}
               >
-                {pObj ? (
-                  <ProjectIcon project={pObj} size={17} circle />
-                ) : (
-                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: pn.project_color }} />
-                )}
-                {pn.label}
+                ‹
               </button>
-            )
-          })}
-        </div>
+            </div>
+            {activeProjectNodes.map((pn) => {
+              const active = selectedId === pn.id
+              const pObj = projectById[pn.project_id]
+              return (
+                <button
+                  key={pn.id}
+                  type="button"
+                  onClick={() => flyToNode(pn, true)}
+                  title={pn.label}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '4px 6px', borderRadius: 7,
+                    fontSize: 11, textAlign: 'left',
+                    border: `1px solid ${active ? pn.project_color : 'transparent'}`,
+                    background: active ? `${pn.project_color}24` : 'rgba(9,11,16,0.35)',
+                    color: active ? '#FFFFFF' : '#CBD5E1',
+                  }}
+                >
+                  {pObj ? (
+                    <ProjectIcon project={pObj} size={15} circle />
+                  ) : (
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: pn.project_color, flex: 'none' }} />
+                  )}
+                  <span className="trunc" style={{ flex: 1 }}>{pn.label}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Pestaña compacta en el borde izquierdo para deslizar de vuelta el dock */}
+          <button
+            type="button"
+            data-panel
+            className="hv"
+            onClick={() => setDockOpen(true)}
+            title={L('Mostrar proyectos', 'Show projects')}
+            aria-label={L('Mostrar dock de proyectos', 'Show projects dock')}
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: 78,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '7px 8px 7px 6px',
+              borderRadius: '0 9px 9px 0',
+              background: 'rgba(13, 17, 26, 0.84)',
+              backdropFilter: 'blur(10px)',
+              WebkitBackdropFilter: 'blur(10px)',
+              border: '1px solid rgba(148, 163, 184, 0.2)',
+              borderLeft: 0,
+              color: '#E2E8F0',
+              fontSize: 11,
+              boxShadow: '0 6px 18px rgba(0,0,0,0.35)',
+              zIndex: 4,
+              transform: dockOpen ? 'translateX(-110%)' : 'translateX(0)',
+              opacity: dockOpen ? 0 : 1,
+              pointerEvents: dockOpen ? 'none' : 'auto',
+              transition: 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease',
+            }}
+          >
+            <Icon name="network" size={12} stroke={2} />
+            <span className="mono" style={{ fontSize: 10, color: '#38BDF8' }}>{activeProjectNodes.length}</span>
+            <span style={{ fontSize: 12, color: '#94A3B8' }}>›</span>
+          </button>
+        </>
       )}
 
       {/* Panel flotante derecho translúcido: Analítica e Impacto */}
