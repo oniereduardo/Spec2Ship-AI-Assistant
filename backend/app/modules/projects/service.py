@@ -491,13 +491,77 @@ def update_project(project_id: str, body: ProjectPatch):
 
 
 def delete_project(project_id: str, purge_files: bool = False):
+    """Elimina un proyecto y su conocimiento privado en BD, preservando contratos canónicos compartidos."""
+    from app.core import settings as _settings
+
+    pnode = f"project:{project_id}"
+    preserved_shared = 0
     with session() as conn:
         get_project_or_404(conn, project_id)
+
+        # Preservar nodos canónicos compartidos (contratos/eventos/paquetes) vinculados a otros proyectos activos
+        # para evitar que ON DELETE CASCADE destruya trazabilidad cross-project o alertas orphaned_consumer.
+        owned_nodes = rows(
+            conn.execute(
+                "SELECT id, type, node_kind, direction FROM graph_nodes WHERE project_id=? AND type != 'project'",
+                (project_id,),
+            )
+        )
+        for n in owned_nodes:
+            nid = n["id"]
+            edges = rows(
+                conn.execute(
+                    "SELECT source, target, type FROM graph_edges WHERE source=? OR target=?",
+                    (nid, nid),
+                )
+            )
+            other_exposers: list[str] = []
+            other_consumers: list[str] = []
+            for e in edges:
+                other = e["target"] if e["source"] == nid else e["source"]
+                if other == pnode:
+                    continue
+                if other.startswith("project:"):
+                    opid = other[8:]
+                    if opid != project_id:
+                        if e["type"] == "EXPOSES":
+                            other_exposers.append(opid)
+                        elif e["type"] == "CONSUMES":
+                            other_consumers.append(opid)
+                        else:
+                            other_consumers.append(opid)
+                else:
+                    onode = row(conn.execute("SELECT project_id FROM graph_nodes WHERE id=?", (other,)).fetchone())
+                    opid = onode.get("project_id") if onode else None
+                    if opid and opid != project_id:
+                        other_consumers.append(opid)
+
+            if other_exposers or other_consumers:
+                new_owner = other_exposers[0] if other_exposers else other_consumers[0]
+                new_dir = "exposes" if other_exposers else "consumes"
+                conn.execute(
+                    "UPDATE graph_nodes SET project_id=?, direction=?, updated_at=? WHERE id=?",
+                    (new_owner, new_dir, now(), nid),
+                )
+                preserved_shared += 1
+
         conn.execute("DELETE FROM projects WHERE id=?", (project_id,))
+
+    # Limpia referencias residuales en hidden_projects si el proyecto estaba oculto
+    cfg = _settings.load()
+    hidden = list(cfg.get("hidden_projects") or [])
+    if project_id in hidden:
+        _settings.update({"hidden_projects": [h for h in hidden if h != project_id]})
+
     if purge_files:
         shutil.rmtree(PROJECTS_DIR / project_id, ignore_errors=True)
-    publish("project.deleted", {"id": project_id})
-    return {"deleted": project_id, "files_purged": purge_files}
+    publish("project.deleted", {"id": project_id, "preserved_shared_nodes": preserved_shared})
+    publish("graph.updated", {"project_id": project_id, "deleted": True})
+    return {
+        "deleted": project_id,
+        "files_purged": purge_files,
+        "preserved_shared_nodes": preserved_shared,
+    }
 
 
 class BootstrapIn(BaseModel):

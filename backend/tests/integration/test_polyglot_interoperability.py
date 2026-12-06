@@ -241,3 +241,48 @@ def test_topology_excludes_hidden_projects(client, tmp_path: Path):
     pids = {n["project_id"] for n in topo["nodes"] if n["node_kind"] == "project"}
     assert "active-p" in pids
     assert "disabled-p" not in pids
+
+
+def test_delete_project_cleans_private_knowledge_and_preserves_shared_contracts(client, tmp_path: Path):
+    """Al eliminar un proyecto proveedor se borra su conocimiento privado, pero los contratos
+    compartidos se preservan para que el consumidor reciba aviso orphaned_consumer.
+    """
+    prov = tmp_path / "prov_api"
+    cons = tmp_path / "cons_app"
+    (prov / "app").mkdir(parents=True)
+    (cons / "lib").mkdir(parents=True)
+    (prov / "app" / "r.py").write_text(
+        'from fastapi import APIRouter\nrouter = APIRouter(prefix="/api/v1")\n'
+        '@router.get("/shared-item")\ndef shared(): return {}\n'
+        '@router.get("/private-only")\ndef priv(): return {}\n',
+        encoding="utf-8",
+    )
+    (cons / "lib" / "api.dart").write_text(
+        "Future<void> f() async { await dio.get('/api/v1/shared-item'); }\n",
+        encoding="utf-8",
+    )
+
+    assert client.post("/api/projects", json={"id": "prov-api", "name": "Prov API", "path": str(prov)}).status_code == 201
+    assert client.post("/api/projects", json={"id": "cons-app", "name": "Cons App", "path": str(cons)}).status_code == 201
+    assert client.post("/api/graph/ingest", json={"project_id": "prov-api", "scan_repo": True}).status_code == 200
+    assert client.post("/api/graph/ingest", json={"project_id": "cons-app", "scan_repo": True}).status_code == 200
+    assert client.patch("/api/settings", json={"hidden_projects": ["prov-api"]}).status_code == 200
+
+    res = client.delete("/api/projects/prov-api?purge_files=false")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["deleted"] == "prov-api"
+    assert body["preserved_shared_nodes"] == 1
+
+    # hidden_projects quedó limpio
+    assert "prov-api" not in (client.get("/api/settings").json().get("hidden_projects") or [])
+
+    # El endpoint privado desapareció; el compartido sobrevivió y ahora dispara warning orphaned_consumer
+    g = client.get("/api/graph").json()
+    keys = {n.get("canonical_key") for n in g["nodes"]}
+    assert "api:rest:GET:/api/v1/private-only" not in keys
+    assert "api:rest:GET:/api/v1/shared-item" in keys
+
+    compat = client.get("/api/graph/compatibility/cons-app").json()
+    assert compat["status"] == "warning"
+    assert any(w["kind"] == "orphaned_consumer" and w["canonical_key"] == "api:rest:GET:/api/v1/shared-item" for w in compat["warnings"])
