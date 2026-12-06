@@ -1,9 +1,43 @@
 """Recorrido completo de un usuario nuevo desde una carpeta de datos vacía hasta aprobar un plan."""
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from app.config import APP_ROOT
 from app.services import defaults, hooks, instructions
+
+
+def test_installer_explains_missing_git(tmp_path):
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("bash is required to exercise the shell installer")
+
+    empty_path = tmp_path / "empty-path"
+    empty_path.mkdir()
+    orch_root = tmp_path / "orchestrator"
+    env = {
+        **os.environ,
+        "PATH": str(empty_path),
+        "HOME": str(tmp_path / "home"),
+        "ORCH_ROOT": str(orch_root),
+    }
+    result = subprocess.run(
+        [bash, str(APP_ROOT / "install.sh"), "--no-start", "--no-path"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    assert result.returncode == 1
+    assert "Falta git." in result.stderr
+    assert "https://git-scm.com" in result.stderr
+    assert "Descargando el código" not in result.stdout
+    assert not orch_root.exists()
 
 
 def test_fresh_user_full_onboarding_and_plan_approval(client, root, tmp_path, monkeypatch):
