@@ -140,6 +140,10 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const [kindF, setKindF] = useState(DEFAULT_KIND_FILTER)
   const [syncing, setSyncing] = useState(false)
   const [ingesting, setIngesting] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(() => {
+    try { const s = localStorage.getItem('network-panel-open'); return s === null ? true : JSON.parse(s) } catch { return true }
+  })
+  useEffect(() => { try { localStorage.setItem('network-panel-open', JSON.stringify(panelOpen)) } catch { /* */ } }, [panelOpen])
   const panel = usePanelWidth('network-inspector', { initial: 340, min: 280, max: () => window.innerWidth - 240 - 320 })
   const netRef = useRef(null)
   const drag = useRef(null)
@@ -177,10 +181,10 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const size = () => ({ w: netRef.current?.clientWidth ?? 1100, h: netRef.current?.clientHeight ?? 800 })
   const fit = useCallback(() => {
     const { w, h } = size()
-    const left = w > 900 ? 286 : 0
+    const left = w > 900 && panelOpen ? 286 : 0
     const z = Math.min((w - left) / W, h / H) * 0.94
     setView({ z, px: left + (w - left - W * z) / 2, py: (h - H * z) / 2 })
-  }, [W, H])
+  }, [W, H, panelOpen])
   useEffect(() => { if (data) setTimeout(fit, 30) }, [data, fit])
   const zoomBy = (f, cx, cy) => setView((v) => {
     const { w, h } = size()
@@ -358,9 +362,22 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
         ))}
       </div>
 
-      {/* Filtros y acciones del Grafo de Memoria */}
+      {/* Filtros y acciones del Grafo de Memoria (ocultable) */}
+      {panelOpen ? (
       <div data-panel style={{ position: 'absolute', left: 14, top: 14, width: 262, maxHeight: 'calc(100% - 92px)', overflowY: 'auto', background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: '0 10px 30px rgba(0,0,0,.25)' }}>
-        <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase' }}>{L('Grafo de memoria', 'Memory graph')}</span>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase' }}>{L('Grafo de memoria', 'Memory graph')}</span>
+          <button
+            type="button"
+            className="hv"
+            onClick={() => setPanelOpen(false)}
+            aria-label={L('Ocultar panel', 'Hide panel')}
+            title={L('Ocultar panel', 'Hide panel')}
+            style={{ width: 24, height: 24, borderRadius: 6, display: 'grid', placeItems: 'center', color: 'var(--muted)' }}
+          >
+            <Icon name="close" size={13} stroke={2} />
+          </button>
+        </div>
 
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12 }}>
           <input type="checkbox" checked={crossOnly} onChange={() => setCrossOnly((c) => !c)} style={{ accentColor: 'var(--acc)', width: 14, height: 14 }} />
@@ -417,6 +434,20 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
           {data ? L(`${data.stats.nodes} nodos · ${data.stats.edges} aristas`, `${data.stats.nodes} nodes · ${data.stats.edges} edges`) : L('cargando…', 'loading…')}
         </span>
       </div>
+      ) : (
+      <button
+        type="button"
+        data-panel
+        className="hv"
+        onClick={() => setPanelOpen(true)}
+        aria-label={L('Mostrar panel del grafo de memoria', 'Show memory graph panel')}
+        style={{ position: 'absolute', left: 14, top: 14, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '7px 11px', borderRadius: 9, background: 'var(--card)', border: '1px solid var(--line)', boxShadow: '0 6px 20px rgba(0,0,0,.2)', fontSize: 12, color: 'var(--fg)' }}
+      >
+        <Icon name="network" size={14} stroke={2} />
+        <span style={{ fontWeight: 500 }}>{L('Grafo de memoria', 'Memory graph')}</span>
+        {data && <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{data.stats.nodes}</span>}
+      </button>
+      )}
 
       {error && <div style={{ position: 'absolute', left: 290, top: 14, right: 14 }}><ErrorLine text={error} /></div>}
       {data && nodes.length === 0 && (
