@@ -79,7 +79,7 @@ def test_report_template(client, root):
     client.patch("/api/settings", json={"report": {"title": "Informe de {mes}", "accent": "#2FB67C", "font": "serif", "density": "airy"}})
     r = client.post("/api/actions/monthly-report", json={"month": "2026-11", "project_id": "all"}).json()
     assert isinstance(r["projects"], list) and len(r["artifacts"]) >= 2
-    name_a = next(p.rsplit("/", 1)[-1] for p in r["artifacts"] if "/alpha/" in p)
+    name_a = next(p.replace("\\", "/").rsplit("/", 1)[-1] for p in r["artifacts"] if "/alpha/" in p.replace("\\", "/"))
     name_b = next(p.rsplit("/", 1)[-1] for p in r["artifacts"] if "/beta/" in p)
     assert name_a.endswith("_doc_reporte-mensual-2026-11.md") and name_b.endswith("_doc_reporte-mensual-2026-11.md")
     art_a = client.get(f"/api/artifacts/alpha/{name_a}").json()
