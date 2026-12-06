@@ -1,0 +1,495 @@
+"""Servidor MCP federado del Grafo de Memoria (JSON-RPC 2.0 sobre HTTP y stdio).
+
+Expone las 3 herramientas de interoperabilidad políglota cross-project:
+- get_ecosystem_neighbors(project_id, depth=2)
+- inspect_contract(canonical_key, env="")
+- check_integration_compatibility(project_id)
+"""
+from __future__ import annotations
+
+import json
+import sys
+from collections import deque
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+
+from app.core.context import current_workspace_id
+from app.db.models import normalize_canonical_key
+from app.modules.memory_graph import canonical_resolver, repository
+from app.modules.memory_graph.sync import node_id_project
+
+MCP_PROTOCOL_VERSION = "2024-11-05"
+
+MCP_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "get_ecosystem_neighbors",
+        "description": (
+            "Devuelve los proyectos conectados aguas arriba (proveedores) y aguas abajo (consumidores) "
+            "junto con los contratos compartidos dentro de `depth` saltos en el grafo de memoria."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto origen."},
+                "depth": {"type": "integer", "minimum": 1, "maximum": 4, "default": 2},
+                "workspace_id": {"type": "string", "description": "Workspace opcional (default: actual)."},
+            },
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "inspect_contract",
+        "description": (
+            "Devuelve el contrato JSON Schema normalizado, ejemplos de payload, códigos de error y reglas de negocio "
+            "asociadas a una `canonical_key` para generar DTOs/clientes en cualquier lenguaje sin leer repos ajenos."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "canonical_key": {"type": "string", "description": "URI canónica (ej. api:rest:POST:/api/v1/transfers)."},
+                "env": {"type": "string", "default": "", "description": "Entorno opcional (dev, staging, prod)."},
+                "workspace_id": {"type": "string", "description": "Workspace opcional."},
+            },
+            "required": ["canonical_key"],
+        },
+    },
+    {
+        "name": "check_integration_compatibility",
+        "description": (
+            "Valida si los contratos consumidos por `project_id` siguen alineados con los esquemas expuestos "
+            "por los proveedores del grafo y reporta breaking changes o contratos huérfanos."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto consumidor a validar."},
+                "workspace_id": {"type": "string", "description": "Workspace opcional."},
+            },
+            "required": ["project_id"],
+        },
+    },
+]
+
+
+def _pid_from_node(node_id: str) -> str | None:
+    return node_id[8:] if node_id.startswith("project:") else None
+
+
+def get_ecosystem_neighbors(
+    project_id: str,
+    depth: int = 2,
+    workspace_id: str | None = None,
+) -> dict[str, Any]:
+    """Devuelve proyectos vecinos aguas arriba/abajo y sus contratos compartidos."""
+    ws = workspace_id or current_workspace_id()
+    depth = max(1, min(4, int(depth)))
+    with repository.session() as conn:
+        proj = repository.row(conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone())
+        if not proj:
+            raise HTTPException(404, f"Proyecto '{project_id}' no existe")
+
+        all_projs = {p["id"]: p for p in repository.rows(conn.execute("SELECT id, name, stack, methodology_key FROM projects"))}
+        nodes = {
+            n["id"]: n
+            for n in repository.rows(conn.execute("SELECT * FROM graph_nodes WHERE workspace_id=?", (ws,)))
+        }
+        edges = repository.rows(conn.execute("SELECT * FROM graph_edges WHERE workspace_id=?", (ws,)))
+
+    # Mapear contratos -> proveedores (EXPOSES) y consumidores (CONSUMES)
+    providers_by_contract: dict[str, set[str]] = {}
+    consumers_by_contract: dict[str, set[str]] = {}
+    for e in edges:
+        if e["type"] == "EXPOSES":
+            pid = _pid_from_node(e["source"])
+            if pid:
+                providers_by_contract.setdefault(e["target"], set()).add(pid)
+        elif e["type"] == "CONSUMES":
+            pid = _pid_from_node(e["source"])
+            if pid:
+                consumers_by_contract.setdefault(e["target"], set()).add(pid)
+
+    # Grafo dirigido entre proyectos a través de contratos compartidos o cross_project_link
+    adj_up: dict[str, set[tuple[str, str]]] = {}    # consumer -> {(provider, contract_id)}
+    adj_down: dict[str, set[tuple[str, str]]] = {}  # provider -> {(consumer, contract_id)}
+    all_contract_ids = set(providers_by_contract) | set(consumers_by_contract)
+    for cid in all_contract_ids:
+        provs = providers_by_contract.get(cid, set())
+        cons = consumers_by_contract.get(cid, set())
+        for p in provs:
+            for c in cons:
+                if p == c:
+                    continue
+                adj_up.setdefault(c, set()).add((p, cid))
+                adj_down.setdefault(p, set()).add((c, cid))
+
+    # También incluir aristas manuales cross_project_link
+    for e in edges:
+        if e["type"] == "cross_project_link":
+            p_src = (nodes.get(e["source"]) or {}).get("project_id")
+            p_dst = (nodes.get(e["target"]) or {}).get("project_id")
+            if p_src and p_dst and p_src != p_dst:
+                adj_up.setdefault(p_src, set()).add((p_dst, e["target"]))
+                adj_down.setdefault(p_dst, set()).add((p_src, e["source"]))
+
+    visited_depth: dict[str, int] = {project_id: 0}
+    upstream: dict[str, dict[str, Any]] = {}
+    downstream: dict[str, dict[str, Any]] = {}
+    shared_contracts_map: dict[str, dict[str, Any]] = {}
+
+    q: deque[tuple[str, int]] = deque([(project_id, 0)])
+    while q:
+        cur_pid, d = q.popleft()
+        if d >= depth:
+            continue
+        for prov_pid, cid in adj_up.get(cur_pid, set()):
+            if prov_pid not in visited_depth:
+                visited_depth[prov_pid] = d + 1
+                q.append((prov_pid, d + 1))
+            if prov_pid != project_id:
+                pinfo = all_projs.get(prov_pid, {"id": prov_pid, "name": prov_pid, "stack": ""})
+                upstream[prov_pid] = {
+                    "project_id": prov_pid,
+                    "name": pinfo.get("name", prov_pid),
+                    "stack": pinfo.get("stack", ""),
+                    "depth": visited_depth[prov_pid],
+                }
+            _record_shared_contract(shared_contracts_map, cid, nodes, providers_by_contract, consumers_by_contract)
+
+        for cons_pid, cid in adj_down.get(cur_pid, set()):
+            if cons_pid not in visited_depth:
+                visited_depth[cons_pid] = d + 1
+                q.append((cons_pid, d + 1))
+            if cons_pid != project_id:
+                pinfo = all_projs.get(cons_pid, {"id": cons_pid, "name": cons_pid, "stack": ""})
+                downstream[cons_pid] = {
+                    "project_id": cons_pid,
+                    "name": pinfo.get("name", cons_pid),
+                    "stack": pinfo.get("stack", ""),
+                    "depth": visited_depth[cons_pid],
+                }
+            _record_shared_contract(shared_contracts_map, cid, nodes, providers_by_contract, consumers_by_contract)
+
+    return {
+        "project_id": project_id,
+        "workspace_id": ws,
+        "depth": depth,
+        "upstream": sorted(upstream.values(), key=lambda x: (x["depth"], x["project_id"])),
+        "downstream": sorted(downstream.values(), key=lambda x: (x["depth"], x["project_id"])),
+        "shared_contracts": sorted(shared_contracts_map.values(), key=lambda x: x["canonical_key"]),
+    }
+
+
+def _record_shared_contract(
+    bucket: dict[str, dict[str, Any]],
+    cid: str,
+    nodes: dict[str, dict[str, Any]],
+    providers_by_contract: dict[str, set[str]],
+    consumers_by_contract: dict[str, set[str]],
+) -> None:
+    node = nodes.get(cid)
+    if not node:
+        return
+    ckey = node.get("canonical_key") or cid
+    if ckey in bucket:
+        return
+    meta = node.get("meta") if isinstance(node.get("meta"), dict) else {}
+    bucket[ckey] = {
+        "canonical_key": ckey,
+        "node_id": cid,
+        "label": node.get("label") or ckey,
+        "node_kind": node.get("node_kind") or node.get("type") or "contract",
+        "protocol": meta.get("protocol") or "",
+        "providers": sorted(providers_by_contract.get(cid, set())),
+        "consumers": sorted(consumers_by_contract.get(cid, set())),
+        "breaking_changes_count": len(meta.get("breaking_changes") or []),
+    }
+
+
+def inspect_contract(
+    canonical_key: str,
+    env: str = "",
+    workspace_id: str | None = None,
+) -> dict[str, Any]:
+    """Devuelve JSON Schema normalizado, ejemplos, errores y reglas de negocio de un contrato canónico."""
+    ws = workspace_id or current_workspace_id()
+    norm_key = normalize_canonical_key(canonical_key)
+    with repository.session() as conn:
+        node = repository.row(
+            conn.execute(
+                "SELECT * FROM graph_nodes WHERE workspace_id=? AND (canonical_key=? OR id=?)",
+                (ws, norm_key, canonical_key),
+            ).fetchone()
+        )
+        if not node:
+            raise HTTPException(404, f"Contrato '{canonical_key}' no encontrado en el grafo")
+        edges = repository.rows(
+            conn.execute(
+                "SELECT * FROM graph_edges WHERE workspace_id=? AND (target=? OR source=?)",
+                (ws, node["id"], node["id"]),
+            )
+        )
+        rule_ids = [
+            e["target"] if e["source"] == node["id"] else e["source"]
+            for e in edges
+            if e["type"] == "GOVERNED_BY"
+        ]
+        rule_nodes = (
+            repository.rows(
+                conn.execute(
+                    f"SELECT id, label, description, canonical_key FROM graph_nodes WHERE id IN ({','.join('?' * len(rule_ids))})",
+                    rule_ids,
+                )
+            )
+            if rule_ids
+            else []
+        )
+
+    if env and node.get("env") and node["env"] != env:
+        raise HTTPException(404, f"Contrato '{canonical_key}' no encontrado en el entorno '{env}'")
+
+    meta = node.get("meta") if isinstance(node.get("meta"), dict) else {}
+    providers = sorted({_pid_from_node(e["source"]) for e in edges if e["type"] == "EXPOSES" and _pid_from_node(e["source"])})
+    consumers = sorted({_pid_from_node(e["source"]) for e in edges if e["type"] == "CONSUMES" and _pid_from_node(e["source"])})
+
+    rules = list(meta.get("business_rules") or [])
+    for rn in rule_nodes:
+        rules.append(f"{rn.get('label')}: {rn.get('description') or ''}".strip(": "))
+
+    return {
+        "canonical_key": node.get("canonical_key") or norm_key,
+        "node_id": node["id"],
+        "workspace_id": ws,
+        "node_kind": node.get("node_kind") or "contract",
+        "label": node.get("label") or "",
+        "description": node.get("description") or "",
+        "protocol": meta.get("protocol") or "",
+        "version": meta.get("version") or "",
+        "env": node.get("env") or env,
+        "branch": node.get("branch") or "",
+        "languages": meta.get("languages") or [],
+        "providers": providers,
+        "consumers": consumers,
+        "json_schema": meta.get("provider_schema") or meta.get("json_schema") or {},
+        "provider_schema": meta.get("provider_schema") or {},
+        "consumer_schemas": meta.get("consumer_schemas") or {},
+        "examples": meta.get("examples") or [],
+        "errors": meta.get("errors") or [],
+        "business_rules": rules,
+        "breaking_changes": meta.get("breaking_changes") or [],
+    }
+
+
+def check_integration_compatibility(
+    project_id: str,
+    workspace_id: str | None = None,
+) -> dict[str, Any]:
+    """Valida compatibilidad de los contratos consumidos por `project_id` frente a los proveedores del grafo."""
+    ws = workspace_id or current_workspace_id()
+    pnode = node_id_project(project_id)
+    with repository.session() as conn:
+        proj = repository.row(conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone())
+        if not proj:
+            raise HTTPException(404, f"Proyecto '{project_id}' no existe")
+
+        consumed_edges = repository.rows(
+            conn.execute(
+                "SELECT * FROM graph_edges WHERE workspace_id=? AND source=? AND type='CONSUMES'",
+                (ws, pnode),
+            )
+        )
+        all_expose_edges = repository.rows(
+            conn.execute(
+                "SELECT * FROM graph_edges WHERE workspace_id=? AND type='EXPOSES'",
+                (ws,),
+            )
+        )
+        target_ids = list({e["target"] for e in consumed_edges})
+        nodes = (
+            {
+                n["id"]: n
+                for n in repository.rows(
+                    conn.execute(
+                        f"SELECT * FROM graph_nodes WHERE id IN ({','.join('?' * len(target_ids))})",
+                        target_ids,
+                    )
+                )
+            }
+            if target_ids
+            else {}
+        )
+
+    providers_by_target: dict[str, list[str]] = {}
+    for e in all_expose_edges:
+        pid = _pid_from_node(e["source"])
+        if pid:
+            providers_by_target.setdefault(e["target"], []).append(pid)
+
+    breaking_changes: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    details: list[dict[str, Any]] = []
+
+    for edge in consumed_edges:
+        nid = edge["target"]
+        node = nodes.get(nid)
+        if not node:
+            continue
+        ckey = node.get("canonical_key") or nid
+        meta = node.get("meta") if isinstance(node.get("meta"), dict) else {}
+        providers = sorted(set(providers_by_target.get(nid, [])))
+        item_issues: list[dict[str, Any]] = []
+        item_warnings: list[dict[str, Any]] = []
+
+        if not providers:
+            w = {
+                "kind": "orphaned_consumer",
+                "severity": "warning",
+                "canonical_key": ckey,
+                "consumer_project": project_id,
+                "message": f"Ningún proveedor en el workspace expone actualmente '{ckey}'.",
+            }
+            warnings.append(w)
+            item_warnings.append(w)
+        else:
+            p_schema = meta.get("provider_schema") or meta.get("json_schema") or {}
+            c_schema = (meta.get("consumer_schemas") or {}).get(project_id) or {}
+            issues = canonical_resolver.detect_breaking_changes(
+                p_schema,
+                c_schema,
+                canonical_key=ckey,
+                consumer_project=project_id,
+            )
+            breaking_changes.extend(issues)
+            item_issues.extend(issues)
+
+        details.append(
+            {
+                "canonical_key": ckey,
+                "label": node.get("label") or ckey,
+                "providers": providers,
+                "status": "breaking" if item_issues else ("warning" if item_warnings else "compatible"),
+                "breaking_changes": item_issues,
+                "warnings": item_warnings,
+            }
+        )
+
+    overall = "breaking" if breaking_changes else ("warning" if warnings else "compatible")
+    return {
+        "project_id": project_id,
+        "workspace_id": ws,
+        "status": overall,
+        "checked_contracts": len(details),
+        "breaking_changes": breaking_changes,
+        "warnings": warnings,
+        "details": details,
+    }
+
+
+def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    if name == "get_ecosystem_neighbors":
+        return get_ecosystem_neighbors(
+            project_id=str(arguments["project_id"]),
+            depth=int(arguments.get("depth", 2)),
+            workspace_id=arguments.get("workspace_id"),
+        )
+    if name == "inspect_contract":
+        return inspect_contract(
+            canonical_key=str(arguments["canonical_key"]),
+            env=str(arguments.get("env", "")),
+            workspace_id=arguments.get("workspace_id"),
+        )
+    if name == "check_integration_compatibility":
+        return check_integration_compatibility(
+            project_id=str(arguments["project_id"]),
+            workspace_id=arguments.get("workspace_id"),
+        )
+    raise ValueError(f"Herramienta MCP desconocida: {name}")
+
+
+def handle_mcp_jsonrpc(payload: dict[str, Any]) -> dict[str, Any]:
+    """Despacha mensajes JSON-RPC 2.0 del protocolo MCP (initialize, tools/list, tools/call)."""
+    req_id = payload.get("id")
+    method = str(payload.get("method") or "")
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "spec2ship-memory-graph", "version": "1.0.0"},
+            },
+        }
+    if method == "notifications/initialized":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": MCP_TOOLS}}
+    if method == "tools/call":
+        tname = str(params.get("name") or "")
+        targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        try:
+            data = _dispatch_tool(tname, targs)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2)}],
+                    "structuredContent": data,
+                    "isError": False,
+                },
+            }
+        except HTTPException as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": str(exc.detail)}],
+                    "isError": True,
+                },
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": str(exc)},
+            }
+
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": -32601, "message": f"Método MCP no soportado: {method}"},
+    }
+
+
+router = APIRouter(prefix="/api/mcp", tags=["mcp"])
+
+
+@router.post("")
+def mcp_http_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
+    """Endpoint HTTP JSON-RPC 2.0 del servidor MCP federado de Spec2Ship."""
+    return handle_mcp_jsonrpc(payload)
+
+
+def run_stdio() -> None:
+    """Ejecuta el servidor MCP sobre stdin/stdout (para Cursor, Claude Desktop, Antigravity, VS Code)."""
+    from app.db import init_db
+
+    init_db()
+    for line in sys.stdin:
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            msg = json.loads(raw)
+        except json.JSONDecodeError:
+            resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+        else:
+            resp = handle_mcp_jsonrpc(msg)
+        sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    run_stdio()

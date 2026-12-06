@@ -24,6 +24,7 @@ from .modules.integrations import mcps_router as mcps
 from .modules.integrations import openapi_router as openapi
 from .modules.integrations import repo_router as repo
 from .modules.integrations import router as integrations
+from .modules.memory_graph import mcp_server as memory_mcp
 from .modules.memory_graph import router as graph
 from .modules.projects import analyzers_router as analyzers
 from .modules.projects import onboarding_router as onboarding
@@ -101,7 +102,7 @@ def create_app() -> FastAPI:
     )
 
     for r in (
-        projects, tasks, docs, skills, mcps, actions, graph, settings_router, onboarding, artifacts,
+        projects, tasks, docs, skills, mcps, actions, graph, memory_mcp, settings_router, onboarding, artifacts,
         dashboard, agents, repo, basecamp, search, trash, backup, system, custom_actions, integrations,
         analyzers, openapi, templates, panel, notifications, updates,
     ):
