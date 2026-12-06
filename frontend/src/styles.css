@@ -1186,6 +1186,35 @@ html.light .liquid-glass.panel-overlay--flush {
   animation: list-in var(--dur) var(--ease-out) backwards;
   animation-delay: calc(min(var(--i, 0), 14) * 22ms);
 }
+@keyframes repo-list-add-down { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+.repo-list-added { animation: repo-list-add-down var(--dur) var(--ease-out) both; }
+.repo-list-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; }
+.repo-empty-list {
+  display: flex;
+  flex: 1;
+  min-height: 150px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--elev) 45%, transparent);
+  text-align: center;
+}
+.repo-empty-list-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--muted);
+}
+.repo-empty-list-title { font-size: 12px; font-weight: 550; color: var(--fg); }
+.repo-empty-list-description { max-width: 240px; font-size: 11.5px; line-height: 1.45; color: var(--muted); }
 
 /* Arrastrar y soltar en el Tablero */
 .card.is-dragging {

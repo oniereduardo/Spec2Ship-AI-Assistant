@@ -1,0 +1,46 @@
+name: Fresh-user installation smoke test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fresh-user:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Expose the checked-out revision to the installer
+        run: git -C "$GITHUB_WORKSPACE" branch -f s2s019-ci "$GITHUB_SHA"
+
+      - name: Install into an isolated data root
+        env:
+          ORCH_ROOT: ${{ runner.temp }}/s2s019-orch
+          ORCH_REPO: file://${{ github.workspace }}
+          ORCH_SECRETS: file
+        run: ./install.sh --no-start --no-path --branch s2s019-ci
+
+      - name: Verify the installation and fresh-user flow
+        env:
+          ORCH_ROOT: ${{ runner.temp }}/s2s019-orch
+          ORCH_SECRETS: file
+        run: |
+          test -x "$ORCH_ROOT/app/backend/.venv/bin/python"
+          test -f "$ORCH_ROOT/app/frontend/dist/index.html"
+          "$ORCH_ROOT/bin/orch" version
+          "$ORCH_ROOT/app/backend/.venv/bin/python" -m pip install pytest
+          cd "$ORCH_ROOT/app/backend"
+          "$ORCH_ROOT/app/backend/.venv/bin/python" -m pytest tests/test_fresh_user_flow.py -q

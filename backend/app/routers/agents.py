@@ -450,25 +450,46 @@ def post_message(body: MessageIn):
 
 class MessageEditIn(BaseModel):
     body: str = Field(..., min_length=1, max_length=20000)
+    recipient: Optional[str] = Field(None, min_length=1)
 
 
 @router.patch("/messages/{message_id}")
 def edit_message(message_id: int, body: MessageEditIn):
-    """Edita el texto de un mensaje propio, conservando el resto de sus metadatos."""
+    """Edita un mensaje propio y, al reasignarlo, actualiza el agente de su tarea."""
     text = body.body.strip()
     if not text:
         raise HTTPException(400, "El mensaje no puede quedar vacío")
+    updated_task = None
     with get_conn() as conn:
         current = row(conn.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone())
         if not current:
             raise HTTPException(404, "Mensaje no existe")
         if current["sender"] != USER:
             raise HTTPException(403, "Solo puedes editar tus propios mensajes")
-        conn.execute("UPDATE messages SET body=? WHERE id=?", (text, message_id))
+        recipient = current["recipient"] if body.recipient is None else body.recipient
+        if recipient != current["recipient"]:
+            conn.execute(
+                "UPDATE messages SET body=?, recipient=?, read_at=NULL, read_by=NULL WHERE id=?",
+                (text, recipient, message_id),
+            )
+        else:
+            conn.execute("UPDATE messages SET body=? WHERE id=?", (text, message_id))
         if current["task_id"]:
-            conn.execute("UPDATE tasks SET updated_at=? WHERE id=?", (now(), current["task_id"]))
+            if recipient != current["recipient"]:
+                task_agent = "" if recipient == "*" else recipient
+                conn.execute(
+                    "UPDATE tasks SET agent=?, updated_at=? WHERE id=?",
+                    (task_agent, now(), current["task_id"]),
+                )
+                updated_task = row(conn.execute(
+                    "SELECT * FROM tasks WHERE id=?", (current["task_id"],)
+                ).fetchone())
+            else:
+                conn.execute("UPDATE tasks SET updated_at=? WHERE id=?", (now(), current["task_id"]))
         updated = row(conn.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone())
     publish("message.updated", updated)
+    if updated_task:
+        publish("task.updated", updated_task)
     return updated
 
 
