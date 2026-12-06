@@ -149,18 +149,19 @@ def delete_edge(edge_id: int):
 
 def get_context(
     project_id: str,
-    workspace_id: str = "default",
+    workspace_id: str | None = None,
     role: str | None = None,
     methodology_key: str | None = None,
     max_depth: int = 2,
     max_nodes: int = 24,
     max_tokens: int = 2000,
 ):
+    from app.core.context import current_workspace_id
     from .context_builder import ContextRequest, build_context_from_db
 
     req = ContextRequest(
         project_id=project_id,
-        workspace_id=workspace_id,
+        workspace_id=workspace_id or current_workspace_id(),
         role=role,
         methodology_key=methodology_key,
         max_depth=max_depth,

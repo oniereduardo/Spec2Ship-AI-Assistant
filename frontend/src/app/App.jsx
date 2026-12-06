@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { Isotype } from '@/shared/components/Brand'
 import { LiveProvider, ToastProvider, useData, useLive } from '@/core/live'
 import { SettingsProvider, useSettings } from '@/core/settings'
+import { EditionProvider } from '@/core/edition'
 import { ConfirmProvider } from '@/shared/components/Confirm'
 import { projectColor, tint } from '@/shared/utils/util'
 import { useT } from '@/core/i18n'
@@ -168,13 +169,15 @@ function ViewFallback() {
 export default function App() {
   return (
     <SettingsProvider>
-      <ToastProvider>
-        <LiveProvider>
-          <ConfirmProvider>
-            <Shell />
-          </ConfirmProvider>
-        </LiveProvider>
-      </ToastProvider>
+      <EditionProvider>
+        <ToastProvider>
+          <LiveProvider>
+            <ConfirmProvider>
+              <Shell />
+            </ConfirmProvider>
+          </LiveProvider>
+        </ToastProvider>
+      </EditionProvider>
     </SettingsProvider>
   )
 }

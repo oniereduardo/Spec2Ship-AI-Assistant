@@ -42,6 +42,14 @@ DEFAULT_USER_ID = "default"
 DEFAULT_VISIBILITY = "workspace"
 DEFAULT_METHODOLOGY_KEY = "spec_driven"
 
+EDITIONS = ("community", "enterprise")
+
+
+def edition() -> str:
+    """Edición activa del orquestador: ORCH_EDITION ('community' por defecto | 'enterprise')."""
+    raw = os.environ.get("ORCH_EDITION", "community").strip().lower()
+    return "enterprise" if raw == "enterprise" else "community"
+
 METHODOLOGY_CATALOG = {
     "spec_driven": {
         "key": "spec_driven",

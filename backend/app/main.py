@@ -60,67 +60,110 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Spec2Ship AI Assistant", version=app_version(), lifespan=lifespan,
-              description="Estado, reglas, skills, MCPs y grafo de conocimiento del orquestador multi-agente.")
+def create_app() -> FastAPI:
+    """Factory FastAPI: monta routers Community y, solo si ORCH_EDITION='enterprise', hooks Enterprise."""
+    application = FastAPI(
+        title="Spec2Ship AI Assistant",
+        version=app_version(),
+        lifespan=lifespan,
+        description="Estado, reglas, skills, MCPs y grafo de conocimiento del orquestador multi-agente.",
+    )
+
+    @application.exception_handler(StarletteHTTPException)
+    async def localized_http_error(request: Request, exc: StarletteHTTPException):
+        """Los errores se lanzan en español; se traducen si el panel está en inglés (ver errors_i18n)."""
+        return JSONResponse(
+            {"detail": localize(exc.detail, request.headers)},
+            status_code=exc.status_code,
+            headers=getattr(exc, "headers", None),
+        )
+
+    # El orden importa: CORS (último añadido = más externo) responde los preflight; luego el filtro local.
+    application.add_middleware(LocalOnlyMiddleware)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+        allow_methods=["*"],
+        allow_credentials=True,
+        allow_headers=[
+            "Content-Type",
+            "Authorization",
+            "X-Orchestrator-Client",
+            "X-Orchestrator-Agent",
+            "X-Orchestrator-Lang",
+        ],
+    )
+
+    for r in (
+        projects, tasks, docs, skills, mcps, actions, graph, settings_router, onboarding, artifacts,
+        dashboard, agents, repo, basecamp, search, trash, backup, system, custom_actions, integrations,
+        analyzers, openapi, templates, panel, notifications, updates,
+    ):
+        application.include_router(r.router)
+
+    # Hook condicional Enterprise: en modo "community" nunca se importan ni montan rutas Enterprise.
+    if settings.is_enterprise():
+        from .enterprise import register_enterprise
+        register_enterprise(application)
+
+    @application.get("/api/health", tags=["meta"])
+    def health():
+        from .core.edition import capabilities, get_edition
+        from .db import is_postgresql
+        return {
+            "status": "ok",
+            "version": app_version(),
+            "edition": get_edition(),
+            "capabilities": capabilities().as_dict(),
+            "pid": os.getpid(),
+            "at": now(),
+            "root": str(ORCH_ROOT),
+            "app": str(APP_ROOT),
+            "db": str(DB_PATH),
+            "db_engine": "postgresql" if is_postgresql() else "sqlite",
+        }
+
+    @application.get("/api/events", tags=["meta"])
+    async def stream(request: Request):
+        """Server-Sent Events: cada cambio (tareas, logs, grafo, docs) se emite aquí."""
+        q = events.subscribe()
+
+        async def gen():
+            try:
+                yield "event: ready\ndata: {}\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        msg = await asyncio.wait_for(q.get(), timeout=10)
+                        yield f"data: {msg}\n\n"
+                    except asyncio.TimeoutError:
+                        # Evento con nombre (no comentario) para que el cliente detecte streams colgados.
+                        yield "event: ping\ndata: {}\n\n"
+            finally:
+                events.unsubscribe(q)
+
+        return StreamingResponse(
+            gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    # Si existe el build del frontend, se sirve también desde :8000.
+    if FRONTEND_DIST.exists():
+        application.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+        @application.get("/{full_path:path}", include_in_schema=False)
+        def spa(full_path: str):
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(404, f"No existe la ruta /{full_path}")
+            target = (FRONTEND_DIST / full_path).resolve()
+            if full_path and FRONTEND_DIST in target.parents and target.is_file():
+                return FileResponse(target)
+            return FileResponse(FRONTEND_DIST / "index.html")
+
+    return application
 
 
-@app.exception_handler(StarletteHTTPException)
-async def localized_http_error(request: Request, exc: StarletteHTTPException):
-    """Los errores se lanzan en español; se traducen si el panel está en inglés (ver errors_i18n)."""
-    return JSONResponse({"detail": localize(exc.detail, request.headers)}, status_code=exc.status_code,
-                        headers=getattr(exc, "headers", None))
-
-
-# El orden importa: CORS (último añadido = más externo) responde los preflight; luego el filtro local.
-app.add_middleware(LocalOnlyMiddleware)
-app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS,
-                   allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
-                   allow_methods=["*"], allow_credentials=True,
-                   allow_headers=["Content-Type", "Authorization", "X-Orchestrator-Client", "X-Orchestrator-Agent", "X-Orchestrator-Lang"])
-
-for r in (projects, tasks, docs, skills, mcps, actions, graph, settings_router, onboarding, artifacts, dashboard, agents, repo, basecamp, search, trash, backup, system, custom_actions, integrations, analyzers, openapi, templates, panel, notifications, updates):
-    app.include_router(r.router)
-
-
-@app.get("/api/health", tags=["meta"])
-def health():
-    from .db import is_postgresql
-    return {"status": "ok", "version": app_version(), "pid": os.getpid(), "at": now(), "root": str(ORCH_ROOT), "app": str(APP_ROOT), "db": str(DB_PATH), "db_engine": "postgresql" if is_postgresql() else "sqlite"}
-
-
-@app.get("/api/events", tags=["meta"])
-async def stream(request: Request):
-    """Server-Sent Events: cada cambio (tareas, logs, grafo, docs) se emite aquí."""
-    q = events.subscribe()
-
-    async def gen():
-        try:
-            yield "event: ready\ndata: {}\n\n"
-            while True:
-                if await request.is_disconnected():
-                    break
-                try:
-                    msg = await asyncio.wait_for(q.get(), timeout=10)
-                    yield f"data: {msg}\n\n"
-                except asyncio.TimeoutError:
-                    # Evento con nombre (no comentario) para que el cliente detecte streams colgados.
-                    yield "event: ping\ndata: {}\n\n"
-        finally:
-            events.unsubscribe(q)
-
-    return StreamingResponse(gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-
-
-# Si existe el build del frontend, se sirve también desde :8000.
-if FRONTEND_DIST.exists():
-    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
-
-    @app.get("/{full_path:path}", include_in_schema=False)
-    def spa(full_path: str):
-        if full_path == "api" or full_path.startswith("api/"):
-            raise HTTPException(404, f"No existe la ruta /{full_path}")  # la web no debe tapar rutas de la API inexistentes
-        target = (FRONTEND_DIST / full_path).resolve()
-        if full_path and FRONTEND_DIST in target.parents and target.is_file():
-            return FileResponse(target)
-        return FileResponse(FRONTEND_DIST / "index.html")
+app = create_app()

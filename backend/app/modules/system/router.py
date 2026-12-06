@@ -33,10 +33,14 @@ def _credentials() -> str | None:
 
 
 @router.get("")
+@router.get("/info")
 def system_status():
     from app.core import secrets
+    from app.core.edition import capabilities, get_edition
     notifier, creds, chrome = _notifier(), _credentials(), find_chrome()
     return {
+        "edition": get_edition(),
+        "capabilities": capabilities().as_dict(),
         "secrets_store": secrets.store(), "secrets_label": creds if secrets.store() == "keyring" else "config.json (este equipo)",
         "os": {"Darwin": "macOS", "Linux": "Linux", "Windows": "Windows"}.get(platform.system(), platform.system()),
         "os_version": platform.release(), "python": sys.version.split()[0],

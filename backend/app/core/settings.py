@@ -153,3 +153,15 @@ def rotate_token() -> str:
 
 def seen(agent: str) -> None:
     agents_seen[agent[:60]] = time.time()
+
+
+def edition() -> str:
+    """Devuelve la edición activa ('community' | 'enterprise')."""
+    from .edition import get_edition
+    return get_edition()
+
+
+def is_enterprise() -> bool:
+    """Devuelve True únicamente cuando ORCH_EDITION='enterprise'."""
+    from .edition import is_enterprise as _is_enterprise
+    return _is_enterprise()
