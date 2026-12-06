@@ -5,8 +5,8 @@ import { useSettings } from '../lib/settings'
 import { useScrollLock } from '../lib/scroll'
 import { usePresence } from '../lib/motion'
 import { ResizeHandle, usePanelWidth } from '../components/Resizable'
-import { COLUMNS, COLUMN_TARGET, PRIORITY, STATUS, ago, tint } from '../lib/util'
-import { columnLabel, priorityLabel, statusLabel, useT } from '../lib/i18n'
+import { COLUMNS, COLUMN_TARGET, PRIORITY, STATUS, TASK_TYPE, ago, tint } from '../lib/util'
+import { columnLabel, priorityLabel, statusLabel, taskTypeLabel, useT } from '../lib/i18n'
 import { DEFAULT_FILTERS, countActiveFilters, filterTasks } from '../lib/taskFilters'
 import Icon from '../components/Icons'
 import OverlayPortal from '../components/OverlayPortal'
@@ -453,7 +453,10 @@ function Subtasks({ t }) {
       {t.subtasks.map((s) => (
         <label key={s.id} className="hv" style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '5px 6px', margin: '0 -6px', borderRadius: 6, cursor: 'pointer' }}>
           <input type="checkbox" checked={s.status === 'done'} onChange={() => toggle(s)} style={{ accentColor: 'var(--acc)', width: 15, height: 15, flex: 'none' }} />
-          <span style={{ flex: 1, textDecoration: s.status === 'done' ? 'line-through' : 'none', color: s.status === 'done' ? 'var(--muted)' : 'var(--fg)' }}>{s.title}</span>
+          <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span style={{ textDecoration: s.status === 'done' ? 'line-through' : 'none', color: s.status === 'done' ? 'var(--muted)' : 'var(--fg)' }}>{s.title}</span>
+            {s.validation && !s.title?.includes('Validación rápida:') && <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>→ {L('Validación rápida', 'Quick validation')}: {s.validation}</span>}
+          </span>
           {s.agent && <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{s.agent}</span>}
           {s.status !== 'done' && s.status !== 'pending' && <span className="mono" style={{ fontSize: 10.5, color: STATUS[s.status]?.color }}>{statusLabel(s.status, lang)}</span>}
         </label>
@@ -608,7 +611,14 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
       setReview(null); setComment('')
     } catch (e) { toast(L('No se pudo enviar la revisión', 'Could not submit review'), e.message, true) } finally { setReviewing(false) }
   }
-  const sendMessage = (body, recipient) => api.post('/api/messages', { body, recipient, task_id: id }).then(() => toast(L('Mensaje enviado', 'Message sent'), `${L('para', 'to')} ${recipient === '*' ? L('cualquier agente', 'any agent') : recipient}`))
+  const sendMessage = (body, recipient, extra = {}) => {
+    const payload = { body, recipient, ...extra, task_id: id }
+    if (extra?.reply_to && !payload.kind) payload.kind = 'answer'
+    return api.post('/api/messages', payload).then(() => toast(
+      extra?.reply_to ? L('Respuesta enviada', 'Reply sent') : L('Mensaje enviado', 'Message sent'),
+      `${L('para', 'to')} ${recipient === '*' ? L('cualquier agente', 'any agent') : recipient}`
+    ))
+  }
   const tabs = [
     ['plan', L('Plan técnico', 'Technical plan'), ''],
     ['files', L('Archivos', 'Files'), files.length],
@@ -629,6 +639,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
               <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>{t.code || `#${t.id}`}</span>
               <ProjBadge p={p} />
               <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 10.5, padding: '2px 7px', borderRadius: 5, border: '1px solid var(--line)' }}><Dot c={STATUS[t.status].color} />{statusLabel(t.status, lang)}</span>
+              {t.task_type && TASK_TYPE[t.task_type] && <span className="mono" style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 5, background: tint(TASK_TYPE[t.task_type].color, 0.14), color: TASK_TYPE[t.task_type].color }}>{taskTypeLabel(t.task_type, lang)}</span>}
               <span style={{ fontSize: 11.5, color: PRIORITY[t.priority].color }}>● {priorityLabel(t.priority, lang)}</span>
             </>}
             {t && <button className="hv" onClick={() => onEdit(t)} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}><Icon name="edit" size={13} />{L('Editar', 'Edit')}</button>}
@@ -690,7 +701,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           {!t && !error && Array.from({ length: 6 }).map((_, i) => <div key={i} className="skel" style={{ height: 18, marginBottom: 10, width: `${90 - i * 8}%` }} />)}
           {t && tab === 'plan' && <Dependencies t={t} allTasks={allTasks} onOpenTask={onOpenTask} />}
           {t && tab === 'plan' && <Subtasks t={t} />}
-          {t && tab === 'plan' && <Markdown source={planMarkdown(t, en)} onCopy={() => toast(L('Bloque copiado', 'Snippet copied'), L('portapapeles', 'clipboard'))} />}
+          {t && tab === 'plan' && <Markdown source={planMarkdown(t, en)} projectId={t.project_id} onCopy={() => toast(L('Bloque copiado', 'Snippet copied'), L('portapapeles', 'clipboard'))} />}
           {t && tab === 'files' && (files.length ? (
             <div style={{ border: '1px solid var(--line)', borderRadius: 9, overflow: 'hidden' }}>
               {files.map((f) => (
@@ -820,6 +831,24 @@ function TestsTab({ last, runs, task }) {
       <div className="mono" style={{ border: '1px solid var(--line)', borderRadius: 9, background: 'var(--bg)', padding: '12px 14px', fontSize: 12, lineHeight: 1.7, whiteSpace: 'pre', overflowX: 'auto', maxHeight: 420 }}>
         {lines.map((ln, i) => <div key={i} style={{ color: ln.c }}>{ln.t || ' '}</div>)}
       </div>
+      {Array.isArray(last.screenshots) && last.screenshots.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase', margin: '4px 0 0' }}>{L('Capturas de la ejecución', 'Run screenshots')}</span>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 8 }}>
+            {last.screenshots.map((shot) => {
+              const rel = String(shot).replace(/^\.?\//, '').replace(/^media\//, '')
+              const url = `/api/artifacts/${encodeURIComponent(task.project_id)}/media/${rel.split('/').map(encodeURIComponent).join('/')}`
+              const name = rel.split('/').pop() || rel
+              return (
+                <a key={shot} href={url} target="_blank" rel="noreferrer" style={{ border: '1px solid var(--line)', borderRadius: 8, overflow: 'hidden', background: 'var(--bg)', textDecoration: 'none', color: 'inherit' }}>
+                  <img src={url} alt={name} loading="lazy" style={{ display: 'block', width: '100%', height: 104, objectFit: 'cover' }} />
+                  <div className="mono trunc" style={{ padding: '4px 7px', fontSize: 10.5, color: 'var(--muted)' }} title={shot}>{name}</div>
+                </a>
+              )
+            })}
+          </div>
+        </div>
+      )}
       {runs.length > 1 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase', margin: '6px 0 2px' }}>{L('Ejecuciones anteriores', 'Previous runs')}</span>

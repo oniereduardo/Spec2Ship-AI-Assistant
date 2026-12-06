@@ -1,5 +1,6 @@
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -8,7 +9,8 @@ from pydantic import BaseModel
 
 from ..db import get_conn, now, row, rows
 from ..events import publish
-from ..schemas import LogIn, PlanIn, SubtaskIn, TaskIn, TaskPatch, TestRunIn
+from ..schemas import LogIn, PlanIn, QaReportIn, SubtaskIn, TaskIn, TaskPatch, TestRunIn
+from ..services import standards
 from .projects import get_project_or_404
 from .repo import SEP, _git
 
@@ -35,14 +37,27 @@ def add_log(conn, *, project_id, task_id, message, kind="log", level="info", age
 
 def insert_task(conn, body: dict) -> dict:
     ts = now()
+    scope = body.get("technical_scope") or []
+    files = list(body.get("files") or [])
+    if not files and scope:
+        files = [s["path"] for s in scope if isinstance(s, dict) and s.get("path")]
+    plan_txt = body.get("plan", "") or ""
+    if not plan_txt and (scope or body.get("acceptance_criteria") or body.get("validation_strategy")):
+        plan_txt = standards.render_task_plan_markdown({**body, "files": files})
     cur = conn.execute(
-        "INSERT INTO tasks(project_id,parent_id,code,title,description,status,priority,agent,plan,tags,files,"
-        "sprint,estimated_hours,position,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO tasks(project_id,parent_id,code,title,description,status,priority,task_type,agent,plan,"
+        "prerequisites,technical_scope,out_of_scope,acceptance_criteria,validation_strategy,validation,"
+        "tags,files,sprint,estimated_hours,position,created_at,updated_at,completed_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (body["project_id"], body.get("parent_id"), body.get("code") or None, body["title"],
          body.get("description", ""), body.get("status", "pending"), body.get("priority", "medium"),
-         body.get("agent", ""), body.get("plan", ""), json.dumps(body.get("tags", []), ensure_ascii=False),
-         json.dumps(body.get("files", []), ensure_ascii=False), (body.get("sprint") or "").strip(),
-         body.get("estimated_hours"), body.get("position", 0), ts, ts, ts if body.get("status") == "done" else None))
+         standards.normalize_task_type(body.get("task_type")), body.get("agent", ""), plan_txt,
+         body.get("prerequisites", ""), json.dumps(scope, ensure_ascii=False),
+         body.get("out_of_scope", ""), json.dumps(body.get("acceptance_criteria") or [], ensure_ascii=False),
+         body.get("validation_strategy", ""), body.get("validation", ""),
+         json.dumps(body.get("tags", []), ensure_ascii=False), json.dumps(files, ensure_ascii=False),
+         (body.get("sprint") or "").strip(), body.get("estimated_hours"), body.get("position", 0),
+         ts, ts, ts if body.get("status") == "done" else None))
     return get_task_or_404(conn, cur.lastrowid)
 
 
@@ -185,10 +200,13 @@ def get_task(task_id: int):
         t["logs"] = rows(conn.execute(
             "SELECT * FROM task_logs WHERE task_id=? OR task_id IN (SELECT id FROM tasks WHERE parent_id=?)"
             " ORDER BY created_at DESC, id DESC LIMIT 300", (task_id, task_id)))
-        t["messages"] = rows(conn.execute("SELECT * FROM messages WHERE task_id=? ORDER BY created_at, id", (task_id,)))
+        t["messages"] = rows(conn.execute(
+            "SELECT m.*, rp.sender reply_sender, rp.body reply_body, rp.kind reply_kind FROM messages m "
+            "LEFT JOIN messages rp ON rp.id=m.reply_to WHERE m.task_id=? ORDER BY m.created_at, m.id", (task_id,)))
         t["tests"] = rows(conn.execute(
             "SELECT * FROM test_runs WHERE task_id=? OR task_id IN (SELECT id FROM tasks WHERE parent_id=?)"
             " ORDER BY created_at DESC", (task_id, task_id)))
+        t["qa_report"] = row(conn.execute("SELECT * FROM qa_reports WHERE task_id=?", (task_id,)).fetchone())
         t.update(_deps_for(conn, task_id))
         return t
 
@@ -238,7 +256,7 @@ def _patch(conn, task_id: int, changes: dict, note: Optional[str] = None, agent:
     if not changes and not commits and not note:
         return before
     if changes:
-        for k in ("tags", "files"):
+        for k in ("tags", "files", "technical_scope", "acceptance_criteria"):
             if k in changes:
                 changes[k] = json.dumps(changes[k], ensure_ascii=False)
         if "status" in changes:
@@ -389,11 +407,30 @@ def set_plan(task_id: int, body: PlanIn):
     from .actions import notify_if_closed
     with get_conn() as conn:
         t = get_task_or_404(conn, task_id)
-        changes: dict[str, Any] = {"plan": body.plan, "review_state": "pending_review" if needs_review(t) else ""}
+        parsed = standards.parse_plan_markdown(body.plan) if body.plan else {}
+        changes: dict[str, Any] = {"review_state": "pending_review" if needs_review(t) else ""}
+        for field_name in ("task_type", "prerequisites", "technical_scope", "out_of_scope", "acceptance_criteria", "validation_strategy"):
+            explicit = getattr(body, field_name)
+            if explicit is not None:
+                if field_name in ("technical_scope", "acceptance_criteria"):
+                    changes[field_name] = [x.model_dump() for x in explicit]
+                else:
+                    changes[field_name] = explicit
+            elif field_name in parsed:
+                changes[field_name] = parsed[field_name]
+        merged = {**t, **changes}
+        plan_text = body.plan.strip() if body.plan and body.plan.strip() else standards.render_task_plan_markdown(
+            merged,
+            rows(conn.execute("SELECT * FROM tasks WHERE parent_id=? AND deleted_at IS NULL ORDER BY position, id", (task_id,))),
+            _deps_for(conn, task_id)["blocked_by"],
+        )
+        changes["plan"] = plan_text
+        if changes.get("technical_scope") and not t.get("files"):
+            changes["files"] = [s["path"] for s in changes["technical_scope"] if isinstance(s, dict) and s.get("path")]
         if body.estimated_hours is not None:
             changes["estimated_hours"] = body.estimated_hours
         elif t.get("estimated_hours") is None:
-            m = re.search(r"(?:estimad[oa]|duraci[oó]n|tiempo|effort|estimate)[^0-9]{0,20}(\d+(?:[.,]\d+)?)\s*h\b", body.plan, re.I)
+            m = re.search(r"(?:estimad[oa]|duraci[oó]n|tiempo|effort|estimate)[^0-9]{0,20}(\d+(?:[.,]\d+)?)\s*h\b", plan_text, re.I)
             if m:
                 changes["estimated_hours"] = float(m.group(1).replace(",", "."))
         if body.set_status and t["status"] == "pending":
@@ -401,7 +438,7 @@ def set_plan(task_id: int, body: PlanIn):
         t = _patch(conn, task_id, changes, agent=body.agent)
         add_log(conn, project_id=t["project_id"], task_id=task_id, kind="plan", agent=body.agent,
                 message="Plan de implementación actualizado" + (f" ({t['estimated_hours']:g} h)" if t.get("estimated_hours") else ""),
-                data={"plan": body.plan, "estimated_hours": t.get("estimated_hours")})
+                data={"plan": plan_text, "estimated_hours": t.get("estimated_hours")})
         _plan_artifact(conn, t, body.agent)
     publish("task.updated", t)
     if t.get("review_state") == "pending_review":
@@ -421,18 +458,176 @@ def _art_name(prefix: str, t: dict) -> str:
 
 def _plan_artifact(conn, t: dict, agent: str) -> None:
     from .artifacts import upsert
-    subs = rows(conn.execute("SELECT title, status, agent FROM tasks WHERE parent_id=? AND deleted_at IS NULL ORDER BY position, id", (t["id"],)))
-    est = f"  \n**Tiempo estimado:** {t['estimated_hours']:g} h" if t.get("estimated_hours") else ""
-    body = [f"# Plan técnico · {t['title']}", "",
-            f"**Tarea:** {t['code'] or '#' + str(t['id'])}  ", f"**Fase actual:** {STATUS_ES[t['status']]}  ",
-            f"**Generado por:** {agent or t['agent'] or 'agente'}{est}", ""]
-    if t["description"]:
-        body += ["## Objetivo", "", t["description"], ""]
-    body += ["## Plan", "", t["plan"].strip(), ""]
-    if subs:
-        body += ["## Subtareas", ""] + [f"- [{'x' if s['status'] == 'done' else ' '}] {s['title']}" + (f" — **{s['agent']}**" if s["agent"] else "") for s in subs]
-    upsert(t["project_id"], _art_name("plan", t), f"Plan técnico · {t['title']}", "plan", "\n".join(body) + "\n",
+    subs = rows(conn.execute("SELECT title, status, agent, validation FROM tasks WHERE parent_id=? AND deleted_at IS NULL ORDER BY position, id", (t["id"],)))
+    blocked = _deps_for(conn, t["id"])["blocked_by"]
+    raw_plan = (t.get("plan") or "").strip()
+    if "## 1. Ficha de la Tarea" in raw_plan:
+        body_md = f"# Plan técnico · {t['title']}\n\n{raw_plan}\n"
+    else:
+        body_md = f"# Plan técnico · {t['title']}\n\n" + standards.render_task_plan_markdown(
+            t, subs, blocked, extra_notes=raw_plan
+        )
+    upsert(t["project_id"], _art_name("plan", t), f"Plan técnico · {t['title']}", "plan", body_md,
            task=t["code"] or f"#{t['id']}", task_id=t["id"], author=agent or t["agent"] or "")
+
+
+def _extract_fix_snippets_from_git(repo_path: str, commits: list[dict], max_items: int = 3) -> list[dict[str, Any]]:
+    """Extrae de solo lectura fragmentos antes/después (error_snippet / fix_snippet) de commits `fix` vinculados."""
+    if not repo_path or not commits or not (Path(repo_path) / ".git").exists():
+        return []
+    fix_commits = [c for c in commits if re.match(r"^(fix|bugfix)\b", str(c.get("subject") or ""), re.I)]
+    findings: list[dict[str, Any]] = []
+    for cm in fix_commits[:max_items]:
+        diff_txt = _git(repo_path, "show", "-U2", "--no-color", "--format=", cm["hash"])
+        if not diff_txt:
+            continue
+        cur_file = ""
+        cur_lines = ""
+        before: list[str] = []
+        after: list[str] = []
+
+        def _flush() -> None:
+            if cur_file and (before or after) and len(findings) < max_items:
+                findings.append({
+                    "defect": cm.get("subject") or "Corrección aplicada en commit fix",
+                    "file": cur_file,
+                    "lines": cur_lines,
+                    "error_snippet": "\n".join(before[:20]),
+                    "fix_snippet": "\n".join(after[:20]),
+                    "commit": cm.get("short") or cm["hash"][:7],
+                })
+
+        for ln in diff_txt.splitlines():
+            if ln.startswith("diff --git "):
+                _flush()
+                before, after, cur_lines = [], [], ""
+                m_f = re.search(r" b/(.+)$", ln)
+                cur_file = m_f.group(1).strip() if m_f else ""
+                continue
+            if ln.startswith("Binary files ") or ln.startswith(("--- ", "+++ ")):
+                if ln.startswith("Binary files "):
+                    cur_file = ""
+                continue
+            if ln.startswith("@@"):
+                if before or after:
+                    _flush()
+                    before, after = [], []
+                m_h = re.search(r"@@\s*-(\d+)(?:,\d+)?\s+\+(\d+)(?:,(\d+))?\s*@@", ln)
+                if m_h:
+                    start = int(m_h.group(2))
+                    span = max(1, int(m_h.group(3) or "1"))
+                    cur_lines = f"L{start}-L{start + span - 1}" if span > 1 else f"L{start}"
+                continue
+            if cur_file and cur_lines:
+                if ln.startswith("-") and not ln.startswith("---"):
+                    before.append(ln[1:])
+                elif ln.startswith("+") and not ln.startswith("+++"):
+                    after.append(ln[1:])
+                elif ln.startswith(" "):
+                    if len(before) < 20:
+                        before.append(ln[1:])
+                    if len(after) < 20:
+                        after.append(ln[1:])
+        _flush()
+        if len(findings) >= max_items:
+            break
+    return findings
+
+
+def _ingest_task_screenshots(project_id: str, folder_key: str, raw_paths: list[str], repo_path: str = "") -> list[str]:
+    """Copia capturas externas a projects/<id>/artifacts/media/<folder_key>/ y normaliza sus rutas relativas."""
+    from .artifacts import MEDIA_EXTS, _dir as _art_dir
+
+    if not raw_paths:
+        return []
+    safe_folder = re.sub(r"[^A-Za-z0-9._-]+", "-", str(folder_key or "")).strip("-") or "qa"
+    art_dir = _art_dir(project_id, create=True)
+    mroot = (art_dir / "media").resolve()
+    out: list[str] = []
+    seen: set[str] = set()
+
+    for raw in raw_paths:
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        norm = s.replace("\\", "/")
+        if norm.startswith("./"):
+            norm = norm[2:]
+        if norm.startswith("media/") and ".." not in Path(norm).parts:
+            existing = (art_dir / norm).resolve()
+            if existing.is_file() and mroot in existing.parents and existing.suffix.lower() in MEDIA_EXTS:
+                rel = "media/" + existing.relative_to(mroot).as_posix()
+                if rel not in seen:
+                    seen.add(rel)
+                    out.append(rel)
+                continue
+
+        candidates: list[Path] = []
+        p_raw = Path(s).expanduser()
+        candidates.append(p_raw)
+        if repo_path and not p_raw.is_absolute():
+            candidates.append(Path(repo_path) / s)
+        if not p_raw.is_absolute():
+            candidates.append(art_dir / norm)
+
+        copied = False
+        for cand in candidates:
+            try:
+                resolved = cand.resolve()
+            except OSError:
+                continue
+            if not resolved.is_file() or resolved.suffix.lower() not in MEDIA_EXTS:
+                continue
+            if mroot in resolved.parents:
+                rel = "media/" + resolved.relative_to(mroot).as_posix()
+            else:
+                dest_dir = art_dir / "media" / safe_folder
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                safe_name = re.sub(r"[^A-Za-z0-9._ -]+", "_", resolved.name).strip() or f"capture{resolved.suffix.lower()}"
+                dest = dest_dir / safe_name
+                if dest.resolve() != resolved:
+                    shutil.copy2(resolved, dest)
+                rel = f"media/{safe_folder}/{safe_name}"
+            if rel not in seen:
+                seen.add(rel)
+                out.append(rel)
+            copied = True
+            break
+
+        if not copied and norm.startswith("media/") and ".." not in Path(norm).parts:
+            if norm not in seen:
+                seen.add(norm)
+                out.append(norm)
+    return out
+
+
+def _discover_task_media(project_id: str, code: str | None, task_id: int) -> list[str]:
+    """Descubre automáticamente capturas QA guardadas en artifacts/media/<CODE>* o task-<id>*."""
+    from .artifacts import MEDIA_EXTS, _dir as _art_dir
+
+    mroot = _art_dir(project_id) / "media"
+    if not mroot.is_dir():
+        return []
+    tokens = [f"task-{task_id}"]
+    if code and code.strip():
+        tokens.insert(0, code.strip())
+    rx = re.compile(r"^(?:" + "|".join(rf"{re.escape(tok)}(?:[-_.].*)?" for tok in tokens) + r")$", re.IGNORECASE)
+    found: list[str] = []
+    seen: set[str] = set()
+    for entry in sorted(mroot.iterdir(), key=lambda p: p.name.lower()):
+        if entry.is_dir() and rx.match(entry.name):
+            for f in sorted(entry.rglob("*"), key=lambda p: p.as_posix().lower()):
+                if f.is_file() and f.suffix.lower() in MEDIA_EXTS:
+                    rel = "media/" + f.relative_to(mroot).as_posix()
+                    if rel not in seen:
+                        seen.add(rel)
+                        found.append(rel)
+        elif entry.is_file() and entry.suffix.lower() in MEDIA_EXTS and rx.match(entry.stem):
+            rel = "media/" + entry.name
+            if rel not in seen:
+                seen.add(rel)
+                found.append(rel)
+    return found
 
 
 def _qa_artifact(conn, t: dict, agent: str) -> None:
@@ -440,26 +635,92 @@ def _qa_artifact(conn, t: dict, agent: str) -> None:
     runs = rows(conn.execute(
         "SELECT * FROM test_runs WHERE task_id=? OR task_id IN (SELECT id FROM tasks WHERE parent_id=?) ORDER BY created_at DESC",
         (t["id"], t["id"])))
-    if not runs:
+    qa = row(conn.execute("SELECT * FROM qa_reports WHERE task_id=?", (t["id"],)).fetchone())
+    if not runs and not qa:
         return
-    last = runs[0]
-    ok = last["status"] == "passed"
-    label = {"passed": "Pasó", "failed": "Falló", "error": "Error", "skipped": "Omitido"}
-    body = [f"# Reporte QA · {t['title']}", "",
-            f"**Tarea:** {t['code'] or '#' + str(t['id'])}  ", f"**Última ejecución:** {last['created_at'][:16].replace('T', ' ')} UTC  ",
-            f"**Agente:** {last['agent'] or agent or '—'}", "", "## Resultado", "",
-            f"> [!{'TIP' if ok else 'CAUTION'}]",
-            f"> {label[last['status']]}: {last['passed']} en verde, {last['failed']} fallidos, {last['skipped']} omitidos"
-            + (f" · {last['duration_ms'] / 1000:.1f} s" if last["duration_ms"] else ""), "",
-            "## Ejecuciones", "", "| Fecha | Suite | Comando | Resultado | ✓ | ✗ | ⊘ |", "| --- | --- | --- | --- | --- | --- | --- |"]
-    for r in runs[:20]:
-        res = label[r["status"]] if r["status"] == "passed" else f"**{label[r['status']]}**"
-        body.append(f"| {r['created_at'][:16].replace('T', ' ')} | {r['suite'] or '—'} | `{r['command'] or '—'}` | {res} | {r['passed']} | {r['failed']} | {r['skipped']} |")
-    if last["output"]:
-        out = last["output"][-4000:].replace("```", "ˋˋˋ")
-        body += ["", "## Salida de la última ejecución", "", "```text", out.rstrip(), "```"]
-    upsert(t["project_id"], _art_name("qa", t), f"Reporte QA · {t['title']}", "qa", "\n".join(body) + "\n",
-           task=t["code"] or f"#{t['id']}", task_id=t["id"], author=last["agent"] or agent or "")
+    commits: list[dict] = []
+    auto_findings: list[dict[str, Any]] = []
+    try:
+        proj = row(conn.execute("SELECT path FROM projects WHERE id=?", (t["project_id"],)).fetchone())
+        cinfo = list_task_commits(t["id"], limit=15)
+        commits = cinfo.get("commits") or []
+        if proj and not (qa or {}).get("findings_resolved") and commits:
+            auto_findings = _extract_fix_snippets_from_git(proj["path"], commits)
+    except Exception:
+        pass
+    discovered = _discover_task_media(t["project_id"], t.get("code"), t["id"])
+    body_md = standards.render_qa_report_markdown(
+        t, qa, runs, commits=commits, auto_findings=auto_findings, discovered_screenshots=discovered
+    )
+    author = (qa or {}).get("agent") or (runs[0]["agent"] if runs else "") or agent or ""
+    upsert(t["project_id"], _art_name("qa", t), f"Reporte QA · {t['title']}", "qa", body_md,
+           task=t["code"] or f"#{t['id']}", task_id=t["id"], author=author)
+
+
+@router.get("/tasks/{task_id}/qa-report")
+def get_qa_report(task_id: int):
+    with get_conn() as conn:
+        get_task_or_404(conn, task_id)
+        return row(conn.execute("SELECT * FROM qa_reports WHERE task_id=?", (task_id,)).fetchone())
+
+
+@router.put("/tasks/{task_id}/qa-report")
+@router.post("/tasks/{task_id}/qa-report")
+def upsert_qa_report(task_id: int, body: QaReportIn):
+    with get_conn() as conn:
+        t = get_task_or_404(conn, task_id)
+        root = get_task_or_404(conn, t["parent_id"]) if t["parent_id"] else t
+        ts = now()
+        existing = conn.execute("SELECT created_at FROM qa_reports WHERE task_id=?", (root["id"],)).fetchone()
+        created_at = existing["created_at"] if existing else ts
+        proj = row(conn.execute("SELECT path FROM projects WHERE id=?", (root["project_id"],)).fetchone())
+        shots = _ingest_task_screenshots(
+            root["project_id"], root.get("code") or f"task-{root['id']}", body.screenshots, repo_path=(proj or {}).get("path", "")
+        )
+        conn.execute(
+            """INSERT INTO qa_reports(
+                 task_id, project_id, intervention_type, environment, verdict, summary,
+                 changes_trace, test_matrix, findings_resolved, findings_pending,
+                 commands_output, evidence_links, screenshots, agent, created_at, updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(task_id) DO UPDATE SET
+                 intervention_type=excluded.intervention_type,
+                 environment=excluded.environment,
+                 verdict=excluded.verdict,
+                 summary=excluded.summary,
+                 changes_trace=excluded.changes_trace,
+                 test_matrix=excluded.test_matrix,
+                 findings_resolved=excluded.findings_resolved,
+                 findings_pending=excluded.findings_pending,
+                 commands_output=excluded.commands_output,
+                 evidence_links=excluded.evidence_links,
+                 screenshots=excluded.screenshots,
+                 agent=excluded.agent,
+                 updated_at=excluded.updated_at""",
+            (
+                root["id"], root["project_id"], body.intervention_type, body.environment, body.verdict, body.summary,
+                json.dumps([x.model_dump() for x in body.changes_trace], ensure_ascii=False),
+                json.dumps([x.model_dump() for x in body.test_matrix], ensure_ascii=False),
+                json.dumps([x.model_dump() if hasattr(x, "model_dump") else x for x in body.findings_resolved], ensure_ascii=False),
+                json.dumps([x.model_dump() if hasattr(x, "model_dump") else x for x in body.findings_pending], ensure_ascii=False),
+                body.commands_output,
+                json.dumps(body.evidence_links, ensure_ascii=False),
+                json.dumps(shots, ensure_ascii=False),
+                body.agent or root["agent"] or "",
+                created_at, ts,
+            ),
+        )
+        qa = row(conn.execute("SELECT * FROM qa_reports WHERE task_id=?", (root["id"],)).fetchone())
+        add_log(
+            conn, project_id=root["project_id"], task_id=root["id"], kind="test",
+            level="success" if body.verdict == "APROBADO" else ("warn" if body.verdict == "APROBADO CON OBSERVACIONES" else "error"),
+            agent=body.agent or root["agent"] or "",
+            message=f"Reporte QA actualizado ({body.verdict})",
+            data={"verdict": body.verdict, "intervention_type": body.intervention_type},
+        )
+        _qa_artifact(conn, root, body.agent or root["agent"] or "")
+    publish("task.updated", {"id": root["id"], "project_id": root["project_id"], "qa_verdict": body.verdict})
+    return qa
 
 
 def needs_review(t: dict) -> bool:
@@ -614,17 +875,25 @@ def create_test_run(task_id: int, body: TestRunIn):
     from .actions import notify_if_closed
     with get_conn() as conn:
         t = get_task_or_404(conn, task_id)
+        root = get_task_or_404(conn, t["parent_id"]) if t["parent_id"] else t
+        proj = row(conn.execute("SELECT path FROM projects WHERE id=?", (root["project_id"],)).fetchone())
+        shots = _ingest_task_screenshots(
+            root["project_id"], root.get("code") or f"task-{root['id']}", body.screenshots, repo_path=(proj or {}).get("path", "")
+        )
         cur = conn.execute(
-            "INSERT INTO test_runs(task_id,suite,command,status,passed,failed,skipped,duration_ms,output,agent,"
-            "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO test_runs(task_id,suite,command,status,passed,failed,skipped,duration_ms,output,screenshots,agent,"
+            "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (task_id, body.suite, body.command, body.status, body.passed, body.failed, body.skipped,
-             body.duration_ms, body.output[-20000:], body.agent, now()))
+             body.duration_ms, body.output[-20000:], json.dumps(shots, ensure_ascii=False), body.agent, now()))
         run = row(conn.execute("SELECT * FROM test_runs WHERE id=?", (cur.lastrowid,)).fetchone())
         assert run is not None
+        log_data: dict[str, Any] = {"test_run_id": run["id"], "command": body.command}
+        if shots:
+            log_data["screenshots"] = shots
         add_log(conn, project_id=t["project_id"], task_id=task_id, kind="test", agent=body.agent,
                 level="success" if body.status == "passed" else ("warn" if body.status == "skipped" else "error"),
                 message=f"Tests {body.suite or ''} {body.status}: {body.passed}✓ {body.failed}✗ {body.skipped}⊘".strip(),
-                data={"test_run_id": run["id"], "command": body.command})
+                data=log_data)
         if t["status"] in ("in_progress", "pending", "planning"):
             _patch(conn, task_id, {"status": "testing"}, agent=body.agent)
         root = get_task_or_404(conn, t["parent_id"]) if t["parent_id"] else get_task_or_404(conn, task_id)

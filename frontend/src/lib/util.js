@@ -28,6 +28,12 @@ export const PRIORITY = {
   medium: { label: 'Media', color: '#D29922', n: 2 },
   low: { label: 'Baja', color: '#8B93A1', n: 1 },
 }
+export const TASK_TYPE = {
+  feature: { label: 'Nueva Funcionalidad', color: '#4C8DFF' },
+  modification: { label: 'Modificación', color: '#7C7CF0' },
+  bugfix: { label: 'Bugfix', color: '#F05252' },
+  refactor: { label: 'Refactor', color: '#2FB67C' },
+}
 // Estados de los casos de uso en la red.
 export const UCST = {
   planned: { label: 'Planificado', color: '#8B93A1' },

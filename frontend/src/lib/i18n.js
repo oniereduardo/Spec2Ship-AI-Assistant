@@ -45,6 +45,13 @@ export const PRIORITY_EN = {
   low: 'Low',
 }
 
+export const TASK_TYPE_EN = {
+  feature: 'New Feature',
+  modification: 'Modification',
+  bugfix: 'Bugfix',
+  refactor: 'Refactor',
+}
+
 export const UCST_EN = {
   planned: 'Planned',
   implemented: 'Implemented',
@@ -64,6 +71,11 @@ export function columnLabel(id, lang = currentLang) {
 export function priorityLabel(key, lang = currentLang) {
   const es = { critical: 'Urgente', high: 'Alta', medium: 'Media', low: 'Baja' }
   return (lang === 'en' ? PRIORITY_EN[key] : es[key]) ?? key
+}
+
+export function taskTypeLabel(key, lang = currentLang) {
+  const es = { feature: 'Nueva Funcionalidad', modification: 'Modificación', bugfix: 'Bugfix', refactor: 'Refactor' }
+  return (lang === 'en' ? TASK_TYPE_EN[key] : es[key]) ?? key
 }
 
 export function ucStatusLabel(key, lang = currentLang) {

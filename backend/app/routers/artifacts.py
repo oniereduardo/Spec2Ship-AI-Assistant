@@ -6,12 +6,14 @@ Metadatos en frontmatter YAML: title, project, type, tags, author, created, upda
 """
 import re
 import subprocess
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ..config import HOME, ORCH_ROOT, PROJECTS_DIR
@@ -25,6 +27,7 @@ GENERAL_DIR = ORCH_ROOT / "artifacts"
 DOWNLOADS = HOME / "Downloads"
 FRONT = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.S)
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,120}\.md$")
+MEDIA_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp"}
 
 
 class ArtifactIn(BaseModel):
@@ -74,6 +77,13 @@ def _dir(project_id: str, create: bool = False) -> Path:
         if project_id not in _projects():
             raise HTTPException(404, f"Proyecto '{project_id}' no existe")
         d = PROJECTS_DIR / project_id / "artifacts"
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def media_dir(project_id: str, create: bool = False) -> Path:
+    d = _dir(project_id, create=create) / "media"
     if create:
         d.mkdir(parents=True, exist_ok=True)
     return d
@@ -149,9 +159,9 @@ def slug(text: str) -> str:
 
 EXAMPLES = [
     ("plan", "Plan técnico · Ejemplo de caso de uso",
-     "# Plan técnico · Ejemplo de caso de uso\n\n## Objetivo\n\nMostrar cómo se ve un plan generado por el agente.\n\n## Plan\n\n1. Modelo y reglas del caso de uso\n2. Acceso a datos\n3. Interfaz o endpoint\n4. Tests unitarios y de integración\n\n## Subtareas\n\n- [x] Lógica y datos — **Claude Code**\n- [ ] UI y QA — **Antigravity**\n"),
+     "# Plan técnico · Ejemplo de caso de uso\n\n## 1. Ficha de la Tarea\n\n- **Código y Título:** `PRJ-001` — Implementar caso de uso de ejemplo\n- **Tipo:** `Nueva Funcionalidad`\n- **Estimación y Prioridad:** 4 h · Prioridad **Media**\n- **Objetivo / Valor:** Mostrar un plan estructurado bajo `GLOBAL_TASK_PLANNING_STANDARD`.\n- **Dependencias / Prerrequisitos:** Sin dependencias bloqueantes registradas.\n\n## 2. Alcance Técnico e Impacto\n\n**Archivos a crear / modificar:**\n- `src/use_case.py`: Lógica del caso de uso.\n- `tests/test_use_case.py`: Pruebas unitarias.\n\n**Fuera de alcance (Out of Scope):** Módulos no relacionados.\n\n## 3. Criterios de Aceptación Verificables (Contrato de Prueba)\n\n- `CA-01 [Flujo Principal]: Dado un entorno válido, cuando se ejecuta el caso de uso, entonces retorna el resultado esperado.`\n- `CA-02 [Caso Borde / Error]: Dado un parámetro inválido, cuando se invoca el caso de uso, entonces devuelve error controlado.`\n\n## 4. Plan de Ejecución Atómico (Subtareas)\n\n- [x] Paso 1: Implementar lógica y acceso a datos -> Validación rápida: Pruebas unitarias en verde — **Claude Code**\n- [ ] Paso 2: Integrar UI y cerrar QA -> Validación rápida: Suite E2E sin regresiones — **Antigravity**\n\n## 5. Estrategia de Validación\n\nEjecutar pruebas unitarias y de integración del proyecto antes de mover a `PRUEBAS / QA`.\n"),
     ("qa", "Reporte QA · Ejemplo de ejecución",
-     "# Reporte QA · Ejemplo de ejecución\n\n## Resultado\n\n> [!TIP]\n> Pasó: 12 en verde, 0 fallidos, 0 omitidos\n\n## Ejecuciones\n\n| Suite | Comando | Resultado |\n| --- | --- | --- |\n| unit | `make test` | Pasó |\n"),
+     "# Reporte QA · PRJ-001 — Ejemplo de ejecución\n\n## 1. Encabezado y Resumen Ejecutivo\n\n- **Código de Tarea:** `PRJ-001`\n- **Fecha:** 2026-12-06\n- **Tipo de Intervención:** `Nueva Funcionalidad`\n- **Entorno de Ejecución:** Local · Suite automatizada\n- **Veredicto:** **APROBADO**\n\n> [!TIP]\n> Validación completada con 12 pruebas en verde, 0 fallidas y 0 omitidas.\n\n## 2. Trazabilidad de Cambios (Código vs. Plan)\n\n| Commit | Archivo | Tipo (Nuevo/Modificado/Fix) | Descripción del cambio |\n| :--- | :--- | :--- | :--- |\n| `a1b2c3d` | `src/use_case.py` | Nuevo | Implementación del caso de uso |\n\n## 3. Matriz de Pruebas Ejecutadas (Vinculada a los Criterios de Aceptación)\n\n| ID / CA | Escenario / Flujo | Precondición / Datos | Resultado Esperado | Estado (PASS/FAIL/SKIP) | Evidencia (Captura / Log) |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n| `CA-01` | Flujo Principal | Datos válidos | Resultado esperado sin errores | **PASS** | `make test` |\n\n## 4. Hallazgos y Correcciones Aplicadas Durante QA\n\n### Resueltos en el ciclo\n\n#### Hallazgo 1: Manejo de entrada vacía en el caso de uso\n\n- **Archivo:** `src/use_case.py:L10-L14` · **Prueba de regresión:** `tests/test_use_case.py::test_empty_input` · **Commit:** `a1b2c3d`\n\n**Código donde se detectó el error (`src/use_case.py:L10-L14`):**\n\n```python\ndef execute(value: str) -> str:\n    return value.strip().upper()\n```\n\n**Solución aplicada:**\n\n```python\ndef execute(value: str) -> str:\n    if not value or not value.strip():\n        raise ValueError(\"Entrada vacía\")\n    return value.strip().upper()\n```\n\n### Pendientes / Riesgos / Limitaciones de entorno\n\n- Sin limitaciones pendientes.\n\n## 5. Validación Técnica y Evidencias\n\n```text\n$ make test\n12 passed, 0 failed, 0 skipped\n```\n\n### Capturas y artefactos vinculados\n\n- `CA-01` → Log de `make test`\n"),
     ("release", "Notas de versión · Ejemplo 1.0.0",
      "# Notas de versión · Ejemplo 1.0.0\n\n## Novedades\n\n- Primera versión de ejemplo\n\n## Correcciones\n\n- Ninguna\n"),
 ]
@@ -193,6 +203,22 @@ def list_artifacts(project_id: Optional[str] = None, q: Optional[str] = None, ty
                 out.append(m)
     out.sort(key=lambda m: m["updated"], reverse=True)
     return out
+
+
+@router.get("/{project_id}/media/{media_path:path}")
+def read_artifact_media(project_id: str, media_path: str):
+    root = media_dir(project_id).resolve()
+    rel = urllib.parse.unquote(media_path).lstrip("/")
+    if rel.startswith("media/"):
+        rel = rel[len("media/"):]
+    if not rel:
+        raise HTTPException(400, "Imagen no válida")
+    target = (root / rel).resolve()
+    if root not in target.parents or target.suffix.lower() not in MEDIA_EXTS:
+        raise HTTPException(400, "Imagen no válida")
+    if not target.is_file():
+        raise HTTPException(404, "Imagen no encontrada en el proyecto")
+    return FileResponse(target)
 
 
 @router.get("/{project_id}/{name}")
@@ -292,9 +318,9 @@ def export_artifact(project_id: str, name: str, body: ExportIn):
         logo_data_uri = f"data:{mime};base64,{b64}"
     try:
         if body.format == "pdf":
-            export.to_pdf(m["content"], m["title"], dest, meta_line, design=design, logo_data_uri=logo_data_uri)
+            export.to_pdf(m["content"], m["title"], dest, meta_line, design=design, logo_data_uri=logo_data_uri, base_dir=_dir(project_id))
         elif body.format == "docx":
-            export.to_docx(m["content"], m["title"], dest, meta_line)
+            export.to_docx(m["content"], m["title"], dest, meta_line, base_dir=_dir(project_id))
         else:
             dest.write_text(m["raw"], encoding="utf-8")
     except (RuntimeError, subprocess.SubprocessError, OSError) as e:

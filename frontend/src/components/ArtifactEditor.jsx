@@ -252,6 +252,7 @@ export default function ArtifactEditor({
           >
             <Markdown
               source={f.content || L("_Sin contenido._", "_No content._")}
+              projectId={f.project_id}
             />
           </div>
         )}

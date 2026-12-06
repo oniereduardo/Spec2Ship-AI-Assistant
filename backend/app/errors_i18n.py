@@ -90,6 +90,7 @@ EXACT = {
     "MCP deshabilitado": "MCP disabled",
     "Modificar la configuración del agente exige confirmación explícita": "Changing the agent's configuration requires explicit confirmation",
     "El mensaje no puede quedar vacío": "The message cannot be empty",
+    "El mensaje al que respondes no existe": "The message you are replying to does not exist",
     "Mensaje no existe": "Message does not exist",
     "Solo puedes editar tus propios mensajes": "You can only edit your own messages",
     "Modificar las instrucciones del agente exige confirmación explícita": "Changing the agent's instructions requires explicit confirmation",
@@ -118,6 +119,8 @@ EXACT = {
     "Un servidor stdio necesita un comando": "A stdio server needs a command",
     "Un use_case necesita project_id": "A use_case needs project_id",
     "Una tarea no puede depender de sí misma": "A task cannot depend on itself",
+    "Tipo de tarea no válido (usa: feature/Nueva Funcionalidad, modification/Modificación, bugfix/Bugfix, refactor/Refactor)":
+        "Invalid task type (use: feature/New Feature, modification/Modification, bugfix/Bugfix, refactor/Refactor)",
     "Ya existe un proyecto con ese id o ruta": "A project with that id or path already exists",
     "cross_project_link exige nodos de proyectos distintos": "cross_project_link requires nodes from different projects",
     "depends_on/triggers son internas; usa cross_project_link": "depends_on/triggers are internal; use cross_project_link",

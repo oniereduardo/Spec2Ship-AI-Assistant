@@ -1226,6 +1226,7 @@ function Preview({
           {full ? (
             <Markdown
               source={content}
+              projectId={a.project_id}
               onCopy={() =>
                 toast(
                   L("Bloque copiado", "Snippet copied"),

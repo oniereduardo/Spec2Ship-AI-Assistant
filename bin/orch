@@ -38,6 +38,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import Any
 
 ROOT = os.environ.get("ORCH_ROOT") or os.path.expanduser("~/.ai-orchestrator")
 CONFIG = os.path.join(ROOT, "config.json")
@@ -69,7 +70,7 @@ def token():
         return ""
 
 
-def call(method, path, body=None, timeout=60):
+def call(method: str, path: str, body: Any = None, timeout: int = 60) -> Any:
     data = json.dumps(body).encode() if body is not None else None
     headers = {"X-Orchestrator-Client": "orch-cli", "X-Orchestrator-Agent": DEFAULT_AGENT,
                "Authorization": f"Bearer {token()}"}
@@ -113,7 +114,10 @@ def task_id(ref, project):
         return int(ref)
     if "/" in ref:
         project, ref = ref.split("/", 1)
-    return call("GET", f"/api/tasks/by-code/{detect_project(project)}/{urllib.parse.quote(ref)}")["id"]
+    res = call("GET", f"/api/tasks/by-code/{detect_project(project)}/{urllib.parse.quote(ref)}")
+    if not isinstance(res, dict) or "id" not in res:
+        sys.exit(f"✗ No se encontró la tarea {ref}")
+    return int(res["id"])
 
 
 def out(obj, short=None):
@@ -124,6 +128,18 @@ def out(obj, short=None):
 
 
 KINDS = {"changes": "CAMBIOS PEDIDOS", "approval": "APROBADO", "comment": "COMENTARIO", "question": "PREGUNTA", "answer": "RESPUESTA"}
+
+
+def reply_lines(m, indent="    "):
+    """Cita el mensaje respondido para que el destinatario tenga el contexto,
+    aunque no sea el agente que lo escribió."""
+    if not m.get("reply_to"):
+        return []
+    sender = m.get("reply_sender") or "otro agente"
+    body = (m.get("reply_body") or "").strip()
+    if not body:
+        return [f"{indent}↳ En respuesta a {sender} (mensaje no disponible)"]
+    return [f"{indent}↳ En respuesta a {sender}:", *[f"{indent}    {ln}" for ln in body.splitlines()]]
 
 
 def hook_inbox(mode="auto", agent=None):
@@ -166,14 +182,14 @@ def hook_inbox(mode="auto", agent=None):
         headers = {"X-Orchestrator-Client": "orch-cli", "X-Orchestrator-Agent": agent_name,
                    "Authorization": f"Bearer {token()}", "Content-Type": "application/json"}
 
-        def req(method, path, body=None):
+        def req(method: str, path: str, body: Any = None) -> Any:
             r = urllib.request.Request(API + path, method=method, headers=headers,
                                        data=json.dumps(body).encode() if body is not None else None)
             with urllib.request.urlopen(r, timeout=2) as resp:
                 raw = resp.read().decode()
                 return json.loads(raw) if raw else None
 
-        projects = req("GET", "/api/projects")
+        projects = req("GET", "/api/projects") or []
         best = None
         for candidate in cwds:
             cwd = os.path.normcase(os.path.realpath(candidate))
@@ -208,6 +224,7 @@ def hook_inbox(mode="auto", agent=None):
         for m in reversed(msgs):
             ref = f" · tarea {m['task_code'] or '#' + str(m['task_id'])} {m['task_title'] or ''}".rstrip() if m["task_id"] else ""
             lines.append(f"\n[{m['id']}] {KINDS.get(m['kind'], m['kind'])}{ref}")
+            lines.extend(reply_lines(m))
             lines.append("    " + m["body"].replace("\n", "\n    "))
         reply_cmd = 'orch reply <id> "…"' if os.name == "nt" else f'ORCH_AGENT="{agent_name}" ~/.ai-orchestrator/bin/orch reply <id> "…"'
         lines.append("\nTenlos en cuenta en este turno. Si piden respuesta, contesta con "
@@ -235,6 +252,16 @@ def hook_inbox(mode="auto", agent=None):
 
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def _resolve_cli_screenshots(csv_val: str) -> list[str]:
+    items = []
+    for raw in (csv_val or "").split(","):
+        s = raw.strip()
+        if not s:
+            continue
+        items.append(os.path.abspath(s) if os.path.exists(s) else s)
+    return items
 
 
 def local_version() -> str:
@@ -296,21 +323,28 @@ def main():
     t = sub.add_parser("task"); ts = t.add_subparsers(dest="action", required=True)
     x = ts.add_parser("show"); x.add_argument("ref")
     x = ts.add_parser("new"); x.add_argument("title"); x.add_argument("-c", "--code"); x.add_argument("-d", "--description", default="")
-    x.add_argument("--priority", default="medium"); x.add_argument("--agent", default=DEFAULT_AGENT); x.add_argument("--status", default="pending")
+    x.add_argument("--priority", default="medium"); x.add_argument("--type", dest="task_type", default="feature")
+    x.add_argument("--agent", default=DEFAULT_AGENT); x.add_argument("--status", default="pending")
+    x.add_argument("--prerequisites", default=""); x.add_argument("--out-of-scope", default="")
+    x.add_argument("--validation-strategy", default="")
     x.add_argument("--tags", default=""); x.add_argument("--files", default=""); x.add_argument("--hours", type=float, dest="estimated_hours")
-    x = ts.add_parser("sub"); x.add_argument("ref"); x.add_argument("title"); x.add_argument("--agent", default=""); x.add_argument("-c", "--code"); x.add_argument("--hours", type=float, dest="estimated_hours")
+    x = ts.add_parser("sub"); x.add_argument("ref"); x.add_argument("title"); x.add_argument("--agent", default=""); x.add_argument("-c", "--code"); x.add_argument("--validation", default=""); x.add_argument("--hours", type=float, dest="estimated_hours")
     x = ts.add_parser("status"); x.add_argument("ref"); x.add_argument("status"); x.add_argument("-m", "--message")
     x.add_argument("--files", default=""); x.add_argument("--commits", default="")
     x = ts.add_parser("delete"); x.add_argument("ref")
 
     x = sub.add_parser("plan"); x.add_argument("ref"); x.add_argument("-f", "--file"); x.add_argument("-m", "--message")
     x.add_argument("--agent", default=DEFAULT_AGENT); x.add_argument("--hours", type=float, dest="estimated_hours")
+    x.add_argument("--type", dest="task_type"); x.add_argument("--prerequisites"); x.add_argument("--out-of-scope"); x.add_argument("--validation-strategy")
+    x = sub.add_parser("qa"); x.add_argument("ref"); x.add_argument("-f", "--file")
+    x.add_argument("--verdict", default="APROBADO"); x.add_argument("--type", dest="intervention_type", default="Nueva Funcionalidad")
+    x.add_argument("--env", dest="environment", default=""); x.add_argument("--summary", default=""); x.add_argument("--screenshots", default="", help="rutas de capturas QA separadas por coma"); x.add_argument("--agent", default=DEFAULT_AGENT)
     x = sub.add_parser("log"); x.add_argument("ref"); x.add_argument("message"); x.add_argument("--level", default="info")
     x.add_argument("--kind", default="log"); x.add_argument("--agent", default=DEFAULT_AGENT)
     x = sub.add_parser("test"); x.add_argument("ref"); x.add_argument("status", choices=["passed", "failed", "error", "skipped"])
     x.add_argument("--suite", default=""); x.add_argument("--cmd", dest="command", default=""); x.add_argument("--passed", type=int, default=0)
     x.add_argument("--failed", type=int, default=0); x.add_argument("--skipped", type=int, default=0)
-    x.add_argument("--duration-ms", type=int); x.add_argument("--output-file"); x.add_argument("--agent", default=DEFAULT_AGENT)
+    x.add_argument("--duration-ms", type=int); x.add_argument("--output-file"); x.add_argument("--screenshots", default="", help="rutas de capturas QA separadas por coma"); x.add_argument("--agent", default=DEFAULT_AGENT)
     x = sub.add_parser("claim"); x.add_argument("ref"); x.add_argument("agent", nargs="?", default=DEFAULT_AGENT)
     x = sub.add_parser("handoff"); x.add_argument("ref"); x.add_argument("from_agent"); x.add_argument("to_agent"); x.add_argument("summary")
     x.add_argument("--files", default=""); x.add_argument("--status"); x.add_argument("--no-notify", action="store_true")
@@ -353,11 +387,12 @@ def main():
     J = a.json
 
     if a.cmd == "uninstall":
+        import importlib
         from pathlib import Path as _Path
         backend_dir = _Path(__file__).resolve().parent.parent / "backend"
         if str(backend_dir) not in sys.path:
             sys.path.insert(0, str(backend_dir))
-        from app.services import uninstall as _un
+        _un = importlib.import_module("app.services.uninstall")
         if a.dry_run:
             res = _un.run_uninstall(dry_run=True, keep_data=a.keep_data)
             if J:
@@ -418,7 +453,9 @@ def main():
     if a.cmd == "task":
         if a.action == "new":
             body = {"project_id": detect_project(project), "title": a.title, "code": a.code, "description": a.description,
-                    "priority": a.priority, "agent": a.agent, "status": a.status,
+                    "priority": a.priority, "task_type": a.task_type, "agent": a.agent, "status": a.status,
+                    "prerequisites": a.prerequisites, "out_of_scope": a.out_of_scope,
+                    "validation_strategy": a.validation_strategy,
                     "tags": [x.strip() for x in a.tags.split(",") if x.strip()],
                     "files": [x.strip() for x in a.files.split(",") if x.strip()]}
             if a.estimated_hours is not None:
@@ -429,7 +466,7 @@ def main():
         if a.action == "show":
             return out(call("GET", f"/api/tasks/{tid}"))
         if a.action == "sub":
-            sub_body = {"title": a.title, "agent": a.agent, "code": a.code}
+            sub_body = {"title": a.title, "agent": a.agent, "code": a.code, "validation": a.validation}
             if a.estimated_hours is not None:
                 sub_body["estimated_hours"] = a.estimated_hours
             r = call("POST", f"/api/tasks/{tid}/subtasks", sub_body)
@@ -448,15 +485,32 @@ def main():
         if a.action == "delete":
             return out(call("DELETE", f"/api/tasks/{tid}"))
     if a.cmd == "plan":
-        text = open(a.file, encoding="utf-8").read() if a.file else (a.message or sys.stdin.read())
+        text = open(a.file, encoding="utf-8").read() if a.file else (a.message or ("" if sys.stdin.isatty() else sys.stdin.read()))
         plan_body = {"plan": text, "agent": a.agent}
         if a.estimated_hours is not None:
             plan_body["estimated_hours"] = a.estimated_hours
+        for k in ("task_type", "prerequisites", "out_of_scope", "validation_strategy"):
+            v = getattr(a, k, None)
+            if v is not None:
+                plan_body[k] = v
         r = call("POST", f"/api/tasks/{task_id(a.ref, project)}/plan", plan_body)
         if not J and r.get("review_state") == "pending_review":
             print("⏸  Plan registrado: espera la aprobación del usuario. No implementes hasta que `orch inbox` muestre «APROBADO».")
             return
         return out(r, None if J else f"✓ plan registrado ({r['status']})")
+    if a.cmd == "qa":
+        qa_body = json.loads(open(a.file, encoding="utf-8").read()) if a.file else {}
+        qa_body.setdefault("verdict", a.verdict)
+        qa_body.setdefault("intervention_type", a.intervention_type)
+        if a.environment:
+            qa_body["environment"] = a.environment
+        if a.summary:
+            qa_body["summary"] = a.summary
+        if a.screenshots:
+            qa_body["screenshots"] = _resolve_cli_screenshots(a.screenshots)
+        qa_body.setdefault("agent", a.agent)
+        r = call("PUT", f"/api/tasks/{task_id(a.ref, project)}/qa-report", qa_body)
+        return out(r, None if J else f"✓ reporte QA registrado ({r['verdict']})")
     if a.cmd == "log":
         r = call("POST", f"/api/tasks/{task_id(a.ref, project)}/logs",
                  {"message": a.message, "level": a.level, "kind": a.kind, "agent": a.agent})
@@ -465,7 +519,8 @@ def main():
         output = open(a.output_file, encoding="utf-8", errors="replace").read() if a.output_file else ""
         r = call("POST", f"/api/tasks/{task_id(a.ref, project)}/tests",
                  {"status": a.status, "suite": a.suite, "command": a.command, "passed": a.passed, "failed": a.failed,
-                  "skipped": a.skipped, "duration_ms": a.duration_ms, "output": output, "agent": a.agent})
+                  "skipped": a.skipped, "duration_ms": a.duration_ms, "output": output,
+                  "screenshots": _resolve_cli_screenshots(a.screenshots), "agent": a.agent})
         return out(r, None if J else f"✓ test {r['status']} registrado")
     if a.cmd == "claim":
         r = call("POST", "/api/actions/claim", {"task_id": task_id(a.ref, project), "agent": a.agent})
@@ -487,6 +542,8 @@ def main():
         for m in reversed(msgs):
             ref = f" · {m['task_code'] or '#' + str(m['task_id'])} {m['task_title'] or ''}" if m["task_id"] else ""
             print(f"\n[{m['id']}] {kinds.get(m['kind'], m['kind'])} de {m['sender']}{ref} · {m['created_at'][:16].replace('T', ' ')}")
+            for line in reply_lines(m):
+                print(line)
             print("    " + m["body"].replace("\n", "\n    "))
         if not a.keep and not a.all:
             call("POST", "/api/inbox/read", {"reader": DEFAULT_AGENT, "ids": [m["id"] for m in msgs]})

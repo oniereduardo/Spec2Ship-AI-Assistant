@@ -1,10 +1,76 @@
 """Modelos Pydantic de entrada."""
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from .services.standards import normalize_task_type
 
 Status = Literal["pending", "planning", "in_progress", "testing", "done"]
 Priority = Literal["low", "medium", "high", "critical"]
+TaskType = Literal["feature", "modification", "bugfix", "refactor"]
+QaVerdict = Literal["APROBADO", "APROBADO CON OBSERVACIONES", "BLOQUEADO"]
+
+
+class ScopeItem(BaseModel):
+    path: str
+    responsibility: str = ""
+
+
+class AcceptanceCriterion(BaseModel):
+    id: str = ""
+    kind: str = "Flujo Principal"
+    given: str = ""
+    when: str = ""
+    then: str = ""
+    text: str = ""
+
+
+class QaChangeItem(BaseModel):
+    commit: str = "—"
+    file: str
+    change_type: str = "Modificado"
+    description: str = ""
+
+
+class QaTestMatrixItem(BaseModel):
+    ca_id: str
+    scenario: str
+    precondition: str = ""
+    expected: str = ""
+    status: Literal["PASS", "FAIL", "SKIP"] = "PASS"
+    evidence: str = ""
+
+
+class QaEvidenceItem(BaseModel):
+    ca_id: str
+    artifact: str
+    note: str = ""
+
+
+class QaFindingItem(BaseModel):
+    defect: str
+    file: str = ""
+    lines: str = ""
+    language: str = ""
+    error_snippet: str = ""
+    fix_snippet: str = ""
+    regression_test: str = ""
+    commit: str = ""
+
+
+class QaReportIn(BaseModel):
+    intervention_type: str = "Nueva Funcionalidad"
+    environment: str = ""
+    verdict: QaVerdict = "APROBADO"
+    summary: str = ""
+    changes_trace: list[QaChangeItem] = []
+    test_matrix: list[QaTestMatrixItem] = []
+    findings_resolved: list[QaFindingItem | str | dict[str, Any]] = []
+    findings_pending: list[QaFindingItem | str | dict[str, Any]] = []
+    commands_output: str = ""
+    evidence_links: list[Any] = []
+    screenshots: list[str] = []
+    agent: str = ""
 
 
 class ProjectIn(BaseModel):
@@ -37,18 +103,31 @@ class TaskIn(BaseModel):
     description: str = ""
     status: Status = "pending"
     priority: Priority = "medium"
+    task_type: TaskType = "feature"
     agent: str = ""
     plan: str = ""
+    prerequisites: str = ""
+    technical_scope: list[ScopeItem] = []
+    out_of_scope: str = ""
+    acceptance_criteria: list[AcceptanceCriterion] = []
+    validation_strategy: str = ""
+    validation: str = ""
     tags: list[str] = []
     files: list[str] = []
     sprint: str = ""
     estimated_hours: Optional[float] = Field(None, ge=0, le=2000)
+
+    @field_validator("task_type", mode="before")
+    @classmethod
+    def _norm_type(cls, v: Any) -> str:
+        return normalize_task_type(v)
 
 
 class SubtaskIn(BaseModel):
     title: str
     code: Optional[str] = None
     description: str = ""
+    validation: str = ""
     status: Status = "pending"
     priority: Optional[Priority] = None
     agent: str = ""
@@ -62,8 +141,15 @@ class TaskPatch(BaseModel):
     description: Optional[str] = None
     status: Optional[Status] = None
     priority: Optional[Priority] = None
+    task_type: Optional[TaskType] = None
     agent: Optional[str] = None
     plan: Optional[str] = None
+    prerequisites: Optional[str] = None
+    technical_scope: Optional[list[ScopeItem]] = None
+    out_of_scope: Optional[str] = None
+    acceptance_criteria: Optional[list[AcceptanceCriterion]] = None
+    validation_strategy: Optional[str] = None
+    validation: Optional[str] = None
     tags: Optional[list[str]] = None
     files: Optional[list[str]] = None
     sprint: Optional[str] = None
@@ -71,6 +157,11 @@ class TaskPatch(BaseModel):
     estimated_hours: Optional[float] = Field(None, ge=0, le=2000)
     commits: Optional[list[str]] = None
     note: Optional[str] = Field(None, description="mensaje que se guarda en el log junto al cambio")
+
+    @field_validator("task_type", mode="before")
+    @classmethod
+    def _norm_type(cls, v: Any) -> Any:
+        return None if v is None else normalize_task_type(v)
 
 
 class LogIn(BaseModel):
@@ -82,10 +173,21 @@ class LogIn(BaseModel):
 
 
 class PlanIn(BaseModel):
-    plan: str
+    plan: str = ""
     agent: str = ""
     set_status: bool = True
     estimated_hours: Optional[float] = Field(None, ge=0, le=2000)
+    task_type: Optional[TaskType] = None
+    prerequisites: Optional[str] = None
+    technical_scope: Optional[list[ScopeItem]] = None
+    out_of_scope: Optional[str] = None
+    acceptance_criteria: Optional[list[AcceptanceCriterion]] = None
+    validation_strategy: Optional[str] = None
+
+    @field_validator("task_type", mode="before")
+    @classmethod
+    def _norm_type(cls, v: Any) -> Any:
+        return None if v is None else normalize_task_type(v)
 
 
 class TestRunIn(BaseModel):
@@ -97,6 +199,7 @@ class TestRunIn(BaseModel):
     skipped: int = 0
     duration_ms: Optional[int] = None
     output: str = ""
+    screenshots: list[str] = []
     agent: str = ""
 
 

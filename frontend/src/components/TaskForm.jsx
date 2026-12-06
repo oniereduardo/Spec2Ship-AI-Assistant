@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api, qs } from '../lib/api'
 import { useToast } from '../lib/live'
-import { PRIORITY, STATUS } from '../lib/util'
-import { priorityLabel, statusLabel, useT } from '../lib/i18n'
+import { PRIORITY, STATUS, TASK_TYPE } from '../lib/util'
+import { priorityLabel, statusLabel, taskTypeLabel, useT } from '../lib/i18n'
 import { useConfirm } from './Confirm'
 import { Btn, Field, Modal, Seg, inputStyle, tagsToList } from './Form'
 import Icon from './Icons'
@@ -21,10 +21,14 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
     code: task?.code ?? '',
     description: task?.description ?? '',
     priority: task?.priority ?? 'medium',
+    task_type: task?.task_type ?? 'feature',
     status: task?.status ?? 'pending',
     agent: task?.agent ?? '',
     sprint: task?.sprint ?? '',
     estimated_hours: task?.estimated_hours != null ? String(task.estimated_hours) : '',
+    prerequisites: task?.prerequisites ?? '',
+    out_of_scope: task?.out_of_scope ?? '',
+    validation_strategy: task?.validation_strategy ?? '',
     tags: (task?.tags ?? []).join(', '),
   }))
   const [suggested, setSuggested] = useState('')
@@ -63,7 +67,7 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
     setErr(errors)
     if (Object.keys(errors).length) { setErrSeq((n) => n + 1); return }
     setBusy(true)
-    const body = { title: f.title.trim(), code: f.code.trim() || null, description: f.description, priority: f.priority, status: f.status, agent: f.agent, sprint: f.sprint.trim(), estimated_hours: estNum, tags: tagsToList(f.tags) }
+    const body = { title: f.title.trim(), code: f.code.trim() || null, description: f.description, priority: f.priority, task_type: f.task_type, status: f.status, agent: f.agent, sprint: f.sprint.trim(), estimated_hours: estNum, prerequisites: f.prerequisites.trim(), out_of_scope: f.out_of_scope.trim(), validation_strategy: f.validation_strategy.trim(), tags: tagsToList(f.tags) }
     try {
       let t
       if (editing) {
@@ -121,6 +125,9 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
         <Field label={L('Descripción', 'Description')} hint={L('Admite Markdown. El agente la usará como objetivo de la tarea.', 'Supports Markdown. The agent will use it as the task goal.')}>
           <textarea value={f.description} onChange={set('description')} rows={6} placeholder={L('Contexto, criterios de aceptación, enlaces…', 'Context, acceptance criteria, links…')} style={{ ...inputStyle, resize: 'vertical', minHeight: 110 }} />
         </Field>
+        <Field group label={L('Tipo', 'Type')}>
+          <Seg label={L('Tipo', 'Type')} value={f.task_type} onChange={set('task_type')} options={Object.entries(TASK_TYPE).map(([k, v]) => [k, taskTypeLabel(k, lang), v.color])} />
+        </Field>
         <Field group label={L('Prioridad', 'Priority')}>
           <Seg label={L('Prioridad', 'Priority')} value={f.priority} onChange={set('priority')} options={Object.entries(PRIORITY).map(([k, v]) => [k, priorityLabel(k, lang), v.color])} />
         </Field>
@@ -148,6 +155,15 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
         </div>
         <Field label={L('Etiquetas', 'Tags')} hint={L('Separadas por comas. «blocked» marca la tarea como bloqueada.', 'Comma-separated. “blocked” marks the task as blocked.')}>
           <input value={f.tags} onChange={set('tags')} placeholder="ui, offline, blocked" style={inputStyle} />
+        </Field>
+        <Field label={L('Prerrequisitos', 'Prerequisites')}>
+          <input value={f.prerequisites} onChange={set('prerequisites')} placeholder={L('Tareas previas, variables de entorno o herramientas requeridas', 'Prior tasks, environment variables, or required tools')} style={inputStyle} />
+        </Field>
+        <Field label={L('Fuera de alcance', 'Out of scope')}>
+          <input value={f.out_of_scope} onChange={set('out_of_scope')} placeholder={L('Qué no se modificará en esta tarea', 'What will not be modified in this task')} style={inputStyle} />
+        </Field>
+        <Field label={L('Estrategia de validación', 'Validation strategy')}>
+          <input value={f.validation_strategy} onChange={set('validation_strategy')} placeholder={L('Pruebas automatizadas y suites que deben pasar antes de QA', 'Automated tests and suites that must pass before QA')} style={inputStyle} />
         </Field>
       </form>
     </Modal>

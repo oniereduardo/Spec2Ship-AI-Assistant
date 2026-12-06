@@ -33,7 +33,7 @@ def test_seed_creates_missing_and_never_overwrites(tmp_path, monkeypatch):
         "templates/node-express-module/", "templates/go-clean-package/",
     }
     assert (tmp_path / "core-rules" / "00-orchestrator-protocol.md").exists()
-    assert len([d for d in (tmp_path / "skills").iterdir() if d.is_dir()]) == 11
+    assert len([d for d in (tmp_path / "skills").iterdir() if d.is_dir()]) == 13
     (tmp_path / "ORCHESTRATOR.md").write_text("mío")
     assert defaults.seed() == []  # segunda vez: nada que crear
     assert (tmp_path / "ORCHESTRATOR.md").read_text() == "mío"

@@ -31,8 +31,16 @@ CREATE TABLE IF NOT EXISTS tasks (
     CHECK (status IN ('pending','planning','in_progress','testing','done')),
   priority TEXT NOT NULL DEFAULT 'medium'
     CHECK (priority IN ('low','medium','high','critical')),
+  task_type TEXT NOT NULL DEFAULT 'feature'
+    CHECK (task_type IN ('feature','modification','bugfix','refactor')),
   agent TEXT DEFAULT '',
   plan TEXT DEFAULT '',
+  prerequisites TEXT NOT NULL DEFAULT '',
+  technical_scope TEXT NOT NULL DEFAULT '[]',
+  out_of_scope TEXT NOT NULL DEFAULT '',
+  acceptance_criteria TEXT NOT NULL DEFAULT '[]',
+  validation_strategy TEXT NOT NULL DEFAULT '',
+  validation TEXT NOT NULL DEFAULT '',
   tags TEXT NOT NULL DEFAULT '[]',
   files TEXT NOT NULL DEFAULT '[]',
   position INTEGER NOT NULL DEFAULT 0,
@@ -68,6 +76,7 @@ CREATE TABLE IF NOT EXISTS test_runs (
   skipped INTEGER DEFAULT 0,
   duration_ms INTEGER,
   output TEXT DEFAULT '',
+  screenshots TEXT NOT NULL DEFAULT '[]',
   agent TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
@@ -94,9 +103,44 @@ CREATE TABLE IF NOT EXISTS graph_edges (
   updated_at TEXT NOT NULL,
   UNIQUE (source, target, type)
 );
+CREATE TABLE IF NOT EXISTS qa_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  intervention_type TEXT NOT NULL DEFAULT 'Nueva Funcionalidad',
+  environment TEXT NOT NULL DEFAULT '',
+  verdict TEXT NOT NULL DEFAULT 'APROBADO'
+    CHECK (verdict IN ('APROBADO','APROBADO CON OBSERVACIONES','BLOQUEADO')),
+  summary TEXT NOT NULL DEFAULT '',
+  changes_trace TEXT NOT NULL DEFAULT '[]',
+  test_matrix TEXT NOT NULL DEFAULT '[]',
+  findings_resolved TEXT NOT NULL DEFAULT '[]',
+  findings_pending TEXT NOT NULL DEFAULT '[]',
+  commands_output TEXT NOT NULL DEFAULT '',
+  evidence_links TEXT NOT NULL DEFAULT '[]',
+  screenshots TEXT NOT NULL DEFAULT '[]',
+  agent TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_qa_reports_project ON qa_reports(project_id, updated_at DESC);
 """
 
-JSON_COLUMNS = {"tags", "files", "data", "meta"}
+JSON_COLUMNS = {
+    "tags",
+    "files",
+    "data",
+    "meta",
+    "technical_scope",
+    "acceptance_criteria",
+    "changes_trace",
+    "test_matrix",
+    "findings_resolved",
+    "findings_pending",
+    "evidence_links",
+    "screenshots",
+}
+JSON_LIST_COLUMNS = JSON_COLUMNS - {"data", "meta"}
 
 
 def now() -> str:
@@ -189,6 +233,38 @@ MIGRATIONS = [
     )""",
     "CREATE INDEX IF NOT EXISTS ix_notifications_created ON notifications(created_at DESC)",
     "CREATE INDEX IF NOT EXISTS ix_notifications_unread ON notifications(read_at)",
+    # Estándar global de planificación de tareas (GLOBAL_TASK_PLANNING_STANDARD)
+    "ALTER TABLE tasks ADD COLUMN task_type TEXT NOT NULL DEFAULT 'feature'",
+    "ALTER TABLE tasks ADD COLUMN prerequisites TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN technical_scope TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE tasks ADD COLUMN out_of_scope TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN acceptance_criteria TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE tasks ADD COLUMN validation_strategy TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN validation TEXT NOT NULL DEFAULT ''",
+    # Estándar global de reportes QA (GLOBAL_QA_REPORT_STANDARD)
+    """CREATE TABLE IF NOT EXISTS qa_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      intervention_type TEXT NOT NULL DEFAULT 'Nueva Funcionalidad',
+      environment TEXT NOT NULL DEFAULT '',
+      verdict TEXT NOT NULL DEFAULT 'APROBADO'
+        CHECK (verdict IN ('APROBADO','APROBADO CON OBSERVACIONES','BLOQUEADO')),
+      summary TEXT NOT NULL DEFAULT '',
+      changes_trace TEXT NOT NULL DEFAULT '[]',
+      test_matrix TEXT NOT NULL DEFAULT '[]',
+      findings_resolved TEXT NOT NULL DEFAULT '[]',
+      findings_pending TEXT NOT NULL DEFAULT '[]',
+      commands_output TEXT NOT NULL DEFAULT '',
+      evidence_links TEXT NOT NULL DEFAULT '[]',
+      agent TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_qa_reports_project ON qa_reports(project_id, updated_at DESC)",
+    # Capturas de evidencia QA en test_runs y qa_reports
+    "ALTER TABLE test_runs ADD COLUMN screenshots TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE qa_reports ADD COLUMN screenshots TEXT NOT NULL DEFAULT '[]'",
 ]
 
 
@@ -210,7 +286,7 @@ def row(r: sqlite3.Row | None) -> dict[str, Any] | None:
     d = dict(r)
     for k in JSON_COLUMNS & d.keys():
         try:
-            d[k] = json.loads(d[k]) if d[k] else ([] if k in ("tags", "files") else {})
+            d[k] = json.loads(d[k]) if d[k] else ([] if k in JSON_LIST_COLUMNS else {})
         except (TypeError, json.JSONDecodeError):
             pass
     return d

@@ -23,9 +23,9 @@ Usa siempre tu nombre tal cual aparece allí, en `ORCH_AGENT`.
 4. **Map-First.** Lee `~/.ai-orchestrator/projects/<id>/context/PROJECT_MAP.md` antes de abrir código.
    Prohibido explorar a ciegas (`glob`, `find`, escaneos recursivos). Si falta o está desactualizado: `orch map`.
 5. **Reglas y skills.** Carga, en este orden (lo posterior prevalece):
-   - `~/.ai-orchestrator/core-rules/*.md` (y la de tu herramienta, si existe: `claude-code.md`, `antigravity.md`, `opencode.md`…).
+   - `~/.ai-orchestrator/core-rules/*.md` — incluye obligatoriamente `01-task-planning-standard.md` (`GLOBAL_TASK_PLANNING_STANDARD`), `02-commit-standard.md` (`GLOBAL_COMMIT_STANDARD`), `03-qa-report-standard.md` (`GLOBAL_QA_REPORT_STANDARD`) y la de tu herramienta (`claude-code.md`, `antigravity.md`, `opencode.md`…).
    - `~/.ai-orchestrator/projects/<id>/rules/*.md` (diferencias propias del proyecto).
-   - Skills: `~/.ai-orchestrator/skills/` y overrides en `~/.ai-orchestrator/projects/<id>/skills/`.
+   - Skills: `~/.ai-orchestrator/skills/` (incluyendo `global-workflow-standards`) y overrides en `~/.ai-orchestrator/projects/<id>/skills/`.
      Inventario con disparadores: `GET /api/skills`.
 
 ## 2. Ciclo de vida de una tarea (repórtalo SIEMPRE, en el momento)
@@ -34,7 +34,7 @@ Estados: `pending` → `planning` → `in_progress` → `testing` → `done`.
 
 | Momento | Comando `orch` | Endpoint |
 | :--- | :--- | :--- |
-| Nueva tarea | `orch task new "Título" -c WEB-050 --priority high` | `POST /api/tasks` |
+| Verificar/reutilizar o crear tarea (`GLOBAL_TASK_DEDUPLICATION_RULE`: `skills/task-deduplication-and-bugfix-reopen/SKILL.md`) | `orch tasks` → reabrir/añadir subtarea o `orch task new "Título" -c WEB-050 --priority high` | `GET/POST /api/tasks` |
 | Plan de implementación (pasa a `planning`) | `orch plan WEB-050 -f plan.md` | `POST /api/tasks/{id}/plan` |
 | **Esperar aprobación** (si el plan la requiere) | `orch inbox` hasta ver «APROBADO» o «CAMBIOS PEDIDOS» | `GET /api/inbox?agent=…` |
 | Subtareas por agente | `orch task sub WEB-050 "Capa de datos" --agent "<Agente>"` | `POST /api/tasks/{id}/subtasks` |
@@ -43,9 +43,13 @@ Estados: `pending` → `planning` → `in_progress` → `testing` → `done`.
 | Subtarea terminada | `orch task status <id-subtarea> done` | `PATCH /api/tasks/{id}` |
 | Resultado de las pruebas | `orch test WEB-050 passed --suite unit --passed 42 --cmd "npm test"` | `POST /api/tasks/{id}/tests` |
 | Relevo a otro agente | `orch handoff WEB-050 "<Tu agente>" "<Siguiente agente>" "Resumen" --files a.ts,b.ts` | `POST /api/actions/handoff` |
-| Cierre (solo tras QA verde) | `orch task status WEB-050 done -m "QA ok"` | `PATCH /api/tasks/{id}` |
+| Cierre → `COMPLETADAS` (`done`, tras QA verde · dispara `AUTO_COMMIT_ON_COMPLETE`) | `git status` → `git add` + `git commit` (`02-commit-standard.md` §4) → `orch task status WEB-050 done -m "QA ok" --files a.ts,b.ts --commits <hash>` | `PATCH /api/tasks/{id}` |
 
 Reglas:
+- **Estándares globales obligatorios (en todos los proyectos):**
+  - **Planificación (`GLOBAL_TASK_PLANNING_STANDARD`):** Toda tarea nueva o refactorizada debe seguir las 5 secciones de `core-rules/01-task-planning-standard.md` (Ficha sin repetir nombre de proyecto, Alcance Técnico e Impacto, Criterios de Aceptación `CA-XX`, Plan de Ejecución Atómico con `Validación rápida` y Estrategia de Validación).
+  - **Commits (`GLOBAL_COMMIT_STANDARD` + `AUTO_COMMIT_ON_COMPLETE`):** Todo commit nuevo debe ser atómico y seguir `<tipo>(<alcance>): [<TASK-CODE>] <resumen imperativo en minúsculas, máx. 72 caracteres>`, disparando el cierre automático en Git al pasar una tarea a `COMPLETADAS` (`done`) (`core-rules/02-commit-standard.md` §4). Prohibido reescribir historial Git previo.
+  - **Reportes QA (`GLOBAL_QA_REPORT_STANDARD`):** Todo cierre de funcionalidad, modificación o ciclo QA debe generar su reporte en las 5 secciones y tablas obligatorias de `core-rules/03-qa-report-standard.md`, incluyendo fragmentos de código de donde se detectó cada error y de la solución aplicada (`orch qa <tarea>` / `PUT /api/tasks/{id}/qa-report` / `orch test`).
 - **Aprobación del plan.** Según Ajustes (por defecto: prioridad alta y crítica), tras `orch plan` el plan queda
   «pendiente de revisión» y `orch claim` devuelve 409 hasta que el usuario lo apruebe en el panel. Si pide cambios,
   léelos con `orch inbox`, envía un plan nuevo con `orch plan` y vuelve a esperar. No implementes antes.
