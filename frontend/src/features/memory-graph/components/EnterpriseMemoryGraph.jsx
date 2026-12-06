@@ -39,6 +39,20 @@ function linkEndId(end) {
   return typeof end === 'object' && end !== null ? end.id : end
 }
 
+function hexToRgb(hex) {
+  const h = (hex || '#38BDF8').replace('#', '')
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16)
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`
+}
+
+function linkSeed(id) {
+  if (typeof id === 'number') return (id * 0.6180339887) % 1
+  let h = 0
+  const s = String(id || '')
+  for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) | 0
+  return (Math.abs(h) * 0.6180339887) % 1
+}
+
 function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.beginPath()
   ctx.moveTo(x + r, y)
@@ -83,6 +97,8 @@ export function EnterpriseMemoryGraph({
   const [hoverId, setHoverId] = useState(null)
   const [selectedId, setSelectedId] = useState(initialSelected || null)
   const [rightOpen, setRightOpen] = useState(true)
+  const rightOpenRef = useRef(rightOpen)
+  rightOpenRef.current = rightOpen
   const [syncing, setSyncing] = useState(false)
   const [ingesting, setIngesting] = useState(false)
   const [activeTraffic, setActiveTraffic] = useState(() => new Map())
@@ -249,13 +265,17 @@ export function EnterpriseMemoryGraph({
   }, [ForceGraph2D, graphData.nodes.length])
 
   const flyToNode = useCallback((node) => {
-    if (!node || !fgRef.current) return
-    setSelectedId(node.id)
-    if (typeof node.x === 'number' && typeof node.y === 'number') {
-      fgRef.current.centerAt(node.x, node.y, 650)
-      fgRef.current.zoom(node.node_kind === 'project' ? 1.8 : 2.4, 650)
-    }
-  }, [])
+    if (!node) return
+    const liveNode = nodeById[node.id] || node
+    setSelectedId(liveNode.id)
+    const fg = fgRef.current
+    if (!fg || typeof liveNode.x !== 'number' || typeof liveNode.y !== 'number') return
+    const targetZoom = liveNode.node_kind === 'project' ? 2.6 : 4.0
+    // Compensa el panel derecho (328px) para centrar el nodo en el área libre visible.
+    const offsetX = rightOpenRef.current ? 155 / targetZoom : 0
+    fg.centerAt(liveNode.x + offsetX, liveNode.y, 820)
+    fg.zoom(targetZoom, 820)
+  }, [nodeById])
 
   const resetCamera = useCallback(() => {
     setSelectedId(null)
@@ -313,6 +333,19 @@ export function EnterpriseMemoryGraph({
       ctx.stroke()
     }
 
+    if (isSel) {
+      // Onda luminosa expandiéndose alrededor del nodo seleccionado
+      const pulse = (performance.now() % 1800) / 1800
+      ctx.save()
+      ctx.shadowBlur = 0
+      ctx.beginPath()
+      ctx.arc(node.x, node.y, r + 3 + pulse * 14, 0, Math.PI * 2)
+      ctx.strokeStyle = `rgba(${hexToRgb(color)}, ${(1 - pulse) * 0.75})`
+      ctx.lineWidth = 1.5 / Math.max(0.7, globalScale * 0.6)
+      ctx.stroke()
+      ctx.restore()
+    }
+
     // Núcleo del nodo
     ctx.beginPath()
     ctx.arc(node.x, node.y, isSel || isHov ? r * 1.2 : r, 0, Math.PI * 2)
@@ -362,6 +395,96 @@ export function EnterpriseMemoryGraph({
 
     ctx.restore()
   }, [selectedId, hoverId, focusSets, nodeColorOf])
+
+  // Renderizado Canvas HTML5 de conexiones con haces de luz viajando a través de la fibra.
+  const drawLink = useCallback((link, ctx, globalScale) => {
+    const src = link.source
+    const tgt = link.target
+    if (!src || !tgt || typeof src.x !== 'number' || typeof tgt.x !== 'number') return
+    const dx = tgt.x - src.x
+    const dy = tgt.y - src.y
+    const dist = Math.hypot(dx, dy)
+    if (dist < 1) return
+
+    const isBurst = activeTraffic.has(link.id)
+    const isD1 = !focusSets || focusSets.links1.has(link.id)
+    const isD2 = focusSets ? focusSets.links2.has(link.id) : false
+    const isEco = ECOSYSTEM_EDGES.has(link.type)
+    const baseHex = isBurst ? '#38BDF8' : (LINK_PARTICLE_COLORS[link.type] || '#64748B')
+    const rgb = hexToRgb(baseHex)
+
+    const baseAlpha = isBurst
+      ? 0.55
+      : !focusSets
+        ? (isEco ? 0.24 : 0.14)
+        : isD1
+          ? 0.45
+          : isD2
+            ? 0.2
+            : 0.045
+
+    const scaleDamp = Math.pow(Math.max(0.5, globalScale), 0.35)
+    const baseWidth = (isBurst ? 1.8 : isD1 && focusSets ? 1.35 : isEco ? 1.0 : 0.65) / scaleDamp
+
+    ctx.save()
+    // 1. Trazo base de la conexión
+    ctx.beginPath()
+    ctx.moveTo(src.x, src.y)
+    ctx.lineTo(tgt.x, tgt.y)
+    ctx.strokeStyle = `rgba(${rgb}, ${baseAlpha})`
+    ctx.lineWidth = baseWidth
+    ctx.stroke()
+
+    // 2. Haz de luz continuo (estela luminosa) viajando a lo largo de la conexión
+    const shouldAnimate = isBurst || (focusSets ? isD1 : isEco)
+    if (shouldAnimate) {
+      const now = performance.now()
+      const seed = linkSeed(link.id)
+      const speed = isBurst ? 0.00135 : (focusSets && isD1 ? 0.00062 : 0.00038)
+      const tailLen = isBurst ? 0.36 : 0.26
+      const waves = isBurst ? 2 : 1
+      ctx.lineCap = 'round'
+
+      for (let w = 0; w < waves; w += 1) {
+        const cycle = (now * speed + seed + w * 0.5) % (1 + tailLen)
+        const t0 = Math.max(0, cycle - tailLen)
+        const t1 = Math.min(1, cycle)
+        if (t1 - t0 < 0.01) continue
+
+        const sx = src.x + dx * t0
+        const sy = src.y + dy * t0
+        const ex = src.x + dx * t1
+        const ey = src.y + dy * t1
+
+        // Capa exterior (glow difuso de luz sobre la fibra)
+        const glowGrad = ctx.createLinearGradient(sx, sy, ex, ey)
+        glowGrad.addColorStop(0, `rgba(${rgb}, 0)`)
+        glowGrad.addColorStop(0.65, `rgba(${rgb}, ${isBurst ? 0.48 : 0.3})`)
+        glowGrad.addColorStop(1, `rgba(255, 255, 255, ${isBurst ? 0.65 : 0.4})`)
+        ctx.beginPath()
+        ctx.moveTo(sx, sy)
+        ctx.lineTo(ex, ey)
+        ctx.strokeStyle = glowGrad
+        ctx.lineWidth = (isBurst ? 5.6 : 3.8) / scaleDamp
+        ctx.stroke()
+
+        // Núcleo brillante del haz de luz
+        const coreGrad = ctx.createLinearGradient(sx, sy, ex, ey)
+        coreGrad.addColorStop(0, `rgba(${rgb}, 0)`)
+        coreGrad.addColorStop(0.55, `rgba(${rgb}, 0.85)`)
+        coreGrad.addColorStop(0.9, `rgba(255, 255, 255, 0.95)`)
+        coreGrad.addColorStop(1, '#FFFFFF')
+        ctx.beginPath()
+        ctx.moveTo(sx, sy)
+        ctx.lineTo(ex, ey)
+        ctx.strokeStyle = coreGrad
+        ctx.lineWidth = (isBurst ? 2.2 : 1.5) / scaleDamp
+        ctx.stroke()
+      }
+    }
+
+    ctx.restore()
+  }, [activeTraffic, focusSets])
 
   const selectedNode = selectedId ? nodeById[selectedId] : null
 
@@ -444,6 +567,7 @@ export function EnterpriseMemoryGraph({
           height={dims.h}
           graphData={graphData}
           backgroundColor="rgba(0,0,0,0)"
+          autoPauseRedraw={false}
           d3AlphaDecay={0.008}
           d3VelocityDecay={0.28}
           cooldownTicks={Infinity}
@@ -460,28 +584,9 @@ export function EnterpriseMemoryGraph({
           onNodeHover={(node) => setHoverId(node ? node.id : null)}
           onNodeClick={(node) => flyToNode(node)}
           onBackgroundClick={() => setSelectedId(null)}
-          linkColor={(lk) => {
-            const base = LINK_PARTICLE_COLORS[lk.type] || '#64748B'
-            if (activeTraffic.has(lk.id)) return '#FFFFFF'
-            if (!focusSets) return `${base}55`
-            if (focusSets.links1.has(lk.id)) return `${base}DD`
-            if (focusSets.links2.has(lk.id)) return `${base}66`
-            return 'rgba(100,116,139,0.08)'
-          }}
-          linkWidth={(lk) => {
-            if (activeTraffic.has(lk.id)) return 2.8
-            if (focusSets?.links1.has(lk.id)) return 2.1
-            return ECOSYSTEM_EDGES.has(lk.type) ? 1.3 : 0.75
-          }}
-          linkDirectionalParticles={(lk) => {
-            if (activeTraffic.has(lk.id)) return 6
-            if (focusSets && !focusSets.links1.has(lk.id) && !focusSets.links2.has(lk.id)) return 0
-            if (ECOSYSTEM_EDGES.has(lk.type)) return focusSets?.links1.has(lk.id) ? 4 : 2
-            return 0
-          }}
-          linkDirectionalParticleSpeed={(lk) => (activeTraffic.has(lk.id) ? 0.022 : 0.006)}
-          linkDirectionalParticleWidth={(lk) => (activeTraffic.has(lk.id) ? 4 : 2.4)}
-          linkDirectionalParticleColor={(lk) => (activeTraffic.has(lk.id) ? '#38BDF8' : (LINK_PARTICLE_COLORS[lk.type] || '#7C7CF0'))}
+          linkCanvasObjectMode={() => 'replace'}
+          linkCanvasObject={drawLink}
+          linkDirectionalParticles={0}
         />
       ) : (
         <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: 'rgba(148,163,184,0.75)', fontSize: 13 }}>
