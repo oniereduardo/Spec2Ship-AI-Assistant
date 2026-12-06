@@ -94,8 +94,11 @@ step "$APP/backend/.venv/bin/pip" install --upgrade pip
 step "$APP/backend/.venv/bin/pip" install -r "$APP/backend/requirements.txt"
 
 say "→ Compilando el panel web…"
-step npm --prefix "$APP/frontend" ci --no-audit --no-fund
-step npm --prefix "$APP/frontend" run build
+(
+  cd "$APP/frontend"
+  step npm ci --no-audit --no-fund
+  step npm run build
+)
 
 # --- Lanzadores en la carpeta de datos -------------------------------------
 mkdir -p "$ORCH_ROOT/bin"
