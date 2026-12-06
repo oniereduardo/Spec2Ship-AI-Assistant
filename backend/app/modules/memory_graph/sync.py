@@ -394,7 +394,7 @@ def sync(conn, projects: list[dict]) -> dict:
                                               {"path": f["path"]} | f.get("meta", {})), "sync", ts))
             conn.execute(
                 "INSERT INTO graph_edges(source,target,type,origin,updated_at) VALUES(?,?,?,?,?)"
-                " ON CONFLICT(source,target,type) DO UPDATE SET updated_at=excluded.updated_at",
+                " ON CONFLICT(workspace_id,source,target,type) DO UPDATE SET updated_at=excluded.updated_at",
                 (nid, pnode, "belongs_to", "sync", ts))
         # Elimina nodos de sync que ya no existen en el código
         stale = conn.execute("SELECT id FROM graph_nodes WHERE project_id=? AND type='use_case' AND source='sync'",
@@ -407,7 +407,7 @@ def sync(conn, projects: list[dict]) -> dict:
         for a, b in sorted(info["deps"]):
             conn.execute(
                 "INSERT INTO graph_edges(source,target,type,origin,relation_label,updated_at) VALUES(?,?,?,?,?,?)"
-                " ON CONFLICT(source,target,type) DO NOTHING",
+                " ON CONFLICT(workspace_id,source,target,type) DO NOTHING",
                 (node_id_feature(pid, a), node_id_feature(pid, b), "depends_on", "sync", "import", ts))
         summary[pid] = {"features": len(info["features"]), "dependencies": len(info["deps"]), "analyzer": info["analyzer"]}
     return summary

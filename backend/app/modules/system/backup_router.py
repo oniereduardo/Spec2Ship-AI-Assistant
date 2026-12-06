@@ -3,13 +3,14 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter
 
 from app.core.config import DB_PATH, ORCH_ROOT
-from app.db import connect
+from app.db import active_database_url, is_postgresql
 from app.core.events import publish
 from app.core.settings import CONFIG_FILE
 
@@ -37,8 +38,9 @@ def _list_dirs() -> list[Path]:
 
 def _describe(d: Path) -> dict:
     db_file = d / "orchestrator.db"
+    pg_file = d / "orchestrator.pg.sql"
     cfg_file = d / "config.json"
-    size = sum(f.stat().st_size for f in (db_file, cfg_file) if f.is_file())
+    size = sum(f.stat().st_size for f in (db_file, pg_file, cfg_file) if f.is_file())
     st = d.stat()
     m = STAMP_RE.match(d.name)
     if m:
@@ -49,8 +51,9 @@ def _describe(d: Path) -> dict:
         "name": d.name,
         "created_at": created,
         "size": size,
-        "has_db": db_file.is_file(),
+        "has_db": db_file.is_file() or pg_file.is_file(),
         "has_config": cfg_file.is_file(),
+        "engine": "postgresql" if pg_file.is_file() else "sqlite",
     }
 
 
@@ -69,9 +72,25 @@ def create_backup(max_keep: int = MAX_BACKUPS) -> dict:
     except OSError:
         pass
 
-    # Copia atómica con la API `backup` de sqlite3
-    if DB_PATH.exists():
-        src = connect()
+    # Respaldo de base de datos: pg_dump en PostgreSQL 16 o copia atómica sqlite3 en rollback
+    if is_postgresql():
+        pg_url = active_database_url().replace("postgresql+psycopg://", "postgresql://")
+        pg_dump_bin = shutil.which("pg_dump")
+        if pg_dump_bin:
+            dst_sql = dest / "orchestrator.pg.sql"
+            proc = subprocess.run(
+                [pg_dump_bin, "--no-owner", "--no-privileges", "--file", str(dst_sql), pg_url],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if proc.returncode == 0 and dst_sql.exists():
+                try:
+                    os.chmod(dst_sql, 0o600)
+                except OSError:
+                    pass
+    elif DB_PATH.exists():
+        src = sqlite3.connect(DB_PATH, timeout=10)
         dst_path = dest / "orchestrator.db"
         dst = sqlite3.connect(dst_path, timeout=10)
         try:

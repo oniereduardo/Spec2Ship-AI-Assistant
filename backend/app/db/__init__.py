@@ -1,10 +1,52 @@
-"""Capa de base de datos del orquestador (sesión, esquema y helpers)."""
+"""Capa de base de datos del orquestador (SQLAlchemy 2, modelos, sesión y helpers)."""
 from . import session as _session
 from .helpers import JSON_COLUMNS, JSON_LIST_COLUMNS, now, row, rows
+from .models import (
+    Agent,
+    Base,
+    GraphEdge,
+    GraphNode,
+    Message,
+    Notification,
+    Project,
+    ProjectMember,
+    QaReport,
+    Task,
+    TaskDep,
+    TaskLog,
+    TestRun,
+    User,
+    normalize_canonical_key,
+)
 from .schema import MIGRATIONS, SCHEMA
-from .session import connect, get_conn, init_db, seed_projects
+from .session import (
+    SAConnection,
+    active_database_url,
+    dispose_engines,
+    get_conn,
+    get_engine,
+    init_db,
+    is_postgresql,
+    sa_session,
+    seed_projects,
+)
 
 __all__ = [
+    "Base",
+    "User",
+    "Project",
+    "ProjectMember",
+    "Task",
+    "TaskDep",
+    "TaskLog",
+    "TestRun",
+    "QaReport",
+    "Message",
+    "Agent",
+    "Notification",
+    "GraphNode",
+    "GraphEdge",
+    "normalize_canonical_key",
     "SCHEMA",
     "MIGRATIONS",
     "JSON_COLUMNS",
@@ -12,8 +54,13 @@ __all__ = [
     "now",
     "row",
     "rows",
-    "connect",
+    "SAConnection",
+    "active_database_url",
+    "is_postgresql",
+    "get_engine",
+    "dispose_engines",
     "get_conn",
+    "sa_session",
     "init_db",
     "seed_projects",
 ]

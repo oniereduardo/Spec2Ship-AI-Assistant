@@ -6,6 +6,7 @@ from . import service as _service
 router = APIRouter(prefix="/api/graph", tags=["graph"])
 
 router.get("")(_service.get_graph)
+router.get("/context")(_service.get_context)
 router.post("/sync")(_service.sync_graph)
 router.post("/nodes", status_code=201)(_service.upsert_node)
 router.patch("/nodes/{node_id:path}")(_service.patch_node)
@@ -15,6 +16,7 @@ router.delete("/edges/{edge_id}")(_service.delete_edge)
 
 # Referencias a handlers del servicio
 get_graph = _service.get_graph
+get_context = _service.get_context
 sync_graph = _service.sync_graph
 upsert_node = _service.upsert_node
 patch_node = _service.patch_node

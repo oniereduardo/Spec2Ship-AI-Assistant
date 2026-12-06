@@ -145,7 +145,7 @@ def dashboard(projects: Optional[str] = None):
                     ORDER BY r.created_at""", ids)):
             last_tests[r["root"]] = r
         subs = {r["parent_id"]: (r["n"], r["d"] or 0) for r in conn.execute(
-            f"SELECT parent_id, COUNT(*) n, SUM(status='done') d FROM tasks WHERE parent_id IS NOT NULL AND deleted_at IS NULL AND project_id IN ({ph}) GROUP BY parent_id", ids)}
+            f"SELECT parent_id, COUNT(*) n, SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) d FROM tasks WHERE parent_id IS NOT NULL AND deleted_at IS NULL AND project_id IN ({ph}) GROUP BY parent_id", ids)}
         blocked_deps: dict[int, list[dict]] = {}
         for r in rows(conn.execute(
                 f"""SELECT d.task_id, dep.id, dep.code, dep.title

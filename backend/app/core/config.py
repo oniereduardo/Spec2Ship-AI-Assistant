@@ -35,6 +35,80 @@ ADAPTERS_DIR = MCPS_DIR / "adapters"
 MCPS_REGISTRY = MCPS_DIR / "mcps.json"
 PROJECTS_DIR = ORCH_ROOT / "projects"
 DB_PATH = Path(os.environ.get("ORCH_DB", PROJECTS_DIR / "orchestrator.db"))
+DATABASE_URL = os.environ.get("ORCH_DATABASE_URL", "").strip()
+
+DEFAULT_WORKSPACE_ID = "default"
+DEFAULT_USER_ID = "default"
+DEFAULT_VISIBILITY = "workspace"
+DEFAULT_METHODOLOGY_KEY = "spec_driven"
+
+METHODOLOGY_CATALOG = {
+    "spec_driven": {
+        "key": "spec_driven",
+        "name": "Spec-Driven (Spec2Ship)",
+        "stages": ["pending", "planning", "in_progress", "testing", "done"],
+        "required_artifacts": ["spec", "cun", "cus", "qa"],
+        "require_plan_review": True,
+        "require_qa_report": True,
+    },
+    "scrum": {
+        "key": "scrum",
+        "name": "Scrum",
+        "stages": ["pending", "planning", "in_progress", "testing", "done"],
+        "required_artifacts": ["spec", "qa"],
+        "require_plan_review": True,
+        "require_qa_report": True,
+        "sprint_driven": True,
+    },
+    "kanban": {
+        "key": "kanban",
+        "name": "Kanban Continuo",
+        "stages": ["pending", "in_progress", "testing", "done"],
+        "required_artifacts": ["qa"],
+        "require_plan_review": False,
+        "require_qa_report": True,
+    },
+    "enterprise_hybrid": {
+        "key": "enterprise_hybrid",
+        "name": "Enterprise Hybrid",
+        "stages": ["pending", "planning", "in_progress", "testing", "done"],
+        "required_artifacts": ["spec", "cun", "cus", "diag-seq", "qa"],
+        "require_plan_review": True,
+        "require_qa_report": True,
+        "cross_project_contracts": True,
+    },
+}
+
+MEMBER_ROLES = (
+    "architect",
+    "pm",
+    "backend_dev",
+    "frontend_dev",
+    "mobile_dev",
+    "qa_engineer",
+    "devops",
+)
+NODE_KINDS = (
+    "project",
+    "capability",
+    "contract",
+    "event",
+    "package",
+    "use_case",
+    "business_rule",
+)
+NODE_DIRECTIONS = ("exposes", "consumes", "internal")
+ECOSYSTEM_EDGE_TYPES = (
+    "belongs_to",
+    "depends_on",
+    "triggers",
+    "cross_project_link",
+    "EXPOSES",
+    "CONSUMES",
+    "IMPLEMENTS",
+    "GOVERNED_BY",
+    "DEPENDS_ON",
+)
 
 # Fuentes de skills del sistema (solo lectura) además de las globales.
 SYSTEM_SKILL_DIRS = {

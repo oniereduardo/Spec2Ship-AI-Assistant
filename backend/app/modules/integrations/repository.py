@@ -1,17 +1,25 @@
-"""Capa de repositorio del dominio `integrations`: encapsula el acceso a BD."""
+"""Capa de repositorio del dominio `integrations`: encapsula el acceso a BD vía SQLAlchemy 2."""
 from collections.abc import Generator
 from contextlib import contextmanager
-import sqlite3
 from typing import Any
 
-from app.db import get_conn, now, row, rows
+from sqlalchemy.orm import Session
+
+from app.db import SAConnection, get_conn, now, row, rows, sa_session
 
 
 @contextmanager
-def session() -> Generator[sqlite3.Connection, None, None]:
-    """Abre una unidad de trabajo transaccional sobre la BD."""
+def session() -> Generator[SAConnection, None, None]:
+    """Abre una unidad de trabajo transaccional sobre SQLAlchemy 2 (PostgreSQL 16)."""
     with get_conn() as conn:
         yield conn
+
+
+@contextmanager
+def orm_session() -> Generator[Session, None, None]:
+    """Abre una SQLAlchemy 2 ORM Session (frontera lista para futura AsyncSession)."""
+    with sa_session() as s:
+        yield s
 
 
 def fetch_one(sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
@@ -30,4 +38,4 @@ def execute(sql: str, params: tuple[Any, ...] = ()) -> int:
         return cur.rowcount
 
 
-__all__ = ["session", "fetch_one", "fetch_all", "execute", "now", "row", "rows"]
+__all__ = ["session", "orm_session", "fetch_one", "fetch_all", "execute", "now", "row", "rows"]

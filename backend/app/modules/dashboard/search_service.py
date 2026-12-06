@@ -53,9 +53,14 @@ def search(q: str = Query(..., min_length=2), project_id: str | None = None, lim
     results: list[dict] = []
 
     with session() as conn:
-        tasks = rows(conn.execute(
-            "SELECT id, code, title, description, plan, status, project_id, parent_id FROM tasks "
-            "WHERE deleted_at IS NULL AND (? IS NULL OR project_id=?) ORDER BY updated_at DESC", (project_id, project_id)))
+        if project_id:
+            tasks = rows(conn.execute(
+                "SELECT id, code, title, description, plan, status, project_id, parent_id FROM tasks "
+                "WHERE deleted_at IS NULL AND project_id=? ORDER BY updated_at DESC", (project_id,)))
+        else:
+            tasks = rows(conn.execute(
+                "SELECT id, code, title, description, plan, status, project_id, parent_id FROM tasks "
+                "WHERE deleted_at IS NULL ORDER BY updated_at DESC"))
         for t in tasks:
             fields = [("título", t["title"]), ("descripción", t["description"] or ""), ("plan", t["plan"] or "")]
             whole = " ".join(v for _, v in fields) + " " + (t["code"] or "")
@@ -66,10 +71,16 @@ def search(q: str = Query(..., min_length=2), project_id: str | None = None, lim
                             "snippet": snippet(text, terms), "project_id": t["project_id"], "status": t["status"],
                             "view": "tasks", "arg": f"{t['parent_id'] or t['id']}:plan",
                             "score": 3 if _hit(t["title"], terms) else 1})
-        msgs = rows(conn.execute(
-            "SELECT m.id, m.body, m.sender, m.recipient, m.task_id, m.project_id, m.created_at, t.code, t.title task_title "
-            "FROM messages m LEFT JOIN tasks t ON t.id=m.task_id WHERE (? IS NULL OR m.project_id=? OR m.project_id IS NULL) "
-            "ORDER BY m.created_at DESC LIMIT 2000", (project_id, project_id)))
+        if project_id:
+            msgs = rows(conn.execute(
+                "SELECT m.id, m.body, m.sender, m.recipient, m.task_id, m.project_id, m.created_at, t.code, t.title task_title "
+                "FROM messages m LEFT JOIN tasks t ON t.id=m.task_id WHERE (m.project_id=? OR m.project_id IS NULL) "
+                "ORDER BY m.created_at DESC LIMIT 2000", (project_id,)))
+        else:
+            msgs = rows(conn.execute(
+                "SELECT m.id, m.body, m.sender, m.recipient, m.task_id, m.project_id, m.created_at, t.code, t.title task_title "
+                "FROM messages m LEFT JOIN tasks t ON t.id=m.task_id "
+                "ORDER BY m.created_at DESC LIMIT 2000"))
         for m in msgs:
             if not _hit(m["body"], terms):
                 continue

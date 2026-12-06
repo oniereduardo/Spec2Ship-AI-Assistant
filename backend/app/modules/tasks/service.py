@@ -118,7 +118,7 @@ def list_tasks(project_id: Optional[str] = None, status: Optional[str] = None, a
         if result:
             ids = [t["id"] for t in result]
             counts = {r["parent_id"]: (r["total"], r["done"]) for r in conn.execute(
-                f"SELECT parent_id, COUNT(*) total, SUM(status='done') done FROM tasks "
+                f"SELECT parent_id, COUNT(*) total, SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) done FROM tasks "
                 f"WHERE deleted_at IS NULL AND parent_id IN ({','.join('?' * len(ids))}) GROUP BY parent_id", ids)}
             open_blockers: dict[int, list[dict]] = {}
             for r in rows(conn.execute(
@@ -222,7 +222,7 @@ def add_task_dep(task_id: int, body: DepIn):
         dep = get_task_or_404(conn, body.depends_on_id)
         if _creates_cycle(conn, task_id, body.depends_on_id):
             raise HTTPException(409, "Esa dependencia crearía un ciclo")
-        conn.execute("INSERT OR IGNORE INTO task_deps(task_id, depends_on_id, created_at) VALUES(?,?,?)",
+        conn.execute("INSERT INTO task_deps(task_id, depends_on_id, created_at) VALUES(?,?,?) ON CONFLICT (task_id, depends_on_id) DO NOTHING",
                      (task_id, body.depends_on_id, now()))
         conn.execute("UPDATE tasks SET updated_at=? WHERE id=?", (now(), task_id))
         out = _deps_for(conn, task_id)
@@ -314,7 +314,7 @@ def _patch(conn, task_id: int, changes: dict, note: Optional[str] = None, agent:
 
 def _rollup_parent(conn, parent_id: int) -> None:
     """Si todas las subtareas están done, la tarea padre pasa a testing (no a done: el cierre lo decide QA)."""
-    stats = conn.execute("SELECT COUNT(*) n, SUM(status='done') d, SUM(status!='pending') s FROM tasks "
+    stats = conn.execute("SELECT COUNT(*) n, SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) d, SUM(CASE WHEN status!='pending' THEN 1 ELSE 0 END) s FROM tasks "
                          "WHERE parent_id=? AND deleted_at IS NULL", (parent_id,)).fetchone()
     parent = get_task_or_404(conn, parent_id)
     if parent["status"] == "pending" and stats["s"]:
@@ -913,7 +913,7 @@ def stats():
         by_agent = {r["agent"] or "—": r["n"] for r in conn.execute(
             "SELECT agent, COUNT(*) n FROM tasks WHERE status NOT IN ('done') AND parent_id IS NOT NULL AND deleted_at IS NULL "
             "GROUP BY agent ORDER BY n DESC")}
-        tests = row(conn.execute("SELECT COUNT(*) runs, SUM(status='passed') passed, SUM(status!='passed') failed "
+        tests = row(conn.execute("SELECT COUNT(*) runs, SUM(CASE WHEN status='passed' THEN 1 ELSE 0 END) passed, SUM(CASE WHEN status!='passed' THEN 1 ELSE 0 END) failed "
                                  "FROM test_runs").fetchone())
         return {"tasks_by_status": by_status, "open_subtasks_by_agent": by_agent, "tests": tests,
                 "projects": conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0]}

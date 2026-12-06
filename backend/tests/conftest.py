@@ -65,7 +65,13 @@ def app_client():
     from fastapi.testclient import TestClient
 
     from app.core import settings
+    from app.db import Base, get_engine, is_postgresql
     from app.main import app
+
+    if is_postgresql():
+        eng = get_engine()
+        Base.metadata.drop_all(bind=eng)
+        Base.metadata.create_all(bind=eng)
 
     with TestClient(app, base_url="http://127.0.0.1:8000") as c:
         token = settings.load()["token"]

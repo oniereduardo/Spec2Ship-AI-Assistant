@@ -76,7 +76,7 @@ def upsert_node(body: NodeIn):
                  json.dumps([p.get("stack") or "general"]), json.dumps({"path": p["path"]}), now()))
             conn.execute(
                 "INSERT INTO graph_edges(source,target,type,origin,updated_at) VALUES(?,?,'belongs_to','manual',?)"
-                " ON CONFLICT(source,target,type) DO NOTHING",
+                " ON CONFLICT(workspace_id,source,target,type) DO NOTHING",
                 (nid, graph_sync.node_id_project(body.project_id), now()))
         node = row(conn.execute("SELECT * FROM graph_nodes WHERE id=?", (nid,)).fetchone())
     publish("graph.node", node)
@@ -122,7 +122,7 @@ def upsert_edge(body: EdgeIn):
             raise HTTPException(400, "depends_on/triggers son internas; usa cross_project_link")
         conn.execute(
             "INSERT INTO graph_edges(source,target,type,relation_label,description,origin,updated_at)"
-            " VALUES(?,?,?,?,?,'manual',?) ON CONFLICT(source,target,type) DO UPDATE SET"
+            " VALUES(?,?,?,?,?,'manual',?) ON CONFLICT(workspace_id,source,target,type) DO UPDATE SET"
             " relation_label=excluded.relation_label, description=excluded.description, origin='manual',"
             " updated_at=excluded.updated_at",
             (body.source, body.target, body.type, body.relation_label, body.description, now()))
@@ -139,3 +139,26 @@ def delete_edge(edge_id: int):
         raise HTTPException(404, "Arista no existe")
     publish("graph.edge.deleted", {"id": edge_id})
     return {"deleted": edge_id}
+
+
+def get_context(
+    project_id: str,
+    workspace_id: str = "default",
+    role: str | None = None,
+    methodology_key: str | None = None,
+    max_depth: int = 2,
+    max_nodes: int = 24,
+    max_tokens: int = 2000,
+):
+    from .context_builder import ContextRequest, build_context_from_db
+
+    req = ContextRequest(
+        project_id=project_id,
+        workspace_id=workspace_id,
+        role=role,
+        methodology_key=methodology_key,
+        max_depth=max_depth,
+        max_nodes=max_nodes,
+        max_tokens=max_tokens,
+    )
+    return build_context_from_db(req).model_dump()
