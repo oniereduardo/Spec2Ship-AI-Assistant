@@ -224,3 +224,20 @@ def test_breaking_change_detection_between_provider_and_consumer(client, tmp_pat
     assert compat["status"] == "breaking"
     kinds = {b["kind"] for b in compat["breaking_changes"]}
     assert kinds == {"type_mismatch", "missing_field", "missing_required_field"}
+
+
+def test_topology_excludes_hidden_projects(client, tmp_path: Path):
+    """GET /api/memory-graph/topology omite proyectos deshabilitados en settings.hidden_projects."""
+    a = tmp_path / "active_p"
+    b = tmp_path / "disabled_p"
+    a.mkdir()
+    b.mkdir()
+    assert client.post("/api/projects", json={"id": "active-p", "name": "Active P", "path": str(a)}).status_code == 201
+    assert client.post("/api/projects", json={"id": "disabled-p", "name": "Disabled P", "path": str(b)}).status_code == 201
+    assert client.post("/api/graph/sync", json={}).status_code == 200
+    assert client.patch("/api/settings", json={"hidden_projects": ["disabled-p"]}).status_code == 200
+
+    topo = client.get("/api/memory-graph/topology").json()
+    pids = {n["project_id"] for n in topo["nodes"] if n["node_kind"] == "project"}
+    assert "active-p" in pids
+    assert "disabled-p" not in pids

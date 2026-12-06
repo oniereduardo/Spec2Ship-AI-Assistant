@@ -173,14 +173,23 @@ def get_context(
     return res
 
 
-def get_topology(project_id: Optional[str] = None, workspace_id: Optional[str] = None):
+def get_topology(
+    project_id: Optional[str] = None,
+    workspace_id: Optional[str] = None,
+    include_hidden: bool = False,
+):
     """Devuelve { nodes, links, metrics } listo para la vista Red Neuronal (EnterpriseMemoryGraph)."""
+    from app.core import settings as app_settings
     from app.core.context import current_workspace_id
 
     ws = workspace_id or current_workspace_id()
+    hidden_projects: set[str] = set() if include_hidden else set(app_settings.load().get("hidden_projects") or [])
+    if project_id:
+        hidden_projects.discard(project_id)
+
     with session() as conn:
         proj_rows = rows(conn.execute("SELECT id, name, color, stack FROM projects"))
-        proj_map = {p["id"]: p for p in proj_rows}
+        proj_map = {p["id"]: p for p in proj_rows if p["id"] not in hidden_projects}
         if project_id:
             base_nodes = rows(
                 conn.execute(
@@ -205,6 +214,28 @@ def get_topology(project_id: Optional[str] = None, workspace_id: Optional[str] =
             raw_nodes = rows(conn.execute("SELECT * FROM graph_nodes WHERE workspace_id=?", (ws,)))
             raw_edges = rows(conn.execute("SELECT * FROM graph_edges WHERE workspace_id=?", (ws,)))
 
+    # Excluye proyectos deshabilitados (hidden_projects) y sus nodos privados,
+    # conservando nodos canónicos compartidos si siguen conectados a algún proyecto activo.
+    if hidden_projects:
+        active_project_nodes = {f"project:{pid}" for pid in proj_map}
+        active_shared_targets: dict[str, str] = {}
+        for e in raw_edges:
+            if e["source"] in active_project_nodes and e["type"] in ("EXPOSES", "CONSUMES"):
+                active_shared_targets.setdefault(e["target"], e["source"][8:])
+
+        filtered_nodes = []
+        for n in raw_nodes:
+            pid = n.get("project_id") or ""
+            if n["id"].startswith("project:") and pid in hidden_projects:
+                continue
+            if pid in hidden_projects:
+                if n["id"] in active_shared_targets:
+                    n = {**n, "project_id": active_shared_targets[n["id"]]}
+                else:
+                    continue
+            filtered_nodes.append(n)
+        raw_nodes = filtered_nodes
+
     valid_ids = {n["id"] for n in raw_nodes}
     links = [
         {
@@ -220,10 +251,17 @@ def get_topology(project_id: Optional[str] = None, workspace_id: Optional[str] =
         if e["source"] in valid_ids and e["target"] in valid_ids
     ]
 
+    # Cuenta proyectos distintos conectados a cada nodo (para distinguir contratos cross-project)
+    node_projects: dict[str, set[str]] = {}
     degree: dict[str, int] = {}
     for lk in links:
-        degree[lk["source"]] = degree.get(lk["source"], 0) + 1
-        degree[lk["target"]] = degree.get(lk["target"], 0) + 1
+        s, t = lk["source"], lk["target"]
+        degree[s] = degree.get(s, 0) + 1
+        degree[t] = degree.get(t, 0) + 1
+        if s.startswith("project:"):
+            node_projects.setdefault(t, set()).add(s[8:])
+        if t.startswith("project:"):
+            node_projects.setdefault(s, set()).add(t[8:])
 
     by_kind: dict[str, int] = {}
     cluster_stats: dict[str, dict] = {}
@@ -235,7 +273,9 @@ def get_topology(project_id: Optional[str] = None, workspace_id: Optional[str] =
         pinfo = proj_map.get(pid, {})
         meta = n.get("meta") if isinstance(n.get("meta"), dict) else {}
         deg = degree.get(n["id"], 0)
-        val = 18 if kind == "project" else (9 if kind in ("contract", "event") and deg >= 2 else 5)
+        connected_projs = sorted(node_projects.get(n["id"], set()))
+        shared = len(connected_projs) >= 2
+        val = 18 if kind == "project" else (9 if shared else 5)
         nodes.append(
             {
                 "id": n["id"],
@@ -254,10 +294,12 @@ def get_topology(project_id: Optional[str] = None, workspace_id: Optional[str] =
                 "meta": meta,
                 "degree": deg,
                 "val": val,
+                "shared": shared,
+                "connected_projects": connected_projs,
                 "breaking_count": len(meta.get("breaking_changes") or []),
             }
         )
-        if pid:
+        if pid and pid in proj_map:
             cs = cluster_stats.setdefault(
                 pid,
                 {

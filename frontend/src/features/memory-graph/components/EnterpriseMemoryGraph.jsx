@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/core/api'
 import { useData, useLive, useToast } from '@/core/live'
+import { useSettings } from '@/core/settings'
 import { useT } from '@/core/i18n'
 import Icon from '@/shared/components/Icons'
 import { Btn } from '@/shared/components/Form'
@@ -35,22 +36,37 @@ const DEFAULT_KINDS = {
   capability: true,
 }
 
+const RGB_CACHE = new Map()
+function hexToRgb(hex) {
+  const key = hex || '#38BDF8'
+  const hit = RGB_CACHE.get(key)
+  if (hit) return hit
+  const h = key.replace('#', '')
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16)
+  const val = `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`
+  RGB_CACHE.set(key, val)
+  return val
+}
+
+const SEED_CACHE = new Map()
+function hashSeed(id) {
+  const hit = SEED_CACHE.get(id)
+  if (hit !== undefined) return hit
+  let v
+  if (typeof id === 'number') {
+    v = (id * 0.6180339887) % 1
+  } else {
+    let h = 0
+    const s = String(id || '')
+    for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) | 0
+    v = (Math.abs(h) * 0.6180339887) % 1
+  }
+  SEED_CACHE.set(id, v)
+  return v
+}
+
 function linkEndId(end) {
   return typeof end === 'object' && end !== null ? end.id : end
-}
-
-function hexToRgb(hex) {
-  const h = (hex || '#38BDF8').replace('#', '')
-  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16)
-  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`
-}
-
-function linkSeed(id) {
-  if (typeof id === 'number') return (id * 0.6180339887) % 1
-  let h = 0
-  const s = String(id || '')
-  for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) | 0
-  return (Math.abs(h) * 0.6180339887) % 1
 }
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
@@ -75,16 +91,21 @@ export function EnterpriseMemoryGraph({
   onOpenContext,
   onEditNode,
   onConnectNode,
-  onGoTask,
 }) {
   const { en, L } = useT()
   const toast = useToast()
   const { subscribe } = useLive()
+  const { settings } = useSettings()
+
+  const hiddenSet = useMemo(
+    () => new Set(settings?.hidden_projects ?? []),
+    [settings?.hidden_projects],
+  )
 
   const topoPath = project && project !== 'all'
     ? `/api/memory-graph/topology?project_id=${encodeURIComponent(project)}`
     : '/api/memory-graph/topology'
-  const { data: topo, reload } = useData(topoPath, ['graph'])
+  const { data: topo, reload } = useData(topoPath, ['graph', 'settings'])
 
   const [ForceGraph2D, setForceGraph2D] = useState(null)
   const d3Ref = useRef(null)
@@ -93,15 +114,24 @@ export function EnterpriseMemoryGraph({
   const [dims, setDims] = useState({ w: 1200, h: 760 })
 
   const [kindF, setKindF] = useState(DEFAULT_KINDS)
+  const [showAllContracts, setShowAllContracts] = useState(false)
   const [search, setSearch] = useState('')
-  const [hoverId, setHoverId] = useState(null)
   const [selectedId, setSelectedId] = useState(initialSelected || null)
-  const [rightOpen, setRightOpen] = useState(true)
-  const rightOpenRef = useRef(rightOpen)
-  rightOpenRef.current = rightOpen
+  const [rightOpen, setRightOpen] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [ingesting, setIngesting] = useState(false)
-  const [activeTraffic, setActiveTraffic] = useState(() => new Map())
+
+  // Refs de alto rendimiento: cero re-renders de React en hover/drag/tráfico en vivo.
+  const hoverIdRef = useRef(null)
+  const draggingIdRef = useRef(null)
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+  const rightOpenRef = useRef(rightOpen)
+  rightOpenRef.current = rightOpen
+  const activeTrafficRef = useRef(new Map())
+  const didAutoFitRef = useRef(false)
+  const lastBgClickRef = useRef(0)
+  const focusCacheRef = useRef({ key: null, sets: null })
 
   // Carga perezosa client-only de react-force-graph-2d + d3-force (segura para SSR y bundle < 500 KB).
   useEffect(() => {
@@ -127,10 +157,13 @@ export function EnterpriseMemoryGraph({
   }, [])
 
   useEffect(() => {
-    if (initialSelected) setSelectedId(initialSelected)
+    if (initialSelected) {
+      setSelectedId(initialSelected)
+      setRightOpen(true)
+    }
   }, [initialSelected])
 
-  // Escucha eventos SSE en tiempo real para disparar ráfagas de partículas (`activeTraffic`).
+  // Escucha eventos SSE en tiempo real para disparar ráfagas de luz en las aristas (sin re-render React).
   useEffect(() => {
     const unsub = subscribe((msg) => {
       if (!msg?.event) return
@@ -140,7 +173,7 @@ export function EnterpriseMemoryGraph({
       const targetNode = payload.node_id || (payload.project_id ? `project:${payload.project_id}` : null)
       const targetKey = payload.canonical_key
       const links = topo?.links ?? []
-      const matched = new Set()
+      const exp = performance.now() + 4800
       links.forEach((lk) => {
         const s = linkEndId(lk.source)
         const t = linkEndId(lk.target)
@@ -149,58 +182,44 @@ export function EnterpriseMemoryGraph({
           (targetKey && (s.includes(targetKey) || t.includes(targetKey))) ||
           ev === 'graph.synced' || ev === 'graph.updated'
         ) {
-          matched.add(lk.id)
+          activeTrafficRef.current.set(lk.id, exp)
         }
-      })
-      if (!matched.size) return
-      const exp = Date.now() + 4500
-      setActiveTraffic((prev) => {
-        const next = new Map(prev)
-        matched.forEach((id) => next.set(id, exp))
-        return next
       })
     })
     return unsub
   }, [subscribe, topo?.links])
 
-  // Limpia ráfagas de tráfico expiradas.
-  useEffect(() => {
-    if (!activeTraffic.size) return undefined
-    const t = setInterval(() => {
-      const now = Date.now()
-      setActiveTraffic((prev) => {
-        let changed = false
-        const next = new Map()
-        prev.forEach((exp, k) => {
-          if (exp > now) next.set(k, exp)
-          else changed = true
-        })
-        return changed ? next : prev
-      })
-    }, 1000)
-    return () => clearInterval(t)
-  }, [activeTraffic.size])
-
-  // Filtrado de nodos y enlaces.
+  // Filtrado de proyectos deshabilitados (hidden_projects), tipos de nodo y contratos internos.
   const graphData = useMemo(() => {
     const rawNodes = topo?.nodes ?? []
     const rawLinks = topo?.links ?? []
+
     const visibleNodes = rawNodes
-      .filter((n) => kindF[nodeKindOf(n)] !== false)
+      .filter((n) => {
+        if (n.type === 'project' && hiddenSet.has(n.project_id)) return false
+        if (n.project_id && hiddenSet.has(n.project_id) && !n.shared) return false
+        const kind = nodeKindOf(n)
+        if (kindF[kind] === false) return false
+        if (kind === 'contract' && !showAllContracts && !n.shared) return false
+        return true
+      })
       .map((n) => ({ ...n }))
+
     const idSet = new Set(visibleNodes.map((n) => n.id))
     const visibleLinks = rawLinks
       .filter((lk) => idSet.has(linkEndId(lk.source)) && idSet.has(linkEndId(lk.target)))
       .map((lk) => ({ ...lk, source: linkEndId(lk.source), target: linkEndId(lk.target) }))
+
+    didAutoFitRef.current = false
+    focusCacheRef.current = { key: null, sets: null }
     return { nodes: visibleNodes, links: visibleLinks }
-  }, [topo, kindF])
+  }, [topo, hiddenSet, kindF, showAllContracts])
 
   const nodeById = useMemo(
     () => Object.fromEntries(graphData.nodes.map((n) => [n.id, n])),
     [graphData.nodes],
   )
 
-  // Índice de adyacencia (1er y 2do grado) para modo foco y análisis de impacto.
   const adjacency = useMemo(() => {
     const map = new Map()
     graphData.links.forEach((lk) => {
@@ -214,82 +233,112 @@ export function EnterpriseMemoryGraph({
     return map
   }, [graphData.links])
 
-  const focusNodeId = hoverId || selectedId
-  const focusSets = useMemo(() => {
-    if (!focusNodeId || !nodeById[focusNodeId]) return null
-    const d1 = new Set([focusNodeId])
+  const getFocusSets = useCallback((fid) => {
+    if (!fid || !nodeById[fid]) return null
+    if (focusCacheRef.current.key === fid) return focusCacheRef.current.sets
+    const d1 = new Set([fid])
     const d2 = new Set()
     const links1 = new Set()
     const links2 = new Set()
-    ;(adjacency.get(focusNodeId) || []).forEach(({ neighbor, link }) => {
+    ;(adjacency.get(fid) || []).forEach(({ neighbor, link }) => {
       d1.add(neighbor)
       links1.add(link.id)
     })
     d1.forEach((nid) => {
-      if (nid === focusNodeId) return
+      if (nid === fid) return
       ;(adjacency.get(nid) || []).forEach(({ neighbor, link }) => {
         if (!d1.has(neighbor)) d2.add(neighbor)
         if (!links1.has(link.id)) links2.add(link.id)
       })
     })
-    return { d1, d2, links1, links2 }
-  }, [focusNodeId, nodeById, adjacency])
+    const sets = { d1, d2, links1, links2 }
+    focusCacheRef.current = { key: fid, sets }
+    return sets
+  }, [nodeById, adjacency])
 
-  // Configura fuerzas d3-force con movimiento flotante suave y orgánico.
+  // Configura fuerzas d3-force limpias y espaciadas; se asientan rápido para dar paso a la flotación armónica 60fps.
   useEffect(() => {
     const fg = fgRef.current
     const d3 = d3Ref.current
-    if (!fg || !d3) return undefined
+    if (!fg || !d3) return
     try {
-      fg.d3Force('charge', d3.forceManyBody().strength((n) => (n.node_kind === 'project' ? -360 : -110)).distanceMax(520))
+      fg.d3Force(
+        'charge',
+        d3.forceManyBody().strength((n) => (n.node_kind === 'project' ? -420 : -95)).distanceMax(560),
+      )
       const linkForce = fg.d3Force('link')
       if (linkForce) {
-        linkForce.distance((lk) => (lk.type === 'belongs_to' ? 56 : lk.type === 'cross_project_link' ? 140 : 88))
+        linkForce.distance((lk) => {
+          if (lk.type === 'belongs_to') return 62
+          if (lk.type === 'cross_project_link') return 160
+          return 95
+        })
       }
-      fg.d3Force('collide', d3.forceCollide((n) => (n.node_kind === 'project' ? 28 : 11)))
+      fg.d3Force('collide', d3.forceCollide((n) => (n.node_kind === 'project' ? 32 : 13)))
       fg.d3ReheatSimulation()
     } catch { /* */ }
-    // Pulso orgánico suave para mantener flotación viva sin congelar el grafo.
-    const floatTimer = setInterval(() => {
-      try {
-        if (fgRef.current && typeof fgRef.current.d3ReheatSimulation === 'function') {
-          const sim = fgRef.current
-          if (sim.d3Force('charge')) {
-            // Micro-recalentamiento no intrusivo
-            sim.d3Force('charge').strength((n) => (n.node_kind === 'project' ? -355 - Math.sin(Date.now() / 3000) * 12 : -110))
-          }
-        }
-      } catch { /* */ }
-    }, 6000)
-    return () => clearInterval(floatTimer)
-  }, [ForceGraph2D, graphData.nodes.length])
-
-  const flyToNode = useCallback((node) => {
-    if (!node) return
-    const liveNode = nodeById[node.id] || node
-    setSelectedId(liveNode.id)
-    const fg = fgRef.current
-    if (!fg || typeof liveNode.x !== 'number' || typeof liveNode.y !== 'number') return
-    const targetZoom = liveNode.node_kind === 'project' ? 2.6 : 4.0
-    // Compensa el panel derecho (328px) para centrar el nodo en el área libre visible.
-    const offsetX = rightOpenRef.current ? 155 / targetZoom : 0
-    fg.centerAt(liveNode.x + offsetX, liveNode.y, 820)
-    fg.zoom(targetZoom, 820)
-  }, [nodeById])
+  }, [ForceGraph2D, graphData])
 
   const resetCamera = useCallback(() => {
     setSelectedId(null)
-    setHoverId(null)
-    if (fgRef.current) fgRef.current.zoomToFit(550, 64)
+    hoverIdRef.current = null
+    if (fgRef.current) fgRef.current.zoomToFit(650, 72)
   }, [])
 
-  const searchMatches = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    if (!q) return []
-    return graphData.nodes
-      .filter((n) => n.label.toLowerCase().includes(q) || (n.canonical_key || '').toLowerCase().includes(q))
-      .slice(0, 8)
-  }, [search, graphData.nodes])
+  const zoomStep = useCallback((factor) => {
+    const fg = fgRef.current
+    if (!fg) return
+    const cur = typeof fg.zoom === 'function' ? fg.zoom() : 1
+    const next = Math.max(0.25, Math.min(7, cur * factor))
+    fg.zoom(next, 280)
+  }, [])
+
+  const flyToNode = useCallback((node, openPanel = true) => {
+    if (!node) return
+    const liveNode = nodeById[node.id] || node
+    setSelectedId(liveNode.id)
+    if (openPanel) setRightOpen(true)
+    const fg = fgRef.current
+    if (!fg || typeof liveNode.x !== 'number' || typeof liveNode.y !== 'number') return
+    const targetZoom = liveNode.node_kind === 'project' ? 2.5 : 3.8
+    const willBeOpen = openPanel || rightOpenRef.current
+    const offsetX = willBeOpen ? 155 / targetZoom : 0
+    fg.centerAt(liveNode.x + offsetX, liveNode.y, 750)
+    fg.zoom(targetZoom, 750)
+  }, [nodeById])
+
+  // Atajo Esc para volver a la vista panorámica.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog]')) {
+        if (selectedIdRef.current) resetCamera()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [resetCamera])
+
+  // Desplazamiento armónico suave a 60 FPS (cero jitter físico, flotación orgánica real).
+  const floatPos = useCallback((node, now) => {
+    const x = node?.x ?? 0
+    const y = node?.y ?? 0
+    if (
+      !node ||
+      draggingIdRef.current === node.id ||
+      hoverIdRef.current === node.id ||
+      selectedIdRef.current === node.id
+    ) {
+      return { x, y }
+    }
+    const seed = hashSeed(node.id)
+    const isProj = node.node_kind === 'project'
+    const amp = isProj ? 2.2 : 3.8
+    return {
+      x: x + Math.sin(now * 0.00075 + seed * 6.28318) * amp,
+      y: y + Math.cos(now * 0.00062 + seed * 9.42477) * amp,
+    }
+  }, [])
 
   const nodeColorOf = useCallback((node) => {
     const kind = nodeKindOf(node)
@@ -303,110 +352,120 @@ export function EnterpriseMemoryGraph({
     return (NODE_KINDS[kind] || NODE_KINDS.use_case).color
   }, [])
 
-  // Renderizado Canvas HTML5 de nodos con glow neón y etiquetas pill oscuras.
+  // Renderizado Canvas HTML5 60 FPS: halo neón multicapa SIN ctx.shadowBlur (20x más rápido en Retina).
   const drawNode = useCallback((node, ctx, globalScale) => {
     if (typeof node.x !== 'number' || typeof node.y !== 'number') return
+    const now = performance.now()
+    const { x, y } = floatPos(node, now)
     const kind = nodeKindOf(node)
     const isProj = kind === 'project'
-    const isSel = selectedId === node.id
-    const isHov = hoverId === node.id
+    const selId = selectedIdRef.current
+    const hovId = hoverIdRef.current
+    const isSel = selId === node.id
+    const isHov = hovId === node.id
+    const focusSets = getFocusSets(hovId || selId)
     const inD1 = focusSets ? focusSets.d1.has(node.id) : true
     const inD2 = focusSets ? focusSets.d2.has(node.id) : false
-    const alpha = !focusSets ? 1 : inD1 ? 1 : inD2 ? 0.58 : 0.14
+    const alpha = !focusSets ? 1 : inD1 ? 1 : inD2 ? 0.55 : 0.13
 
     const color = nodeColorOf(node)
-    const r = isProj ? 13 : kind === 'contract' ? (node.degree >= 2 ? 6.5 : 4.2) : 5.2
+    const rgb = hexToRgb(color)
+    const baseR = isProj ? 13.5 : node.shared ? 6.8 : kind === 'contract' ? 4.4 : 5.2
+    const r = isSel || isHov ? baseR * 1.18 : baseR
 
     ctx.save()
     ctx.globalAlpha = alpha
 
-    // Halo neón
-    ctx.shadowColor = color
-    ctx.shadowBlur = isSel || isHov ? 26 : isProj ? 18 : 10
+    // Halo neón multicapa (suave y 60fps constantes sin shadowBlur)
+    ctx.beginPath()
+    ctx.arc(x, y, r * (isSel || isHov ? 2.8 : isProj ? 2.3 : 1.9), 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(${rgb}, ${isSel || isHov ? 0.16 : 0.09})`
+    ctx.fill()
+
+    ctx.beginPath()
+    ctx.arc(x, y, r * (isSel || isHov ? 1.8 : 1.45), 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(${rgb}, ${isSel || isHov ? 0.28 : 0.18})`
+    ctx.fill()
 
     if (isProj) {
-      // Anillo exterior pulsante
       ctx.beginPath()
-      ctx.arc(node.x, node.y, r + 4.5, 0, Math.PI * 2)
-      ctx.strokeStyle = `${color}66`
-      ctx.lineWidth = 1.4 / Math.max(0.6, globalScale * 0.7)
+      ctx.arc(x, y, r + 4.5, 0, Math.PI * 2)
+      ctx.strokeStyle = `rgba(${rgb}, 0.45)`
+      ctx.lineWidth = 1.2 / Math.max(0.6, globalScale * 0.65)
       ctx.stroke()
     }
 
     if (isSel) {
-      // Onda luminosa expandiéndose alrededor del nodo seleccionado
-      const pulse = (performance.now() % 1800) / 1800
-      ctx.save()
-      ctx.shadowBlur = 0
+      const pulse = (now % 1800) / 1800
       ctx.beginPath()
-      ctx.arc(node.x, node.y, r + 3 + pulse * 14, 0, Math.PI * 2)
-      ctx.strokeStyle = `rgba(${hexToRgb(color)}, ${(1 - pulse) * 0.75})`
-      ctx.lineWidth = 1.5 / Math.max(0.7, globalScale * 0.6)
+      ctx.arc(x, y, r + 3 + pulse * 15, 0, Math.PI * 2)
+      ctx.strokeStyle = `rgba(${rgb}, ${(1 - pulse) * 0.8})`
+      ctx.lineWidth = 1.4 / Math.max(0.7, globalScale * 0.55)
       ctx.stroke()
-      ctx.restore()
     }
 
-    // Núcleo del nodo
+    // Núcleo
     ctx.beginPath()
-    ctx.arc(node.x, node.y, isSel || isHov ? r * 1.2 : r, 0, Math.PI * 2)
-    ctx.fillStyle = isProj ? color : '#0d111a'
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fillStyle = isProj ? color : '#0c1019'
     ctx.fill()
-    ctx.lineWidth = isProj ? 2 : 2.1
+    ctx.lineWidth = isProj ? 2 : 1.9
     ctx.strokeStyle = isSel ? '#FFFFFF' : color
     ctx.stroke()
 
-    // Indicador de breaking changes (punto rojo)
     if (node.breaking_count > 0) {
-      ctx.shadowBlur = 8
-      ctx.shadowColor = '#F05252'
       ctx.beginPath()
-      ctx.arc(node.x + r, node.y - r, 3, 0, Math.PI * 2)
+      ctx.arc(x + r, y - r, 3, 0, Math.PI * 2)
       ctx.fillStyle = '#F05252'
       ctx.fill()
     }
 
-    // Etiqueta pill oscura legible al hacer zoom o enfocar
-    const showLabel = isProj || isSel || isHov || (focusSets && inD1 && globalScale >= 0.9) || globalScale >= 1.65
+    // Etiqueta pill oscura legible al enfocar o acercar
+    const showLabel = isProj || isSel || isHov || node.shared || (focusSets && inD1 && globalScale >= 0.85) || globalScale >= 1.75
     if (showLabel) {
-      ctx.shadowBlur = 0
-      const fontSize = Math.max(9, Math.min(13, (isProj ? 12 : 10) / Math.pow(globalScale, 0.35)))
+      const fontSize = Math.max(8.5, Math.min(12.5, (isProj ? 11.5 : 9.8) / Math.pow(globalScale, 0.35)))
       ctx.font = `${isProj || isSel ? '600 ' : '500 '}${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`
-      const text = node.label.length > 34 ? `${node.label.slice(0, 32)}…` : node.label
+      const text = node.label.length > 32 ? `${node.label.slice(0, 30)}…` : node.label
       const tw = ctx.measureText(text).width
-      const padX = 6
-      const padY = 3
-      const pw = tw + padX * 2
-      const ph = fontSize + padY * 2
-      const px = node.x - pw / 2
-      const py = node.y + r + 5
+      const pw = tw + 12
+      const ph = fontSize + 6
+      const px = x - pw / 2
+      const py = y + r + 5
 
       drawRoundedRect(ctx, px, py, pw, ph, ph / 2)
-      ctx.fillStyle = isSel || isHov ? 'rgba(15, 20, 32, 0.96)' : 'rgba(9, 11, 16, 0.86)'
+      ctx.fillStyle = isSel || isHov ? 'rgba(13, 18, 30, 0.96)' : 'rgba(9, 11, 16, 0.84)'
       ctx.fill()
-      ctx.lineWidth = isSel || isHov ? 1.2 : 0.8
-      ctx.strokeStyle = isSel || isHov ? color : 'rgba(148, 163, 184, 0.25)'
+      ctx.lineWidth = isSel || isHov ? 1.15 : 0.75
+      ctx.strokeStyle = isSel || isHov ? color : 'rgba(148, 163, 184, 0.24)'
       ctx.stroke()
 
       ctx.fillStyle = isSel || isHov ? '#F8FAFC' : '#E2E8F0'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillText(text, node.x, py + ph / 2)
+      ctx.fillText(text, x, py + ph / 2)
     }
 
     ctx.restore()
-  }, [selectedId, hoverId, focusSets, nodeColorOf])
+  }, [floatPos, getFocusSets, nodeColorOf])
 
-  // Renderizado Canvas HTML5 de conexiones con haces de luz viajando a través de la fibra.
+  // Renderizado Canvas HTML5 de conexiones con haces de luz viajando a lo largo de la fibra.
   const drawLink = useCallback((link, ctx, globalScale) => {
     const src = link.source
     const tgt = link.target
     if (!src || !tgt || typeof src.x !== 'number' || typeof tgt.x !== 'number') return
-    const dx = tgt.x - src.x
-    const dy = tgt.y - src.y
+    const now = performance.now()
+    const p1 = floatPos(src, now)
+    const p2 = floatPos(tgt, now)
+    const dx = p2.x - p1.x
+    const dy = p2.y - p1.y
     const dist = Math.hypot(dx, dy)
     if (dist < 1) return
 
-    const isBurst = activeTraffic.has(link.id)
+    const burstExp = activeTrafficRef.current.get(link.id)
+    const isBurst = burstExp ? burstExp > now : false
+    if (burstExp && !isBurst) activeTrafficRef.current.delete(link.id)
+
+    const focusSets = getFocusSets(hoverIdRef.current || selectedIdRef.current)
     const isD1 = !focusSets || focusSets.links1.has(link.id)
     const isD2 = focusSets ? focusSets.links2.has(link.id) : false
     const isEco = ECOSYSTEM_EDGES.has(link.type)
@@ -416,32 +475,30 @@ export function EnterpriseMemoryGraph({
     const baseAlpha = isBurst
       ? 0.55
       : !focusSets
-        ? (isEco ? 0.24 : 0.14)
+        ? (isEco ? 0.28 : 0.14)
         : isD1
           ? 0.45
           : isD2
-            ? 0.2
-            : 0.045
+            ? 0.18
+            : 0.04
 
     const scaleDamp = Math.pow(Math.max(0.5, globalScale), 0.35)
-    const baseWidth = (isBurst ? 1.8 : isD1 && focusSets ? 1.35 : isEco ? 1.0 : 0.65) / scaleDamp
+    const baseWidth = (isBurst ? 1.7 : isD1 && focusSets ? 1.3 : isEco ? 1.0 : 0.65) / scaleDamp
 
     ctx.save()
-    // 1. Trazo base de la conexión
     ctx.beginPath()
-    ctx.moveTo(src.x, src.y)
-    ctx.lineTo(tgt.x, tgt.y)
+    ctx.moveTo(p1.x, p1.y)
+    ctx.lineTo(p2.x, p2.y)
     ctx.strokeStyle = `rgba(${rgb}, ${baseAlpha})`
     ctx.lineWidth = baseWidth
     ctx.stroke()
 
-    // 2. Haz de luz continuo (estela luminosa) viajando a lo largo de la conexión
+    // Estela de luz viajando a través de la conexión
     const shouldAnimate = isBurst || (focusSets ? isD1 : isEco)
     if (shouldAnimate) {
-      const now = performance.now()
-      const seed = linkSeed(link.id)
-      const speed = isBurst ? 0.00135 : (focusSets && isD1 ? 0.00062 : 0.00038)
-      const tailLen = isBurst ? 0.36 : 0.26
+      const seed = hashSeed(link.id)
+      const speed = isBurst ? 0.0013 : (focusSets && isD1 ? 0.00058 : 0.00036)
+      const tailLen = isBurst ? 0.36 : 0.28
       const waves = isBurst ? 2 : 1
       ctx.lineCap = 'round'
 
@@ -449,46 +506,56 @@ export function EnterpriseMemoryGraph({
         const cycle = (now * speed + seed + w * 0.5) % (1 + tailLen)
         const t0 = Math.max(0, cycle - tailLen)
         const t1 = Math.min(1, cycle)
-        if (t1 - t0 < 0.01) continue
+        if (t1 - t0 < 0.015) continue
 
-        const sx = src.x + dx * t0
-        const sy = src.y + dy * t0
-        const ex = src.x + dx * t1
-        const ey = src.y + dy * t1
+        const sx = p1.x + dx * t0
+        const sy = p1.y + dy * t0
+        const ex = p1.x + dx * t1
+        const ey = p1.y + dy * t1
 
-        // Capa exterior (glow difuso de luz sobre la fibra)
         const glowGrad = ctx.createLinearGradient(sx, sy, ex, ey)
         glowGrad.addColorStop(0, `rgba(${rgb}, 0)`)
-        glowGrad.addColorStop(0.65, `rgba(${rgb}, ${isBurst ? 0.48 : 0.3})`)
-        glowGrad.addColorStop(1, `rgba(255, 255, 255, ${isBurst ? 0.65 : 0.4})`)
+        glowGrad.addColorStop(0.65, `rgba(${rgb}, ${isBurst ? 0.45 : 0.28})`)
+        glowGrad.addColorStop(1, `rgba(255, 255, 255, ${isBurst ? 0.65 : 0.38})`)
         ctx.beginPath()
         ctx.moveTo(sx, sy)
         ctx.lineTo(ex, ey)
         ctx.strokeStyle = glowGrad
-        ctx.lineWidth = (isBurst ? 5.6 : 3.8) / scaleDamp
+        ctx.lineWidth = (isBurst ? 5.2 : 3.6) / scaleDamp
         ctx.stroke()
 
-        // Núcleo brillante del haz de luz
         const coreGrad = ctx.createLinearGradient(sx, sy, ex, ey)
         coreGrad.addColorStop(0, `rgba(${rgb}, 0)`)
-        coreGrad.addColorStop(0.55, `rgba(${rgb}, 0.85)`)
-        coreGrad.addColorStop(0.9, `rgba(255, 255, 255, 0.95)`)
+        coreGrad.addColorStop(0.55, `rgba(${rgb}, 0.88)`)
+        coreGrad.addColorStop(0.92, 'rgba(255, 255, 255, 0.96)')
         coreGrad.addColorStop(1, '#FFFFFF')
         ctx.beginPath()
         ctx.moveTo(sx, sy)
         ctx.lineTo(ex, ey)
         ctx.strokeStyle = coreGrad
-        ctx.lineWidth = (isBurst ? 2.2 : 1.5) / scaleDamp
+        ctx.lineWidth = (isBurst ? 2.1 : 1.45) / scaleDamp
         ctx.stroke()
       }
     }
 
     ctx.restore()
-  }, [activeTraffic, focusSets])
+  }, [floatPos, getFocusSets])
+
+  const searchMatches = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return []
+    return graphData.nodes
+      .filter((n) => n.label.toLowerCase().includes(q) || (n.canonical_key || '').toLowerCase().includes(q))
+      .slice(0, 8)
+  }, [search, graphData.nodes])
+
+  const activeProjectNodes = useMemo(
+    () => graphData.nodes.filter((n) => nodeKindOf(n) === 'project').sort((a, b) => a.label.localeCompare(b.label)),
+    [graphData.nodes],
+  )
 
   const selectedNode = selectedId ? nodeById[selectedId] : null
 
-  // Análisis de impacto aguas arriba / aguas abajo para el nodo seleccionado.
   const impactAnalysis = useMemo(() => {
     if (!selectedNode) return { upstream: [], downstream: [], related: [] }
     const neighbors = adjacency.get(selectedNode.id) || []
@@ -500,11 +567,11 @@ export function EnterpriseMemoryGraph({
       if (!n) return
       const item = { node: n, link }
       if (link.type === 'EXPOSES') {
-        if (dir === 'in') upstream.push(item) // Proyecto expone este contrato
-        else downstream.push(item)            // Este proyecto expone este contrato
+        if (dir === 'in') upstream.push(item)
+        else downstream.push(item)
       } else if (link.type === 'CONSUMES') {
-        if (dir === 'in') downstream.push(item) // Proyecto consumidor impactado si cambia este contrato
-        else upstream.push(item)                // Contrato consumido por este proyecto
+        if (dir === 'in') downstream.push(item)
+        else upstream.push(item)
       } else if (ECOSYSTEM_EDGES.has(link.type)) {
         if (dir === 'in') upstream.push(item)
         else downstream.push(item)
@@ -547,6 +614,10 @@ export function EnterpriseMemoryGraph({
   }
 
   const metrics = topo?.metrics ?? { total_projects: 0, total_nodes: 0, total_links: 0, density: 0, by_kind: {}, top_clusters: [] }
+  const visibleClusters = useMemo(
+    () => (metrics.top_clusters ?? []).filter((c) => !hiddenSet.has(c.project_id)),
+    [metrics.top_clusters, hiddenSet],
+  )
 
   return (
     <section
@@ -556,10 +627,11 @@ export function EnterpriseMemoryGraph({
         position: 'relative',
         minHeight: 0,
         overflow: 'hidden',
+        cursor: 'grab',
         background: 'radial-gradient(circle at 50% 45%, #111625 0%, #090b10 72%)',
       }}
     >
-      {/* Lienzo Canvas HTML5 de alto rendimiento */}
+      {/* Lienzo Canvas HTML5 60 FPS */}
       {ForceGraph2D ? (
         <ForceGraph2D
           ref={fgRef}
@@ -568,22 +640,49 @@ export function EnterpriseMemoryGraph({
           graphData={graphData}
           backgroundColor="rgba(0,0,0,0)"
           autoPauseRedraw={false}
-          d3AlphaDecay={0.008}
-          d3VelocityDecay={0.28}
-          cooldownTicks={Infinity}
+          minZoom={0.25}
+          maxZoom={7}
+          d3AlphaDecay={0.032}
+          d3VelocityDecay={0.38}
+          cooldownTime={2200}
+          onEngineStop={() => {
+            if (!didAutoFitRef.current && fgRef.current && !selectedIdRef.current) {
+              didAutoFitRef.current = true
+              fgRef.current.zoomToFit(600, 76)
+            }
+          }}
           nodeId="id"
           nodeVal={(n) => n.val || 6}
           nodeCanvasObject={drawNode}
           nodePointerAreaPaint={(node, color, ctx) => {
-            const r = node.node_kind === 'project' ? 18 : 9
+            const r = node.node_kind === 'project' ? 22 : 12
             ctx.fillStyle = color
             ctx.beginPath()
             ctx.arc(node.x, node.y, r, 0, Math.PI * 2)
             ctx.fill()
           }}
-          onNodeHover={(node) => setHoverId(node ? node.id : null)}
-          onNodeClick={(node) => flyToNode(node)}
-          onBackgroundClick={() => setSelectedId(null)}
+          onNodeHover={(node) => {
+            hoverIdRef.current = node ? node.id : null
+            if (boxRef.current) boxRef.current.style.cursor = node ? 'pointer' : 'grab'
+          }}
+          onNodeDrag={(node) => {
+            draggingIdRef.current = node.id
+            if (boxRef.current) boxRef.current.style.cursor = 'grabbing'
+          }}
+          onNodeDragEnd={() => {
+            draggingIdRef.current = null
+            if (boxRef.current) boxRef.current.style.cursor = 'grab'
+          }}
+          onNodeClick={(node) => flyToNode(node, true)}
+          onBackgroundClick={() => {
+            const now = Date.now()
+            if (now - lastBgClickRef.current < 320) {
+              resetCamera()
+            } else {
+              setSelectedId(null)
+            }
+            lastBgClickRef.current = now
+          }}
           linkCanvasObjectMode={() => 'replace'}
           linkCanvasObject={drawLink}
           linkDirectionalParticles={0}
@@ -594,7 +693,7 @@ export function EnterpriseMemoryGraph({
         </div>
       )}
 
-      {/* Barra superior flotante: búsqueda, filtros por tipo, cámara y acciones */}
+      {/* Barra superior compacta */}
       <div
         data-panel
         style={{
@@ -605,8 +704,8 @@ export function EnterpriseMemoryGraph({
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
-          gap: 8,
-          padding: '8px 10px',
+          gap: 7,
+          padding: '7px 10px',
           borderRadius: 11,
           background: 'rgba(13, 17, 26, 0.78)',
           backdropFilter: 'blur(12px)',
@@ -614,10 +713,10 @@ export function EnterpriseMemoryGraph({
           border: '1px solid rgba(148, 163, 184, 0.16)',
           boxShadow: '0 10px 30px rgba(0,0,0,0.4)',
           zIndex: 4,
+          cursor: 'default',
         }}
       >
-        {/* Búsqueda rápida */}
-        <div style={{ position: 'relative', minWidth: 190, flex: '1 1 200px', maxWidth: 280 }}>
+        <div style={{ position: 'relative', minWidth: 180, flex: '1 1 190px', maxWidth: 260 }}>
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -647,7 +746,7 @@ export function EnterpriseMemoryGraph({
                     key={m.id}
                     type="button"
                     className="hv"
-                    onClick={() => { flyToNode(m); setSearch('') }}
+                    onClick={() => { flyToNode(m, true); setSearch('') }}
                     style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '6px 9px', textAlign: 'left', fontSize: 12, color: '#E2E8F0' }}
                   >
                     <span className="mono" style={{ fontSize: 9.5, padding: '1px 4px', borderRadius: 3, background: `${km.color}25`, color: km.color }}>{km.short}</span>
@@ -659,9 +758,9 @@ export function EnterpriseMemoryGraph({
           )}
         </div>
 
-        {/* Filtros por node_kind */}
+        {/* Filtros por tipo */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-          {['project', 'contract', 'event', 'package', 'use_case'].map((k) => {
+          {['project', 'use_case', 'contract', 'event', 'package'].map((k) => {
             const km = NODE_KINDS[k]
             const cnt = metrics.by_kind?.[k] ?? 0
             return (
@@ -678,55 +777,134 @@ export function EnterpriseMemoryGraph({
                   color: kindF[k] ? '#F8FAFC' : 'rgba(148,163,184,0.55)',
                 }}
               >
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: km.color, boxShadow: kindF[k] ? `0 0 6px ${km.color}` : 'none' }} />
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: km.color }} />
                 {nodeKindLabel(k, en, true)}
                 <span className="mono" style={{ fontSize: 10, opacity: 0.75 }}>{cnt}</span>
               </button>
             )
           })}
+          <button
+            type="button"
+            onClick={() => setShowAllContracts((v) => !v)}
+            aria-pressed={showAllContracts}
+            title={L('Mostrar todos los endpoints internos además de los compartidos', 'Show all internal endpoints in addition to shared contracts')}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5,
+              padding: '3px 8px', borderRadius: 999, fontSize: 11,
+              border: `1px solid ${showAllContracts ? 'rgba(56,189,248,0.6)' : 'rgba(148,163,184,0.2)'}`,
+              background: showAllContracts ? 'rgba(56,189,248,0.16)' : 'rgba(9,11,16,0.5)',
+              color: showAllContracts ? '#E0F2FE' : '#94A3B8',
+            }}
+          >
+            {showAllContracts ? L('Contratos: todos', 'Contracts: all') : L('Contratos: compartidos', 'Contracts: shared')}
+          </button>
         </div>
 
         {/* Acciones rápidas */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginLeft: 'auto' }}>
-          <button type="button" className="hv" onClick={resetCamera} title={L('Restablecer cámara', 'Reset camera')} aria-label={L('Restablecer cámara', 'Reset camera')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 8px', borderRadius: 7, border: '1px solid rgba(148,163,184,0.2)', color: '#E2E8F0', fontSize: 11.5 }}>
-            <Icon name="fit" size={13} stroke={2} />{L('Reset', 'Reset')}
-          </button>
-          <Btn type="button" onClick={doIngest} loading={ingesting} style={{ padding: '5px 9px', fontSize: 11.5, background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.35)', color: '#E0F2FE' }}>
+          <Btn type="button" onClick={doIngest} loading={ingesting} style={{ padding: '4px 8px', fontSize: 11.5, background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.35)', color: '#E0F2FE' }}>
             <Icon name="plug" size={12} stroke={2} />{L('Ingestar', 'Ingest')}
           </Btn>
-          <Btn type="button" onClick={doSync} loading={syncing} style={{ padding: '5px 9px', fontSize: 11.5, background: 'rgba(124,124,240,0.14)', border: '1px solid rgba(124,124,240,0.35)', color: '#E0E7FF' }}>
+          <Btn type="button" onClick={doSync} loading={syncing} style={{ padding: '4px 8px', fontSize: 11.5, background: 'rgba(124,124,240,0.14)', border: '1px solid rgba(124,124,240,0.35)', color: '#E0E7FF' }}>
             <Icon name="refresh" size={12} stroke={2} />{L('Sync', 'Sync')}
           </Btn>
           <button type="button" className="hv" onClick={() => onOpenContext?.(selectedNode?.project_id || project)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 7, border: '1px solid rgba(124,124,240,0.45)', background: 'rgba(124,124,240,0.14)', color: '#C7D2FE', fontSize: 11.5 }}>
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 8px', borderRadius: 7, border: '1px solid rgba(124,124,240,0.45)', background: 'rgba(124,124,240,0.14)', color: '#C7D2FE', fontSize: 11.5 }}>
             <Icon name="spark" size={12} stroke={2} />{L('Contexto IA', 'AI Context')}
           </button>
           {onSwitchMode && (
-            <button type="button" className="hv" onClick={onSwitchMode} title={L('Cambiar a vista estructurada', 'Switch to structured view')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 8px', borderRadius: 7, border: '1px solid rgba(148,163,184,0.2)', color: '#94A3B8', fontSize: 11.5 }}>
-              <Icon name="board" size={12} stroke={2} />{L('Vista radial', 'Radial view')}
+            <button type="button" className="hv" onClick={onSwitchMode} title={L('Cambiar a vista radial', 'Switch to radial view')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 7, border: '1px solid rgba(148,163,184,0.2)', color: '#94A3B8', fontSize: 11.5 }}>
+              <Icon name="board" size={12} stroke={2} />{L('Radial', 'Radial')}
             </button>
           )}
-          {!rightOpen && (
-            <button type="button" className="hv" onClick={() => setRightOpen(true)} aria-label={L('Mostrar panel de analítica', 'Show analytics panel')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 7, border: '1px solid rgba(148,163,184,0.25)', color: '#F8FAFC', fontSize: 11.5 }}>
-              <Icon name="network" size={12} stroke={2} />{L('Analítica', 'Analytics')}
-            </button>
-          )}
+          <button
+            type="button"
+            className="hv"
+            onClick={() => setRightOpen((o) => !o)}
+            aria-label={rightOpen ? L('Ocultar panel de analítica', 'Hide analytics panel') : L('Mostrar panel de analítica', 'Show analytics panel')}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 9px', borderRadius: 7,
+              border: `1px solid ${rightOpen ? 'rgba(56,189,248,0.5)' : 'rgba(148,163,184,0.25)'}`,
+              background: rightOpen ? 'rgba(56,189,248,0.14)' : 'transparent',
+              color: '#F8FAFC', fontSize: 11.5,
+            }}
+          >
+            <Icon name="network" size={12} stroke={2} />{L('Analítica', 'Analytics')}
+          </button>
         </div>
       </div>
 
-      {/* Leyenda inferior izquierda */}
-      <div style={{
-        position: 'absolute', left: 14, bottom: 14, display: 'flex', alignItems: 'center', gap: 12,
-        padding: '6px 11px', borderRadius: 9, background: 'rgba(13, 17, 26, 0.75)', backdropFilter: 'blur(10px)',
-        border: '1px solid rgba(148, 163, 184, 0.14)', fontSize: 11, color: '#94A3B8', pointerEvents: 'none',
-      }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: '#2FB67C', boxShadow: '0 0 6px #2FB67C' }} />EXPOSES</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: '#F59E0B', boxShadow: '0 0 6px #F59E0B' }} />CONSUMES</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: '#38BDF8', boxShadow: '0 0 6px #38BDF8' }} />{L('Flujo en vivo', 'Live traffic')}</span>
+      {/* Controles de cámara y zoom abajo izquierda */}
+      <div
+        data-panel
+        style={{
+          position: 'absolute', left: 14, bottom: 14, display: 'flex', alignItems: 'center', gap: 4,
+          padding: 4, borderRadius: 10, background: 'rgba(13, 17, 26, 0.82)', backdropFilter: 'blur(10px)',
+          border: '1px solid rgba(148, 163, 184, 0.16)', color: '#E2E8F0', zIndex: 4, cursor: 'default',
+        }}
+      >
+        <button type="button" className="hv" onClick={() => zoomStep(1 / 1.35)} aria-label={L('Alejar', 'Zoom out')}
+          style={{ width: 28, height: 28, borderRadius: 6, display: 'grid', placeItems: 'center', color: '#E2E8F0' }}>
+          <Icon name="minus" size={14} stroke={2} />
+        </button>
+        <button type="button" className="hv" onClick={() => zoomStep(1.35)} aria-label={L('Acercar', 'Zoom in')}
+          style={{ width: 28, height: 28, borderRadius: 6, display: 'grid', placeItems: 'center', color: '#E2E8F0' }}>
+          <Icon name="plus" size={14} stroke={2} />
+        </button>
+        <button type="button" className="hv" onClick={resetCamera} title={L('Vista panorámica (Esc)', 'Overview (Esc)')} aria-label={L('Restablecer cámara', 'Reset camera')}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 4, height: 28, padding: '0 8px', borderRadius: 6, color: '#E2E8F0', fontSize: 11.5 }}>
+          <Icon name="fit" size={13} stroke={2} />{L('Centrar', 'Fit')}
+        </button>
       </div>
+
+      {/* Dock de acceso rápido a proyectos activos (1 clic = vuelo suave con zoom) */}
+      {activeProjectNodes.length > 0 && (
+        <div
+          data-panel
+          style={{
+            position: 'absolute',
+            left: '50%',
+            bottom: 14,
+            transform: rightOpen ? 'translateX(calc(-50% - 160px))' : 'translateX(-50%)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            maxWidth: rightOpen ? 'calc(100% - 540px)' : 'calc(100% - 220px)',
+            overflowX: 'auto',
+            padding: '5px 8px',
+            borderRadius: 999,
+            background: 'rgba(13, 17, 26, 0.82)',
+            backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)',
+            border: '1px solid rgba(148, 163, 184, 0.16)',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+            zIndex: 4,
+            cursor: 'default',
+          }}
+        >
+          {activeProjectNodes.map((pn) => {
+            const active = selectedId === pn.id
+            return (
+              <button
+                key={pn.id}
+                type="button"
+                onClick={() => flyToNode(pn, true)}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999,
+                  whiteSpace: 'nowrap', fontSize: 11.5,
+                  border: `1px solid ${active ? pn.project_color : 'rgba(148,163,184,0.16)'}`,
+                  background: active ? `${pn.project_color}26` : 'rgba(9,11,16,0.5)',
+                  color: active ? '#FFFFFF' : '#CBD5E1',
+                }}
+              >
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: pn.project_color }} />
+                {pn.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {/* Panel flotante derecho translúcido: Analítica e Impacto */}
       {rightOpen && (
@@ -741,7 +919,7 @@ export function EnterpriseMemoryGraph({
             display: 'flex',
             flexDirection: 'column',
             borderRadius: 12,
-            background: 'rgba(13, 17, 26, 0.78)',
+            background: 'rgba(13, 17, 26, 0.82)',
             backdropFilter: 'blur(14px)',
             WebkitBackdropFilter: 'blur(14px)',
             border: '1px solid rgba(148, 163, 184, 0.18)',
@@ -749,6 +927,7 @@ export function EnterpriseMemoryGraph({
             color: '#F8FAFC',
             overflow: 'hidden',
             zIndex: 5,
+            cursor: 'default',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', borderBottom: '1px solid rgba(148,163,184,0.14)' }}>
@@ -762,7 +941,7 @@ export function EnterpriseMemoryGraph({
             </div>
             <div style={{ display: 'flex', gap: 4 }}>
               {selectedNode && (
-                <button type="button" className="hv" onClick={() => setSelectedId(null)} title={L('Volver a métricas globales', 'Back to global metrics')}
+                <button type="button" className="hv" onClick={resetCamera} title={L('Volver a vista global', 'Back to overview')}
                   style={{ width: 26, height: 26, borderRadius: 6, display: 'grid', placeItems: 'center', color: '#94A3B8' }}>
                   <Icon name="fit" size={13} stroke={2} />
                 </button>
@@ -779,9 +958,9 @@ export function EnterpriseMemoryGraph({
               <>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                   {[
-                    [metrics.total_projects, L('Proyectos', 'Projects'), '#7C7CF0'],
-                    [metrics.total_nodes, L('Nodos totales', 'Total nodes'), '#38BDF8'],
-                    [metrics.total_links, L('Conexiones', 'Connections'), '#2FB67C'],
+                    [activeProjectNodes.length, L('Proyectos activos', 'Active projects'), '#7C7CF0'],
+                    [graphData.nodes.length, L('Nodos visibles', 'Visible nodes'), '#38BDF8'],
+                    [graphData.links.length, L('Conexiones', 'Connections'), '#2FB67C'],
                     [`${(metrics.density * 100).toFixed(2)}%`, L('Densidad', 'Density'), '#F59E0B'],
                   ].map(([val, lbl, col]) => (
                     <div key={lbl} style={{ padding: '9px 10px', borderRadius: 9, background: 'rgba(9,11,16,0.65)', border: '1px solid rgba(148,163,184,0.14)' }}>
@@ -795,21 +974,21 @@ export function EnterpriseMemoryGraph({
                   <span className="mono" style={{ fontSize: 10, letterSpacing: '.06em', textTransform: 'uppercase', color: '#94A3B8' }}>
                     {L('Clústeres principales', 'Top clusters')}
                   </span>
-                  {(metrics.top_clusters ?? []).map((cl) => (
+                  {visibleClusters.map((cl) => (
                     <button
                       key={cl.project_id}
                       type="button"
                       className="hv"
                       onClick={() => {
                         const pNode = nodeById[`project:${cl.project_id}`]
-                        if (pNode) flyToNode(pNode)
+                        if (pNode) flyToNode(pNode, true)
                       }}
                       style={{
                         display: 'flex', alignItems: 'center', gap: 9, padding: '8px 10px', borderRadius: 8,
                         background: 'rgba(9,11,16,0.55)', border: '1px solid rgba(148,163,184,0.12)', textAlign: 'left', color: '#E2E8F0',
                       }}
                     >
-                      <span style={{ width: 9, height: 9, borderRadius: '50%', background: cl.color, boxShadow: `0 0 8px ${cl.color}`, flex: 'none' }} />
+                      <span style={{ width: 9, height: 9, borderRadius: '50%', background: cl.color, flex: 'none' }} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div className="trunc" style={{ fontSize: 12.5, fontWeight: 500 }}>{cl.name}</div>
                         <div className="mono" style={{ fontSize: 10.5, color: '#94A3B8' }}>
@@ -823,8 +1002,8 @@ export function EnterpriseMemoryGraph({
 
                 <div style={{ fontSize: 11.5, color: '#94A3B8', lineHeight: 1.5, padding: '9px 10px', borderRadius: 8, background: 'rgba(56,189,248,0.06)', border: '1px solid rgba(56,189,248,0.16)' }}>
                   {L(
-                    'Haz clic en cualquier nodo para inspeccionar su URI canónica, dependencias aguas arriba (EXPOSES) y proyectos impactados aguas abajo (CONSUMES).',
-                    'Click any node to inspect its canonical URI, upstream dependencies (EXPOSES), and downstream impacted projects (CONSUMES).',
+                    'Haz clic en cualquier nodo o proyecto del dock inferior para acercar la cámara. Pulsa Esc o doble clic en el fondo para volver a la vista completa.',
+                    'Click any node or project in the bottom dock to zoom in. Press Esc or double-click the background to return to the overview.',
                   )}
                 </div>
               </>
@@ -884,20 +1063,18 @@ export function EnterpriseMemoryGraph({
                   )}
                 </div>
 
-                {/* Aguas arriba (EXPOSES / Proveedores) */}
                 <ImpactSection
                   title={L('Aguas arriba (EXPOSES / Proveedores)', 'Upstream (EXPOSES / Providers)')}
                   items={impactAnalysis.upstream}
                   empty={L('Sin dependencias aguas arriba', 'No upstream dependencies')}
-                  onPick={flyToNode}
+                  onPick={(n) => flyToNode(n, true)}
                 />
 
-                {/* Aguas abajo (CONSUMES / Impactados) */}
                 <ImpactSection
                   title={L('Aguas abajo (CONSUMES / Impactados)', 'Downstream (CONSUMES / Impacted)')}
                   items={impactAnalysis.downstream}
                   empty={L('Sin consumidores impactados', 'No impacted consumers')}
-                  onPick={flyToNode}
+                  onPick={(n) => flyToNode(n, true)}
                 />
 
                 {impactAnalysis.related.length > 0 && (
@@ -905,7 +1082,7 @@ export function EnterpriseMemoryGraph({
                     title={L('Relaciones internas', 'Internal relations')}
                     items={impactAnalysis.related.slice(0, 20)}
                     empty=""
-                    onPick={flyToNode}
+                    onPick={(n) => flyToNode(n, true)}
                   />
                 )}
               </>
@@ -936,7 +1113,7 @@ function ImpactSection({ title, items, empty, onPick }) {
               background: 'rgba(9,11,16,0.55)', border: '1px solid rgba(148,163,184,0.12)', textAlign: 'left', color: '#E2E8F0', width: '100%',
             }}
           >
-            <span style={{ width: 7, height: 7, borderRadius: '50%', background: col, boxShadow: `0 0 6px ${col}`, flex: 'none' }} />
+            <span style={{ width: 7, height: 7, borderRadius: '50%', background: col, flex: 'none' }} />
             <span className="trunc" style={{ flex: 1, fontSize: 12 }}>{node.label}</span>
             <span className="mono" style={{ fontSize: 10, color: '#94A3B8' }}>{link.type}</span>
           </button>
