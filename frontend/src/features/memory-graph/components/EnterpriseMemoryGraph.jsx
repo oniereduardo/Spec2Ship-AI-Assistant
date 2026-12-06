@@ -260,21 +260,112 @@ export function EnterpriseMemoryGraph({
     return unsub
   }, [subscribe, topo?.links])
 
-  // Filtrado de proyectos deshabilitados (hidden_projects), tipos de nodo y contratos internos.
-  const graphData = useMemo(() => {
+  // Filtrado de proyectos deshabilitados (hidden_projects), tipos de nodo y contratos internos,
+  // con cálculo de zonas de clúster disjuntas para garantizar cero colisiones entre proyectos.
+  const { graphData, clusterAnchors } = useMemo(() => {
     const rawNodes = topo?.nodes ?? []
     const rawLinks = topo?.links ?? []
 
-    const visibleNodes = rawNodes
-      .filter((n) => {
-        if (n.type === 'project' && hiddenSet.has(n.project_id)) return false
-        if (n.project_id && hiddenSet.has(n.project_id) && !n.shared) return false
-        const kind = nodeKindOf(n)
-        if (kindF[kind] === false) return false
-        if (kind === 'contract' && !showAllContracts && !n.shared) return false
-        return true
+    const filtered = rawNodes.filter((n) => {
+      if (n.type === 'project' && hiddenSet.has(n.project_id)) return false
+      if (n.project_id && hiddenSet.has(n.project_id) && !n.shared) return false
+      const kind = nodeKindOf(n)
+      if (kindF[kind] === false) return false
+      if (kind === 'contract' && !showAllContracts && !n.shared) return false
+      return true
+    })
+
+    // 1. Calcular tamaño natural de cada clúster según sus nodos visibles
+    const projIds = []
+    const childCount = {}
+    filtered.forEach((n) => {
+      if (nodeKindOf(n) === 'project') {
+        projIds.push(n.project_id)
+      } else if (n.project_id && !n.shared) {
+        childCount[n.project_id] = (childCount[n.project_id] || 0) + 1
+      }
+    })
+    projIds.sort()
+
+    const CLUSTER_GAP = 120
+    const anchors = new Map()
+    const radii = Object.fromEntries(
+      projIds.map((pid) => [pid, Math.max(105, 62 + Math.sqrt(childCount[pid] || 0) * 16)]),
+    )
+
+    if (projIds.length === 1) {
+      const pid = projIds[0]
+      anchors.set(pid, { x: 0, y: 0, r: radii[pid] })
+    } else if (projIds.length === 2) {
+      const sep = radii[projIds[0]] + radii[projIds[1]] + CLUSTER_GAP
+      anchors.set(projIds[0], { x: -sep / 2, y: 0, r: radii[projIds[0]] })
+      anchors.set(projIds[1], { x: sep / 2, y: 0, r: radii[projIds[1]] })
+    } else if (projIds.length > 2) {
+      const arcs = projIds.map((pid) => radii[pid] * 2 + CLUSTER_GAP)
+      const totalArc = arcs.reduce((a, b) => a + b, 0)
+      const orbitR = Math.max(260, totalArc / (2 * Math.PI))
+      let angle = -Math.PI / 2
+      projIds.forEach((pid, idx) => {
+        const span = (arcs[idx] / totalArc) * Math.PI * 2
+        const a = angle + span / 2
+        anchors.set(pid, { x: Math.cos(a) * orbitR, y: Math.sin(a) * orbitR, r: radii[pid] })
+        angle += span
       })
-      .map((n) => ({ ...n }))
+      // Refinamiento iterativo por pares para garantizar separación estricta entre cualquier par (i, j)
+      for (let iter = 0; iter < 24; iter += 1) {
+        for (let i = 0; i < projIds.length; i += 1) {
+          for (let j = i + 1; j < projIds.length; j += 1) {
+            const a = anchors.get(projIds[i])
+            const b = anchors.get(projIds[j])
+            const dx = b.x - a.x
+            const dy = b.y - a.y
+            const dist = Math.hypot(dx, dy) || 0.01
+            const minDist = a.r + b.r + CLUSTER_GAP
+            if (dist < minDist) {
+              const push = (minDist - dist) / 2
+              const ux = dx / dist
+              const uy = dy / dist
+              a.x -= ux * push
+              a.y -= uy * push
+              b.x += ux * push
+              b.y += uy * push
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Pre-posicionar nodos en filotaxis dentro de su propia zona (o punto medio si es compartido)
+    const perProjIdx = {}
+    const visibleNodes = filtered.map((n) => {
+      const kind = nodeKindOf(n)
+      const copy = { ...n }
+      if (kind === 'project') {
+        const anc = anchors.get(n.project_id) || { x: 0, y: 0, r: 120 }
+        copy.x = anc.x
+        copy.y = anc.y
+        copy._anchor = anc
+      } else if (n.shared && Array.isArray(n.connected_projects) && n.connected_projects.length >= 2) {
+        const valid = n.connected_projects.map((pid) => anchors.get(pid)).filter(Boolean)
+        const mx = valid.length ? valid.reduce((s, a) => s + a.x, 0) / valid.length : 0
+        const my = valid.length ? valid.reduce((s, a) => s + a.y, 0) / valid.length : 0
+        const s = hashSeed(n.id) * Math.PI * 2
+        copy.x = mx + Math.cos(s) * 28
+        copy.y = my + Math.sin(s) * 28
+        copy._anchor = { x: mx, y: my, r: 60 }
+      } else {
+        const anc = anchors.get(n.project_id) || { x: 0, y: 0, r: 120 }
+        const idx = (perProjIdx[n.project_id] = (perProjIdx[n.project_id] || 0) + 1)
+        const total = Math.max(1, childCount[n.project_id] || 1)
+        const frac = Math.sqrt(idx / total)
+        const dist = 36 + frac * Math.max(30, anc.r - 48)
+        const theta = idx * 2.399963229728653 // ángulo áureo
+        copy.x = anc.x + Math.cos(theta) * dist
+        copy.y = anc.y + Math.sin(theta) * dist
+        copy._anchor = anc
+      }
+      return copy
+    })
 
     const idSet = new Set(visibleNodes.map((n) => n.id))
     const visibleLinks = rawLinks
@@ -283,7 +374,7 @@ export function EnterpriseMemoryGraph({
 
     didAutoFitRef.current = false
     focusCacheRef.current = { key: null, sets: null }
-    return { nodes: visibleNodes, links: visibleLinks }
+    return { graphData: { nodes: visibleNodes, links: visibleLinks }, clusterAnchors: anchors }
   }, [topo, hiddenSet, kindF, showAllContracts])
 
   const nodeById = useMemo(
@@ -327,28 +418,113 @@ export function EnterpriseMemoryGraph({
     return sets
   }, [nodeById, adjacency])
 
-  // Configura fuerzas d3-force limpias y espaciadas; se asientan rápido para dar paso a la flotación armónica 60fps.
+  // Configura fuerzas d3-force con anclas por proyecto y barreras duras entre clústeres (cero colisiones).
   useEffect(() => {
     const fg = fgRef.current
     const d3 = d3Ref.current
     if (!fg || !d3) return
     try {
+      // Desactivar forceCenter global para evitar que colapse todos los proyectos hacia (0, 0).
+      fg.d3Force('center', null)
       fg.d3Force(
         'charge',
-        d3.forceManyBody().strength((n) => (n.node_kind === 'project' ? -420 : -95)).distanceMax(560),
+        d3.forceManyBody().strength((n) => (n.node_kind === 'project' ? -240 : -52)).distanceMax(220),
       )
       const linkForce = fg.d3Force('link')
       if (linkForce) {
         linkForce.distance((lk) => {
-          if (lk.type === 'belongs_to') return 62
-          if (lk.type === 'cross_project_link') return 160
-          return 95
+          const s = typeof lk.source === 'object' ? lk.source : nodeById[lk.source]
+          const t = typeof lk.target === 'object' ? lk.target : nodeById[lk.target]
+          const cross = s?.project_id && t?.project_id && s.project_id !== t.project_id
+          if (cross || lk.type === 'cross_project_link' || s?.shared || t?.shared) return 220
+          const r = s?._anchor?.r || t?._anchor?.r || 120
+          return Math.min(r * 0.72, lk.type === 'belongs_to' ? 68 : 96)
+        })
+        linkForce.strength((lk) => {
+          const s = typeof lk.source === 'object' ? lk.source : nodeById[lk.source]
+          const t = typeof lk.target === 'object' ? lk.target : nodeById[lk.target]
+          const cross = s?.project_id && t?.project_id && s.project_id !== t.project_id
+          if (cross || lk.type === 'cross_project_link' || s?.shared || t?.shared) return 0.04
+          return 0.35
         })
       }
-      fg.d3Force('collide', d3.forceCollide((n) => (n.node_kind === 'project' ? 38 : 13)))
+      fg.d3Force('collide', d3.forceCollide((n) => (n.node_kind === 'project' ? 38 : 12)).iterations(2))
+      fg.d3Force(
+        'clusterX',
+        d3.forceX((n) => n._anchor?.x ?? 0).strength((n) => (n.node_kind === 'project' ? 0.92 : n.shared ? 0.22 : 0.16)),
+      )
+      fg.d3Force(
+        'clusterY',
+        d3.forceY((n) => n._anchor?.y ?? 0).strength((n) => (n.node_kind === 'project' ? 0.92 : n.shared ? 0.22 : 0.16)),
+      )
+
+      // Barrera dura entre clústeres: ningún nodo de un proyecto puede invadir el radio de otro proyecto.
+      const anchorList = [...clusterAnchors.entries()]
+      let simNodes = []
+      const clusterBoundary = (alpha) => {
+        const liveProj = new Map()
+        for (const n of simNodes) {
+          if (n.node_kind === 'project') {
+            const anc = clusterAnchors.get(n.project_id)
+            liveProj.set(n.project_id, { node: n, r: anc?.r || 120 })
+          }
+        }
+        // 1. Mantener separación mínima estricta entre hubs de proyectos
+        const hubs = [...liveProj.values()]
+        for (let i = 0; i < hubs.length; i += 1) {
+          for (let j = i + 1; j < hubs.length; j += 1) {
+            const a = hubs[i]
+            const b = hubs[j]
+            const dx = (b.node.x || 0) - (a.node.x || 0)
+            const dy = (b.node.y || 0) - (a.node.y || 0)
+            const dist = Math.hypot(dx, dy) || 0.01
+            const minDist = a.r + b.r + 100
+            if (dist < minDist) {
+              const push = ((minDist - dist) / 2) * Math.min(1, alpha * 2.5 + 0.35)
+              const ux = dx / dist
+              const uy = dy / dist
+              if (draggingIdRef.current !== a.node.id) { a.node.x -= ux * push; a.node.y -= uy * push }
+              if (draggingIdRef.current !== b.node.id) { b.node.x += ux * push; b.node.y += uy * push }
+            }
+          }
+        }
+        // 2. Contener cada nodo en su clúster y expulsarlo de zonas de otros proyectos
+        for (const n of simNodes) {
+          if (n.node_kind === 'project' || n.shared || draggingIdRef.current === n.id) continue
+          const own = liveProj.get(n.project_id)
+          if (own) {
+            const dx = (n.x || 0) - (own.node.x || 0)
+            const dy = (n.y || 0) - (own.node.y || 0)
+            const dist = Math.hypot(dx, dy) || 0.01
+            const maxR = own.r - 12
+            if (dist > maxR) {
+              const pull = (dist - maxR) * Math.min(1, alpha * 1.8 + 0.25)
+              n.x -= (dx / dist) * pull
+              n.y -= (dy / dist) * pull
+            }
+          }
+          for (const [pid, anc] of anchorList) {
+            if (pid === n.project_id) continue
+            const other = liveProj.get(pid)
+            const ox = other ? other.node.x : anc.x
+            const oy = other ? other.node.y : anc.y
+            const dx = (n.x || 0) - ox
+            const dy = (n.y || 0) - oy
+            const dist = Math.hypot(dx, dy) || 0.01
+            const forbid = (other ? other.r : anc.r) + 42
+            if (dist < forbid) {
+              const push = (forbid - dist) * Math.min(1, alpha * 2 + 0.4)
+              n.x += (dx / dist) * push
+              n.y += (dy / dist) * push
+            }
+          }
+        }
+      }
+      clusterBoundary.initialize = (nodes) => { simNodes = nodes }
+      fg.d3Force('clusterBoundary', clusterBoundary)
       fg.d3ReheatSimulation()
     } catch { /* */ }
-  }, [ForceGraph2D, graphData])
+  }, [ForceGraph2D, graphData, clusterAnchors, nodeById])
 
   const resetCamera = useCallback(() => {
     setSelectedId(null)
