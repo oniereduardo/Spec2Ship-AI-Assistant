@@ -45,7 +45,7 @@ function describe(msg) {
   }
 }
 
-const RETRY_S = 10
+const RETRY_S = 3
 
 export function LiveProvider({ children, mockData }) {
   const { settings, reload: reloadSettings } = useSettings()
@@ -65,66 +65,117 @@ export function LiveProvider({ children, mockData }) {
   pausedRef.current = paused
   const offlineRef = useRef(null)
   offlineRef.current = offline
+  const latencyRef = useRef(latency)
+  latencyRef.current = latency
+  const transportRef = useRef(transport)
+  transportRef.current = transport
+  const enRef = useRef(en)
+  enRef.current = en
+  const retryingRef = useRef(false)
   const [epoch, setEpoch] = useState(0) // fuerza reabrir el transporte tras reconectar
 
   const emit = useCallback((msg) => listeners.current.forEach((fn) => fn(msg)), [])
 
   const health = useCallback(async () => {
     const t0 = performance.now()
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const tid = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null
     try {
-      const r = await fetch(`${baseUrl()}/api/health`, { cache: 'no-store' })
+      const r = await fetch(`${baseUrl()}/api/health`, {
+        cache: 'no-store',
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      })
       if (!r.ok) throw new Error(String(r.status))
-      setLatency(Math.round(performance.now() - t0))
+      const ms = Math.round(performance.now() - t0)
+      latencyRef.current = ms
+      setLatency(ms)
       return true
-    } catch { return false }
+    } catch { return false } finally {
+      if (tid) clearTimeout(tid)
+    }
   }, [])
 
   const goOffline = useCallback(() => {
     setConnected(false)
-    setOffline((o) => o ?? { since: Date.now(), attempt: 1, retryIn: RETRY_S })
+    setOffline((o) => {
+      const next = o ?? { since: Date.now(), attempt: 1, retryIn: RETRY_S }
+      offlineRef.current = next
+      return next
+    })
   }, [])
 
   const backOnline = useCallback(() => {
     const was = offlineRef.current
+    offlineRef.current = null
     setOffline(null)
     setReconnecting(false)
     if (was) {
-      toast(en ? 'Connection restored' : 'Conexión restablecida', `${transport === 'sse' ? 'SSE' : 'polling'} · ${latency ?? '–'} ms`)
+      toast(
+        enRef.current ? 'Connection restored' : 'Conexión restablecida',
+        `${transportRef.current === 'sse' ? 'SSE' : 'polling'} · ${latencyRef.current ?? '–'} ms`,
+      )
       reloadSettings()
       emit({ event: 'reconnect', payload: {} })
       setEpoch((e) => e + 1)
     }
-  }, [emit, reloadSettings, toast, transport, latency, en])
+  }, [emit, reloadSettings, toast])
 
   const retryNow = useCallback(async () => {
+    if (retryingRef.current) return
+    retryingRef.current = true
     setReconnecting(true)
-    const ok = await health()
-    if (ok) backOnline()
-    else {
-      setReconnecting(false)
-      setOffline((o) => (o ? { ...o, attempt: o.attempt + 1, retryIn: RETRY_S } : o))
+    try {
+      const ok = await health()
+      if (ok) backOnline()
+      else {
+        setReconnecting(false)
+        setOffline((o) => {
+          const next = o ? { ...o, attempt: o.attempt + 1, retryIn: RETRY_S } : { since: Date.now(), attempt: 1, retryIn: RETRY_S }
+          offlineRef.current = next
+          return next
+        })
+      }
+    } finally {
+      retryingRef.current = false
     }
   }, [health, backOnline])
 
-  // Cuenta atrás de reintentos mientras no hay conexión.
+  // Cuenta atrás de reintentos mientras no hay conexión (estable: no se reinicia al cambiar latency).
   useEffect(() => {
     if (!offline) return undefined
     const t = setInterval(() => {
+      if (retryingRef.current) return
       const o = offlineRef.current
       if (!o) return
       if (o.retryIn <= 1) retryNow()
-      else setOffline({ ...o, retryIn: o.retryIn - 1 })
+      else setOffline((prev) => (prev ? { ...prev, retryIn: Math.max(1, prev.retryIn - 1) } : prev))
     }, 1000)
     return () => clearInterval(t)
   }, [Boolean(offline), retryNow]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Transporte: SSE (con polling de respaldo si cae) o polling puro.
+  // Al volver a la pestaña o recuperar red del navegador, reintentar de inmediato si estaba caído.
+  useEffect(() => {
+    if (mockData || typeof window === 'undefined') return undefined
+    const wake = () => {
+      if (document.visibilityState === 'visible' && offlineRef.current) retryNow()
+    }
+    window.addEventListener('online', wake)
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      window.removeEventListener('online', wake)
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [mockData, retryNow])
+
+  // Transporte: SSE (con reconexión automática limpia tras reinicio del backend) o polling puro.
   useEffect(() => {
     if (offline || mockData) return undefined
+    let disposed = false
     let es
     let timer
+    let reconnectTimer
     const onMsg = (msg) => {
-      if (pausedRef.current) return
+      if (disposed || pausedRef.current) return
       setLastEvent(describe(msg))
       const id = msg.payload?.task_id ?? (msg.event.startsWith('task.') ? msg.payload?.id : null)
       const parent = msg.payload?.parent_id
@@ -136,32 +187,52 @@ export function LiveProvider({ children, mockData }) {
     }
     if (transport === 'sse') {
       let lastBeat = Date.now()
+      let handlingError = false
       es = new EventSource(eventsUrl())
-      es.addEventListener('ready', () => { lastBeat = Date.now(); setConnected(true); health() })
+      es.onopen = () => { if (!disposed) { lastBeat = Date.now(); setConnected(true) } }
+      es.addEventListener('ready', () => { if (!disposed) { lastBeat = Date.now(); setConnected(true); health() } })
       es.addEventListener('ping', () => { lastBeat = Date.now() })
-      // Un proxy puede dejar el stream abierto aunque el backend haya caído: latido + salud cada 10 s.
+      // Un proxy puede dejar el stream abierto aunque el backend haya caído: latido + salud cada 8 s.
       timer = setInterval(async () => {
+        if (disposed) return
         const ok = await health()
+        if (disposed) return
         if (!ok) { es.close(); goOffline() }
-        else if (Date.now() - lastBeat > 25000) { es.close(); setEpoch((x) => x + 1) }
-      }, 10000)
+        else if (Date.now() - lastBeat > 22000) { es.close(); setEpoch((x) => x + 1) }
+      }, 8000)
       es.onmessage = (e) => { lastBeat = Date.now(); try { onMsg(JSON.parse(e.data)) } catch { /* ping */ } }
       es.onerror = async () => {
+        if (disposed || handlingError) return
+        handlingError = true
         es.close()
-        if (await health()) setTimeout(() => setEpoch((x) => x + 1), 1500)
-        else goOffline()
+        setConnected(false)
+        const ok = await health()
+        if (disposed) return
+        if (ok) {
+          reconnectTimer = setTimeout(() => { if (!disposed) setEpoch((x) => x + 1) }, 800)
+        } else {
+          goOffline()
+        }
       }
     } else {
       const tick = async () => {
+        if (disposed) return
         if (await health()) {
-          setConnected(true)
-          if (!pausedRef.current) emit({ event: 'poll', payload: {} })
-        } else goOffline()
+          if (!disposed) {
+            setConnected(true)
+            if (!pausedRef.current) emit({ event: 'poll', payload: {} })
+          }
+        } else if (!disposed) goOffline()
       }
       tick()
       timer = setInterval(tick, pollS * 1000)
     }
-    return () => { es?.close(); clearInterval(timer) }
+    return () => {
+      disposed = true
+      es?.close()
+      clearInterval(timer)
+      clearTimeout(reconnectTimer)
+    }
   }, [transport, pollS, epoch, Boolean(offline)]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const subscribe = useCallback((fn) => { listeners.current.add(fn); return () => listeners.current.delete(fn) }, [])
