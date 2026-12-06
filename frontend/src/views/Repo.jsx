@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { useData, useToast } from '../lib/live'
 import { ago, tint } from '../lib/util'
 import { useT } from '../lib/i18n'
 import { splitCommitSubject } from '../lib/commitTasks'
-import Icon from '../components/Icons'
+import Icon, { Spinner } from '../components/Icons'
 import { GlassTabs } from '../components/Form'
 import { ErrorLine } from '../components/Shared'
 
@@ -21,8 +21,8 @@ const PIPE = {
 const CHANGE = { modified: ['M', '#4C8DFF'], staged: ['S', '#2FB67C'], untracked: ['N', '#D29922'] }
 
 const PROVIDER_META = {
-  gitlab: { name: 'GitLab', color: '#E24329', prTitleEs: 'Merge requests', prTitleEn: 'Merge requests', prPrefix: '!', pipeTitleEs: 'Pipelines', pipeTitleEn: 'Pipelines', openEs: 'Abrir en GitLab ↗', openEn: 'Open in GitLab ↗' },
-  github: { name: 'GitHub', color: '#8B93A1', prTitleEs: 'Pull requests', prTitleEn: 'Pull requests', prPrefix: '#', pipeTitleEs: 'Ejecuciones de Actions', pipeTitleEn: 'Actions runs', openEs: 'Abrir en GitHub ↗', openEn: 'Open in GitHub ↗' },
+  gitlab: { name: 'GitLab', color: '#E24329', prTitleEs: 'Merge requests', prTitleEn: 'Merge requests', prPrefix: '!', pipeTitleEs: 'Pipelines', pipeTitleEn: 'Pipelines', openEs: 'Abrir en GitLab', openEn: 'Open in GitLab' },
+  github: { name: 'GitHub', color: '#8B93A1', prTitleEs: 'Pull requests', prTitleEn: 'Pull requests', prPrefix: '#', pipeTitleEs: 'Ejecuciones de Actions', pipeTitleEn: 'Actions runs', openEs: 'Abrir en GitHub', openEn: 'Open in GitHub' },
 }
 
 export default function Repo({ project, projects, byId, go, setCrumb }) {
@@ -39,7 +39,11 @@ export default function Repo({ project, projects, byId, go, setCrumb }) {
   const { data: ints, reload: reloadInts } = useData('/api/integrations', ['integration'])
   const toast = useToast()
   const [fetching, setFetching] = useState(false)
+  const [refreshingHost, setRefreshingHost] = useState(false)
   const gitConns = (ints?.integrations ?? []).filter((i) => i.provider)
+  const commitAnimation = useListEntryAnimation(r?.commits, (c) => c.hash, Boolean(r))
+  const mergeRequestAnimation = useListEntryAnimation(host?.merge_requests, (m) => m.iid, Boolean(host))
+  const pipelineAnimation = useListEntryAnimation(host?.pipelines, (p) => p.id, Boolean(host))
 
   // Conexión del proyecto: '' = automática (la que coincide con el servidor del remoto) o una concreta.
   const chooseConnection = async (value) => {
@@ -57,8 +61,12 @@ export default function Repo({ project, projects, byId, go, setCrumb }) {
     catch (e) { toast(L('No se pudo traer los cambios', 'Fetch failed'), e.message, true) } finally { setFetching(false) }
   }
   const refreshHost = async () => {
-    try { await api.get(`/api/repo/${sel}/hosting?refresh=true`) } catch { /* */ }
-    reloadHost()
+    setRefreshingHost(true)
+    try {
+      try { await api.get(`/api/repo/${sel}/hosting?refresh=true`) }
+      catch (e) { toast(L('No se pudo actualizar el proveedor remoto', 'Could not refresh remote provider'), e.message, true) }
+      await reloadHost()
+    } finally { setRefreshingHost(false) }
   }
 
   if (!projects.length) return <section style={{ padding: 20 }}><ErrorLine text={L('Registra un proyecto en Ajustes para ver su repositorio.', 'Register a project in Settings to view its repository.')} /></section>
@@ -69,21 +77,22 @@ export default function Repo({ project, projects, byId, go, setCrumb }) {
   const isConnError = Boolean(host?.error && provider && !isInvalidKey)
 
   const card = { background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }
+  const listCard = { ...card, height: 320, boxSizing: 'border-box' }
   const H = ({ children, n, right }) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase' }}>{children} <span className="mono">{n ?? ''}</span></span>
       <span style={{ marginLeft: 'auto' }}>{right}</span>
     </div>
   )
-  const empty = (t) => <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t}</span>
-
   return (
     <section style={{ padding: '16px 20px 40px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {isConnError && (
         <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, border: '1px solid rgba(210,153,34,.45)', background: 'rgba(210,153,34,.09)', flexWrap: 'wrap' }}>
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#D29922', flex: 'none' }} />
           <span style={{ flex: 1, fontSize: 12.5 }}>{host.error}</span>
-          <button type="button" className="btnp" onClick={refreshHost} style={{ padding: '5px 11px', borderRadius: 7, background: '#D29922', color: '#0B0D11', fontWeight: 500, fontSize: 12 }}>{L('Reintentar', 'Retry')}</button>
+          <button type="button" className="btnp" onClick={refreshHost} disabled={refreshingHost} aria-busy={refreshingHost} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 11px', borderRadius: 7, background: '#D29922', color: '#0B0D11', fontWeight: 500, fontSize: 12 }}>
+            {refreshingHost && <Spinner size={11} />}{refreshingHost ? L('Actualizando…', 'Refreshing…') : L('Reintentar', 'Retry')}
+          </button>
           <button type="button" className="hv" onClick={() => go('settings', 'integrations')} style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}>{L('Ver integraciones', 'View integrations')}</button>
         </div>
       )}
@@ -136,8 +145,9 @@ export default function Repo({ project, projects, byId, go, setCrumb }) {
           </label>
         )}
         {pm && host?.web_url && (
-          <a className="hv" href={host.web_url} target="_blank" rel="noreferrer" style={{ padding: '6px 12px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12.5, textDecoration: 'none', color: 'var(--fg)' }}>
-            {en ? pm.openEn : pm.openEs}
+          <a className="hv" href={host.web_url} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, flex: 'none', whiteSpace: 'nowrap', padding: '6px 12px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12.5, textDecoration: 'none', color: 'var(--fg)' }}>
+            <span>{en ? pm.openEn : pm.openEs}</span>
+            <span aria-hidden="true" style={{ flex: 'none', lineHeight: 1 }}>↗</span>
           </a>
         )}
         <button type="button" className="hv" onClick={fetchNow} disabled={fetching || !r} title={L('git fetch --all --prune (no cambia tus archivos)', 'git fetch --all --prune (does not modify working files)')} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12.5 }}>
@@ -147,45 +157,47 @@ export default function Repo({ project, projects, byId, go, setCrumb }) {
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 12, alignItems: 'start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-          <div style={card}>
+          <div style={listCard}>
             <H n={r?.changes.length}>{L('Cambios sin commitear', 'Uncommitted changes')}</H>
-            {!r ? <div className="skel" style={{ height: 60 }} /> : r.changes.length ? (
-              <div style={{ display: 'flex', flexDirection: 'column', maxHeight: 260, overflowY: 'auto' }}>
-                {r.changes.map((c) => (
+            <div className="repo-list-body">
+              {!r ? <div className="skel" style={{ height: 60 }} /> : r.changes.length ? (
+                r.changes.map((c) => (
                   <span key={c.path} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0' }} title={`${c.code} ${c.path}`}>
                     <span className="mono" style={{ width: 16, height: 16, borderRadius: 4, display: 'grid', placeItems: 'center', fontSize: 10, fontWeight: 600, background: tint(CHANGE[c.kind][1], 0.16), color: CHANGE[c.kind][1], flex: 'none' }}>{CHANGE[c.kind][0]}</span>
                     <span className="mono trunc" style={{ fontSize: 11.5 }}>{c.path}</span>
                   </span>
-                ))}
-              </div>
-            ) : empty(L('Todo está commiteado.', 'Working tree clean.'))}
+                ))
+              ) : <EmptyList icon="check" title={L('Sin cambios locales', 'No local changes')} description={L('El árbol de trabajo está limpio.', 'The working tree is clean.')} />}
+            </div>
             {r?.changes.length > 0 && <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{L('M modificado · S preparado · N nuevo', 'M modified · S staged · N untracked')}</span>}
           </div>
 
-          <div style={card}>
+          <div style={listCard}>
             <H n={r?.commits.length}>{L('Commits recientes', 'Recent commits')} · {r?.branch}</H>
-            {!r ? <div className="skel" style={{ height: 160 }} /> : r.commits.map((c) => (
-              <div key={c.hash} style={{ display: 'grid', gridTemplateColumns: '64px minmax(0, 1fr) auto', gap: 10, alignItems: 'baseline', padding: '3px 0' }}>
-                <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.short}</span>
-                <span style={{ minWidth: 0 }}>
-                  <span className="trunc" style={{ display: 'block' }} title={c.subject}>
-                    {splitCommitSubject(c.subject, r.task_codes).map((seg, i) => seg.task ? (
-                      <button key={i} type="button" className="hv mono" onClick={() => go('tasks', String(seg.task.id))} title={L(`Abrir tarea ${seg.task.code}`, `Open task ${seg.task.code}`)}
-                        style={{ display: 'inline', padding: '0 5px', margin: '0 1px', borderRadius: 4, fontSize: 11.5, fontWeight: 500, color: 'var(--acc)', background: tint(p?.color, 0.14), border: '1px solid var(--line)' }}>
-                        {seg.text}
-                      </button>
-                    ) : <span key={i}>{seg.text}</span>)}
+            <div className="repo-list-body">
+              {!r ? <div className="skel" style={{ height: 160 }} /> : r.commits.length ? r.commits.map((c, idx) => (
+                <div key={c.hash} className={commitAnimation(c.hash)} style={{ '--i': idx, display: 'grid', gridTemplateColumns: '64px minmax(0, 1fr) auto', gap: 10, alignItems: 'baseline', padding: '3px 0' }}>
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.short}</span>
+                  <span style={{ minWidth: 0 }}>
+                    <span className="trunc" style={{ display: 'block' }} title={c.subject}>
+                      {splitCommitSubject(c.subject, r.task_codes).map((seg, i) => seg.task ? (
+                        <button key={i} type="button" className="hv mono" onClick={() => go('tasks', String(seg.task.id))} title={L(`Abrir tarea ${seg.task.code}`, `Open task ${seg.task.code}`)}
+                          style={{ display: 'inline', padding: '0 5px', margin: '0 1px', borderRadius: 4, fontSize: 11.5, fontWeight: 500, color: 'var(--acc)', background: tint(p?.color, 0.14), border: '1px solid var(--line)' }}>
+                          {seg.text}
+                        </button>
+                      ) : <span key={i}>{seg.text}</span>)}
+                    </span>
+                    {c.refs.length > 0 && <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>{c.refs.slice(0, 4).map((x) => <span key={x} className="mono" style={{ fontSize: 10, padding: '0 5px', borderRadius: 4, border: '1px solid var(--line)', color: 'var(--muted)' }}>{x.replace('HEAD -> ', '')}</span>)}</span>}
                   </span>
-                  {c.refs.length > 0 && <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>{c.refs.slice(0, 4).map((x) => <span key={x} className="mono" style={{ fontSize: 10, padding: '0 5px', borderRadius: 4, border: '1px solid var(--line)', color: 'var(--muted)' }}>{x.replace('HEAD -> ', '')}</span>)}</span>}
-                </span>
-                <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', whiteSpace: 'nowrap' }} title={`${c.author} · ${new Date(c.date).toLocaleString(lang)}`}>{ago(c.date, Date.now(), lang)}</span>
-              </div>
-            ))}
+                  <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', whiteSpace: 'nowrap' }} title={`${c.author} · ${new Date(c.date).toLocaleString(lang)}`}>{ago(c.date, Date.now(), lang)}</span>
+                </div>
+              )) : <EmptyList icon="git" title={L('No hay commits recientes', 'No recent commits')} description={L('Los commits recientes aparecerán aquí.', 'Recent commits will show up here.')} />}
+            </div>
           </div>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-          <HostingPanel host={host} pm={pm} isInvalidKey={isInvalidKey} card={card} H={H} empty={empty} go={go} onRefresh={refreshHost} />
+          <HostingPanel host={host} pm={pm} card={card} listCard={listCard} H={H} go={go} onRefresh={refreshHost} refreshing={refreshingHost} mergeRequestAnimation={mergeRequestAnimation} pipelineAnimation={pipelineAnimation} />
           <div style={card}>
             <H n={r?.branches.length}>{L('Ramas locales', 'Local branches')}</H>
             {!r ? <div className="skel" style={{ height: 80 }} /> : r.branches.map((b) => (
@@ -203,7 +215,7 @@ export default function Repo({ project, projects, byId, go, setCrumb }) {
   )
 }
 
-function HostingPanel({ host, pm, isInvalidKey, card, H, empty, go, onRefresh }) {
+function HostingPanel({ host, pm, isInvalidKey, card, listCard, H, go, onRefresh, refreshing, mergeRequestAnimation, pipelineAnimation }) {
   const { lang, en, L } = useT()
   if (!host) return <div style={card}><H>{L('Proveedor remoto', 'Remote host')}</H><div className="skel" style={{ height: 80 }} /></div>
 
@@ -262,46 +274,96 @@ function HostingPanel({ host, pm, isInvalidKey, card, H, empty, go, onRefresh })
       <div style={{ ...card, borderColor: 'rgba(240,82,82,.4)' }}>
         <H>{pm.name}</H>
         <span style={{ fontSize: 12.5, color: '#F05252', lineHeight: 1.5 }}>{host.error}</span>
-        <button type="button" className="hv" onClick={onRefresh} style={{ alignSelf: 'flex-start', padding: '5px 11px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}>{L('Reintentar', 'Retry')}</button>
+        <button type="button" className="hv" onClick={onRefresh} disabled={refreshing} aria-busy={refreshing} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, alignSelf: 'flex-start', padding: '5px 11px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}>
+          {refreshing && <Spinner size={11} />}{refreshing ? L('Actualizando…', 'Refreshing…') : L('Reintentar', 'Retry')}
+        </button>
       </div>
     )
   }
 
   return (
     <>
-      <div style={card}>
-        <H n={host.merge_requests.length} right={<button type="button" className="hv" onClick={onRefresh} title={`${L('actualizado', 'updated')} ${ago(host.fetched_at, Date.now(), lang)}`} style={{ padding: '2px 8px', borderRadius: 6, border: '1px solid var(--line)', fontSize: 11.5 }}>{L('Actualizar', 'Refresh')}</button>}>
+      <div style={listCard}>
+        <H n={host.merge_requests.length} right={<button type="button" className="hv" onClick={onRefresh} disabled={refreshing} aria-busy={refreshing} title={`${L('actualizado', 'updated')} ${ago(host.fetched_at, Date.now(), lang)}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', borderRadius: 6, border: '1px solid var(--line)', fontSize: 11.5 }}>
+          {refreshing && <Spinner size={10} />}{refreshing ? L('Actualizando…', 'Refreshing…') : L('Actualizar', 'Refresh')}
+        </button>}>
           {L(`${prTitle} abiertas`, `Open ${prTitle.toLowerCase()}`)}
         </H>
-        {host.merge_requests.length ? host.merge_requests.map((m) => (
-          <a key={m.iid} href={m.web_url} target="_blank" rel="noreferrer" className="hv" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '6px 8px', margin: '0 -8px', borderRadius: 6, textDecoration: 'none', color: 'var(--fg)' }}>
-            <span style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
-              <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{pm.prPrefix}{m.iid}</span>
-              <span className="trunc" style={{ flex: 1 }}>{m.title}</span>
-              {m.draft && <span className="mono" style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)' }}>{L('borrador', 'draft')}</span>}
-              {m.conflicts && <span className="mono" style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(240,82,82,.14)', color: '#F05252' }}>{L('conflictos', 'conflicts')}</span>}
-            </span>
-            <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{m.source} → {m.target} · {m.author} · {ago(m.updated_at, Date.now(), lang)}</span>
-          </a>
-        )) : empty(L(`No hay ${prTitle.toLowerCase()} abiertas.`, `No open ${prTitle.toLowerCase()}.`))}
+        <div className="repo-list-body">
+          {host.merge_requests.length ? host.merge_requests.map((m, idx) => (
+            <a key={m.iid} href={m.web_url} target="_blank" rel="noreferrer" className={`hv ${mergeRequestAnimation(m.iid)}`} style={{ '--i': idx, display: 'flex', flexDirection: 'column', gap: 2, padding: '6px 8px', margin: '0 -8px', borderRadius: 6, textDecoration: 'none', color: 'var(--fg)' }}>
+              <span style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{pm.prPrefix}{m.iid}</span>
+                <span className="trunc" style={{ flex: 1 }}>{m.title}</span>
+                {m.draft && <span className="mono" style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)' }}>{L('borrador', 'draft')}</span>}
+                {m.conflicts && <span className="mono" style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'rgba(240,82,82,.14)', color: '#F05252' }}>{L('conflictos', 'conflicts')}</span>}
+              </span>
+              <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{m.source} → {m.target} · {m.author} · {ago(m.updated_at, Date.now(), lang)}</span>
+            </a>
+          )) : <EmptyList icon="gantt" title={L(`No hay ${prTitle.toLowerCase()} abiertas`, `No open ${prTitle.toLowerCase()}`)} description={L('Las solicitudes abiertas aparecerán aquí.', 'Open requests will show up here.')} />}
+        </div>
       </div>
 
-      <div style={card}>
+      <div style={listCard}>
         <H n={host.pipelines.length}>{pipeTitle}</H>
-        {host.pipelines.length ? host.pipelines.map((x) => {
-          const entry = PIPE[x.status] ?? [x.status, x.status, '#8B93A1']
-          const label = en ? entry[1] : entry[0]
-          const c = entry[2]
-          return (
-            <a key={x.id} href={x.web_url} target="_blank" rel="noreferrer" className="hv" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px', margin: '0 -8px', borderRadius: 6, textDecoration: 'none', color: 'var(--fg)' }}>
-              <span className={x.status === 'running' ? 'pulse' : ''} style={{ width: 8, height: 8, borderRadius: '50%', background: c, flex: 'none' }} />
-              <span className="mono" style={{ fontSize: 11.5, minWidth: 70, color: c }}>{label}</span>
-              <span className="mono trunc" style={{ fontSize: 11.5, flex: 1 }}>{x.name ? `${x.name} · ` : ''}{x.ref} · {x.sha}</span>
-              <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{ago(x.updated_at, Date.now(), lang)}</span>
-            </a>
-          )
-        }) : empty(L(`Sin ${pipeTitle.toLowerCase()}.`, `No ${pipeTitle.toLowerCase()}.`))}
+        <div className="repo-list-body">
+          {host.pipelines.length ? host.pipelines.map((x, idx) => {
+            const entry = PIPE[x.status] ?? [x.status, x.status, '#8B93A1']
+            const label = en ? entry[1] : entry[0]
+            const c = entry[2]
+            return (
+              <a key={x.id} href={x.web_url} target="_blank" rel="noreferrer" className={`hv ${pipelineAnimation(x.id)}`} style={{ '--i': idx, display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px', margin: '0 -8px', borderRadius: 6, textDecoration: 'none', color: 'var(--fg)' }}>
+                <span className={x.status === 'running' ? 'pulse' : ''} style={{ width: 8, height: 8, borderRadius: '50%', background: c, flex: 'none' }} />
+                <span className="mono" style={{ fontSize: 11.5, minWidth: 70, color: c }}>{label}</span>
+                <span className="mono trunc" style={{ fontSize: 11.5, flex: 1 }}>{x.name ? `${x.name} · ` : ''}{x.ref} · {x.sha}</span>
+                <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{ago(x.updated_at, Date.now(), lang)}</span>
+              </a>
+            )
+          }) : <EmptyList icon="bolt" title={L(`Sin ${pipeTitle.toLowerCase()}`, `No ${pipeTitle.toLowerCase()}`)} description={L('Las ejecuciones de CI/CD aparecerán aquí.', 'CI/CD runs will show up here.')} />}
+        </div>
       </div>
     </>
   )
+}
+
+function EmptyList({ icon, title, description }) {
+  return (
+    <div className="repo-empty-list" role="status">
+      <span className="repo-empty-list-icon"><Icon name={icon} size={16} /></span>
+      <span className="repo-empty-list-title">{title}</span>
+      <span className="repo-empty-list-description">{description}</span>
+    </div>
+  )
+}
+
+function useListEntryAnimation(items, getKey, loaded) {
+  const previousKeys = useRef(null)
+  const initialKeys = useRef(new Set())
+  const addedKeys = useRef(new Set())
+  const keys = loaded ? (items ?? []).map(getKey) : []
+
+  if (!loaded) {
+    previousKeys.current = null
+    initialKeys.current = new Set()
+    addedKeys.current = new Set()
+    return () => ''
+  }
+
+  const currentKeys = new Set(keys)
+  if (previousKeys.current === null) {
+    previousKeys.current = currentKeys
+    initialKeys.current = currentKeys
+    return () => 'stagger-item'
+  }
+
+  const added = keys.filter((key) => !previousKeys.current.has(key))
+  const removed = [...previousKeys.current].some((key) => !currentKeys.has(key))
+  if (added.length || removed) {
+    addedKeys.current = new Set(added)
+    previousKeys.current = currentKeys
+  }
+
+  return (key) => addedKeys.current.has(key)
+    ? 'repo-list-added'
+    : initialKeys.current.has(key) ? 'stagger-item' : ''
 }
