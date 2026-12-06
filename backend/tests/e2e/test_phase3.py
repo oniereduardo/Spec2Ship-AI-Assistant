@@ -36,7 +36,7 @@ def test_basecamp_credentials_and_test(client, tmp_path, monkeypatch):
         assert calls[1] == "https://3.basecampapi.com/123/my/profile.json"
         # la publicación la hace el backend con las credenciales guardadas (sin script ni argumentos con secretos)
         from app.modules.integrations import basecamp_client
-        from test_basecamp_client import FakeBasecamp
+        from tests.unit.test_basecamp_client import FakeBasecamp
         fake = FakeBasecamp()
         monkeypatch.setattr(basecamp_client.urllib.request, "urlopen", fake)
         body = {"project_id": 1, "todoset_id": 2, "listas": [{"nombre": "G", "tareas": [{"titulo": "t", "dias": 1}]}]}
@@ -80,7 +80,7 @@ def test_report_template(client, root):
     r = client.post("/api/actions/monthly-report", json={"month": "2026-11", "project_id": "all"}).json()
     assert isinstance(r["projects"], list) and len(r["artifacts"]) >= 2
     name_a = next(p.replace("\\", "/").rsplit("/", 1)[-1] for p in r["artifacts"] if "/alpha/" in p.replace("\\", "/"))
-    name_b = next(p.rsplit("/", 1)[-1] for p in r["artifacts"] if "/beta/" in p)
+    name_b = next(p.replace("\\", "/").rsplit("/", 1)[-1] for p in r["artifacts"] if "/beta/" in p.replace("\\", "/"))
     assert name_a.endswith("_doc_reporte-mensual-2026-11.md") and name_b.endswith("_doc_reporte-mensual-2026-11.md")
     art_a = client.get(f"/api/artifacts/alpha/{name_a}").json()
     art_b = client.get(f"/api/artifacts/beta/{name_b}").json()
