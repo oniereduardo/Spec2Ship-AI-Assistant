@@ -58,3 +58,11 @@ Comandos `orch`:
 orch test PRJ-020 passed --suite unit --passed 42 --cmd "<comando>" --screenshots ./shot1.png,./shot2.png
 orch qa PRJ-020 -f qa-report.json --screenshots ./shot1.png
 ```
+
+## 4. Artefactos, Nomenclatura y Documentación Viva (`GLOBAL_DOCS_AND_ARTIFACTS_STANDARD`)
+
+Referencia completa: `~/.ai-orchestrator/core-rules/04-docs-and-artifacts-standard.md`.
+
+- **Nomenclatura (`ARTIFACT_NAMING_STANDARD`):** `<task-code>_<tipo>_<nombre-descriptivo>.<ext>` (o `<proj-code>_<tipo>_<nombre-descriptivo>.<ext>` para documentos de proyecto), siempre en minúsculas kebab-case sin espacios ni caracteres especiales.
+- **Tipos permitidos:** `cun`, `cus`, `diag-cu`, `diag-seq`, `diag-act`, `diag-er`, `diag-arq`, `qa`, `spec`, `doc`.
+- **Nuevas funcionalidades:** antes de pasar a `PRUEBAS / QA` o `COMPLETADAS`, generar `cun`, `cus` y diagramas `diag-*` (`.mmd` + `.png`/`.svg`) y actualizar incrementalmente `<proj-code>_doc_documentacion-general.md` con tabla de historial (`Fecha | Código Tarea | Resumen del Cambio en Lógica de Negocio`).

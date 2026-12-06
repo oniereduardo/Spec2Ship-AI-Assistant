@@ -60,10 +60,10 @@ def test_structured_task_planning_and_plan_artifact(client):
     bad = client.post("/api/tasks", json={"project_id": "alpha", "title": "Inválida", "task_type": "desconocido"})
     assert bad.status_code == 422
 
-    # Plan guardado genera artefacto conforme a GLOBAL_TASK_PLANNING_STANDARD
+    # Plan guardado genera artefacto conforme a GLOBAL_TASK_PLANNING_STANDARD y ARTIFACT_NAMING_STANDARD
     p_res = client.post(f"/api/tasks/{t['id']}/plan", json={"plan": t["plan"], "agent": "Antigravity"})
     assert p_res.status_code == 200
-    art = client.get("/api/artifacts/alpha/plan-gs-050.md")
+    art = client.get("/api/artifacts/alpha/gs-050_spec_plan-tecnico.md")
     assert art.status_code == 200
     content = art.json()["content"]
     for heading in (
@@ -127,7 +127,7 @@ def test_qa_report_persistence_and_artifact_standard(client):
     detail = client.get(f"/api/tasks/{t['id']}").json()
     assert detail["qa_report"]["verdict"] == "APROBADO"
 
-    art = client.get("/api/artifacts/alpha/qa-gs-051.md").json()
+    art = client.get("/api/artifacts/alpha/gs-051_qa_reporte-qa.md").json()
     md = art["content"]
     assert "## 1. Encabezado y Resumen Ejecutivo" in md
     assert "| Commit | Archivo | Tipo (Nuevo/Modificado/Fix) | Descripción del cambio |" in md
@@ -161,7 +161,7 @@ def test_auto_qa_artifact_extracts_fix_commit_snippets(client, root, tmp_path):
     )
     assert res.status_code == 201, res.text
 
-    art = client.get("/api/artifacts/fix-snippets/qa-fx-001.md").json()
+    art = client.get("/api/artifacts/fix-snippets/fx-001_qa_reporte-qa.md").json()
     md = art["content"]
     assert "**Código donde se detectó el error (`src/calc.py:" in md
     assert "**Solución aplicada:**" in md
@@ -259,16 +259,16 @@ def test_qa_screenshots_embedded_in_artifact_media_endpoint_html_and_docx(client
     )
     assert res.status_code == 201, res.text
     run = res.json()
-    assert run["screenshots"] == ["media/GS-060/login-ok.png"]
+    assert run["screenshots"] == ["media/gs-060/gs-060_qa_login-ok.png"]
 
-    art = client.get("/api/artifacts/alpha/qa-gs-060.md").json()
+    art = client.get("/api/artifacts/alpha/gs-060_qa_reporte-qa.md").json()
     md = art["content"]
     assert "### Evidencias Visuales (Capturas QA)" in md
-    assert "](media/GS-060/login-ok.png)" in md
+    assert "](media/gs-060/gs-060_qa_login-ok.png)" in md
     assert "](media/GS-060-e2e/01-dashboard.png)" in md
 
     # Endpoint de media sirve PNG y bloquea traversal
-    img_res = client.get("/api/artifacts/alpha/media/GS-060/login-ok.png")
+    img_res = client.get("/api/artifacts/alpha/media/gs-060/gs-060_qa_login-ok.png")
     assert img_res.status_code == 200
     assert img_res.headers["content-type"].startswith("image/png")
     assert img_res.content == png_bytes
@@ -284,3 +284,33 @@ def test_qa_screenshots_embedded_in_artifact_media_endpoint_html_and_docx(client
     export.to_docx(md, "Reporte QA · GS-060", docx_path, base_dir=art_dir)
     doc = Document(str(docx_path))
     assert len(doc.inline_shapes) == 2
+
+
+def test_artifact_naming_standard_for_creation_and_export(client, tmp_path, monkeypatch):
+    from app.routers import artifacts as art_router
+
+    monkeypatch.setattr(art_router, "DOWNLOADS", tmp_path)
+    t = client.post(
+        "/api/tasks",
+        json={"project_id": "alpha", "code": "GS-099", "title": "Gestión de Notificaciones"},
+    ).json()
+    created = client.post(
+        "/api/artifacts",
+        json={
+            "project_id": "alpha",
+            "task_id": t["id"],
+            "title": "Gestión de Notificaciones",
+            "type": "cun",
+            "content": "# CUN\n\nContenido de prueba.\n",
+        },
+    )
+    assert created.status_code == 201, created.text
+    meta = created.json()
+    assert meta["name"] == "gs-099_cun_gestion-de-notificaciones.md"
+
+    exp = client.post(
+        f"/api/artifacts/alpha/{meta['name']}/export",
+        json={"format": "docx"},
+    )
+    assert exp.status_code == 200, exp.text
+    assert exp.json()["path"].endswith("gs-099_cun_gestion-de-notificaciones.docx")

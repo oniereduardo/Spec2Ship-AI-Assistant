@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from ..config import HOME, ORCH_ROOT, PROJECTS_DIR
 from ..db import get_conn, rows
 from ..events import publish
-from ..services import export
+from ..services import export, standards
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 GENERAL = "general"
@@ -68,6 +68,18 @@ def _slug(text: str) -> str:
 def _projects() -> dict[str, dict]:
     with get_conn() as conn:
         return {p["id"]: p for p in rows(conn.execute("SELECT * FROM projects"))}
+
+
+def project_prefix(project_id: str) -> str:
+    """Devuelve el prefijo <PROJ-CODE> en minúsculas del proyecto (o 'orch' para general)."""
+    if not project_id or project_id == GENERAL:
+        return "orch"
+    with get_conn() as conn:
+        r = conn.execute(
+            "SELECT code FROM tasks WHERE project_id=? AND code IS NOT NULL AND deleted_at IS NULL ORDER BY id LIMIT 1",
+            (project_id,),
+        ).fetchone()
+    return standards.infer_project_prefix(project_id, r["code"] if r else None)
 
 
 def _dir(project_id: str, create: bool = False) -> Path:
@@ -229,7 +241,21 @@ def read_artifact(project_id: str, name: str):
 @router.post("", status_code=201)
 def create_artifact(body: ArtifactIn):
     d = _dir(body.project_id, create=True)
-    name = body.name or f"{_slug(body.title)}.md"
+    task_row = None
+    if body.task_id is not None:
+        with get_conn() as conn:
+            task_row = conn.execute("SELECT id, code, title FROM tasks WHERE id = ?", (body.task_id,)).fetchone()
+        if not task_row:
+            raise HTTPException(404, f"La tarea {body.task_id} no existe")
+    if body.name:
+        name = body.name
+    else:
+        prefix = (
+            (task_row["code"] or f"{project_prefix(body.project_id)}-{task_row['id']}")
+            if task_row is not None
+            else project_prefix(body.project_id)
+        )
+        name = standards.standard_artifact_name(prefix, body.type, body.title, "md")
     if not name.endswith(".md"):
         name += ".md"
     if not NAME_RE.match(name):
@@ -244,13 +270,9 @@ def create_artifact(body: ArtifactIn):
     meta = {**meta_in, "title": body.title, "project": body.project_id, "type": body.type,
             "tags": body.tags or meta_in.get("tags", []), "author": body.author or meta_in.get("author", ""),
             "created": meta_in.get("created") or _now(), "updated": _now()}
-    if body.task_id is not None:
-        with get_conn() as conn:
-            t = conn.execute("SELECT id, code, title FROM tasks WHERE id = ?", (body.task_id,)).fetchone()
-        if not t:
-            raise HTTPException(404, f"La tarea {body.task_id} no existe")
-        meta["task_id"] = t["id"]
-        meta["task"] = f"{t['code'] or '#' + str(t['id'])} · {t['title']}"
+    if task_row is not None:
+        meta["task_id"] = task_row["id"]
+        meta["task"] = f"{task_row['code'] or '#' + str(task_row['id'])} · {task_row['title']}"
     f.write_text(_compose(meta, content), encoding="utf-8")
     m = _meta(body.project_id, f)
     publish("artifact.created", m)
@@ -301,7 +323,18 @@ def export_artifact(project_id: str, name: str, body: ExportIn):
     f = _file(project_id, name)
     m = _meta(project_id, f, with_content=True)
     DOWNLOADS.mkdir(parents=True, exist_ok=True)
-    dest = _unique(DOWNLOADS / f"{_slug(m['title'])}.{body.format}")
+    if standards.is_standard_artifact_stem(f.stem):
+        export_name = f"{f.stem}.{body.format}"
+    else:
+        task_prefix = ""
+        if m.get("task"):
+            mt = re.match(r"^([A-Za-z0-9]+-\d+(?:\.\d+)?)", str(m["task"]).strip())
+            if mt:
+                task_prefix = mt.group(1)
+        export_name = standards.standard_artifact_name(
+            task_prefix or project_prefix(project_id), m.get("type") or "doc", m["title"], body.format
+        )
+    dest = _unique(DOWNLOADS / export_name)
     proj = _projects().get(project_id, {}).get("name", "General")
     meta_line = f"{proj} · {m['type']} · actualizado {m['updated'][:10]}"
     from .. import settings as _settings

@@ -8,6 +8,7 @@ Punto de entrada único para los agentes de IA (Claude Code, Antigravity, OpenCo
    - `core-rules/01-task-planning-standard.md` (`GLOBAL_TASK_PLANNING_STANDARD`)
    - `core-rules/02-commit-standard.md` (`GLOBAL_COMMIT_STANDARD`)
    - `core-rules/03-qa-report-standard.md` (`GLOBAL_QA_REPORT_STANDARD`)
+   - `core-rules/04-docs-and-artifacts-standard.md` (`GLOBAL_DOCS_AND_ARTIFACTS_STANDARD` y `ARTIFACT_NAMING_STANDARD`)
 3. `core-rules/<tu-herramienta>.md` — notas de tu herramienta (`claude-code.md`, `antigravity.md`, `opencode.md`), si existe.
 4. `projects/<id>/rules/*.md` — reglas propias del proyecto (si existen).
 5. `projects/<id>/context/PROJECT_MAP.md` — mapa del código (Map-First).

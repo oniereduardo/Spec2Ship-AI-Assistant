@@ -82,28 +82,27 @@ Cada vez que **planifiques, crees o modifiques un caso de uso o módulo**:
 | Publicar en Basecamp | Desde el artefacto del reporte mensual en el panel; publicar exige el visto bueno del usuario |
 | Acciones propias del usuario | `GET /api/custom-actions` · `POST /api/custom-actions/{id}/run` |
 
-## 5. Artefactos (informes, planes, specs, reportes…)
+## 5. Artefactos (informes, planes, specs, diagramas, reportes…)
 
-Todo artefacto que el usuario pida generar se guarda como **Markdown** en el orquestador, **por proyecto**:
+Todo artefacto, diagrama o captura generada en el orquestador sigue obligatoriamente **`GLOBAL_DOCS_AND_ARTIFACTS_STANDARD`** y **`ARTIFACT_NAMING_STANDARD`** (`core-rules/04-docs-and-artifacts-standard.md`):
 
-- Proyecto registrado → `~/.ai-orchestrator/projects/<id>/artifacts/<slug>.md`
-- Sin proyecto concreto → `~/.ai-orchestrator/artifacts/<slug>.md` (`--general`)
+- Proyecto registrado → `~/.ai-orchestrator/projects/<id>/artifacts/<task-or-proj>_<tipo>_<nombre-descriptivo>.<ext>`
+- Sin proyecto concreto → `~/.ai-orchestrator/artifacts/orch_<tipo>_<nombre-descriptivo>.<ext>` (`--general`)
 
-Guárdalo con `orch` (añade el frontmatter con título, proyecto, tipo, etiquetas, autor y fechas):
+Guárdalo con `orch` (añade frontmatter YAML y aplica la nomenclatura estandarizada automáticamente):
 
 ```bash
-orch artifact save -t "Informe técnico de sincronización" -f informe.md --type informe --tags sync
+orch artifact save -t "Especificación de sincronización" -f spec.md --type spec --tags sync
 orch artifact list            # artefactos del proyecto actual (--all: todos)
-orch artifact export informe-tecnico-de-sincronizacion.md --format pdf   # copia a ~/Downloads (pdf | docx | md)
+orch artifact export s2s-019_qa_recorrido-usuario-nuevo.md --format pdf   # copia a ~/Downloads (pdf | docx | md)
 ```
 
-**Se generan solos (no los guardes a mano):**
-- `orch plan <tarea>` → «Plan técnico · <tarea>» (`plan-<código>.md`, tipo `plan`).
-- `orch test <tarea> …` → «Reporte QA · <tarea>» con todas las ejecuciones y la salida de la última (`qa-<código>.md`, tipo `qa`).
-- Acción `project-map` → «PROJECT_MAP · <proyecto>» (tipo `map`); acción `monthly-report` → «Reporte mensual · <mes>» (general, tipo `monthly`).
+**Se generan solos con nomenclatura estandarizada (no los guardes a mano):**
+- `orch plan <tarea>` → `<task-code>_spec_plan-tecnico.md` (tipo `plan`).
+- `orch test <tarea> …` / `orch qa <tarea> …` → `<task-code>_qa_reporte-qa.md` (tipo `qa`) y capturas en `media/<task-code>/<task-code>_qa_<descripcion>.png`.
+- Acción `project-map` → `<proj-code>_doc_mapa-proyecto.md` (tipo `map`); acción `monthly-report` → `<proj-code>_doc_reporte-mensual-<YYYY-MM>.md` (tipo `monthly`).
 
-Tipos reconocidos por el panel: `plan`, `qa`, `release`, `monthly`, `map`, `contract`, `adr` (cualquier otro se muestra como genérico).
-El panel (`Artefactos`) los lista con vista previa A4 y los descarga en PDF o Word a `~/Downloads`.
+El panel (`Artefactos`) los lista con vista previa A4 y los exporta a `~/Downloads` preservando el nombre estandarizado en PDF, Word o Markdown.
 API: `GET/POST /api/artifacts` · `GET/PUT/DELETE /api/artifacts/{proyecto}/{nombre}` · `POST /api/artifacts/{proyecto}/{nombre}/export`.
 
 ## 6. Seguridad de la API local

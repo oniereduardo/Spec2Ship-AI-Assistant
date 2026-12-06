@@ -452,8 +452,13 @@ STATUS_ES = {"pending": "Pendiente", "planning": "Planificación", "in_progress"
 
 
 def _art_name(prefix: str, t: dict) -> str:
-    from .artifacts import slug
-    return f"{prefix}-{slug(t['code'] or str(t['id']))}.md"
+    from .artifacts import project_prefix
+    code_ref = t.get("code") or f"{project_prefix(t['project_id'])}-{t['id']}"
+    if prefix == "plan":
+        return standards.standard_artifact_name(code_ref, "spec", "plan-tecnico", "md")
+    if prefix == "qa":
+        return standards.standard_artifact_name(code_ref, "qa", "reporte-qa", "md")
+    return standards.standard_artifact_name(code_ref, prefix, t.get("title") or prefix, "md")
 
 
 def _plan_artifact(conn, t: dict, agent: str) -> None:
@@ -540,7 +545,7 @@ def _ingest_task_screenshots(project_id: str, folder_key: str, raw_paths: list[s
 
     if not raw_paths:
         return []
-    safe_folder = re.sub(r"[^A-Za-z0-9._-]+", "-", str(folder_key or "")).strip("-") or "qa"
+    safe_folder = standards.slugify_kebab(str(folder_key or ""), max_len=32, fallback="qa")
     art_dir = _art_dir(project_id, create=True)
     mroot = (art_dir / "media").resolve()
     out: list[str] = []
@@ -583,7 +588,12 @@ def _ingest_task_screenshots(project_id: str, folder_key: str, raw_paths: list[s
             else:
                 dest_dir = art_dir / "media" / safe_folder
                 dest_dir.mkdir(parents=True, exist_ok=True)
-                safe_name = re.sub(r"[^A-Za-z0-9._ -]+", "_", resolved.name).strip() or f"capture{resolved.suffix.lower()}"
+                ext = resolved.suffix.lower().lstrip(".") or "png"
+                safe_name = (
+                    resolved.name
+                    if standards.is_standard_artifact_stem(resolved.stem)
+                    else standards.standard_artifact_name(safe_folder, "qa", resolved.stem, ext)
+                )
                 dest = dest_dir / safe_name
                 if dest.resolve() != resolved:
                     shutil.copy2(resolved, dest)

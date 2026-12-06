@@ -173,8 +173,10 @@ def regenerate_project_map(body: ProjectMapIn):
         (root / "PROJECT_MAP.md").write_text(content, encoding="utf-8")
         written.append(str(root / "PROJECT_MAP.md"))
     publish("doc.updated", {"path": out.relative_to(ORCH_ROOT).as_posix()})
-    from .artifacts import upsert
-    art = upsert(p["id"], "project-map.md", f"PROJECT_MAP · {p['name']}", "map",
+    from .artifacts import project_prefix, upsert
+    from ..services import standards
+    art_name = standards.standard_artifact_name(project_prefix(p["id"]), "doc", "mapa-proyecto", "md")
+    art = upsert(p["id"], art_name, f"PROJECT_MAP · {p['name']}", "map",
                  content.replace("# 🗺️ Project Global Map & Context", f"# PROJECT_MAP · {p['name']}", 1), author="project-map")
     return {"written": written, "lines": content.count("\n"), "artifact": art["path"]}
 
@@ -281,7 +283,10 @@ def _monthly_project_artifact(month: str, p: dict) -> dict:
             lines += ["### Commits", ""] + [f"- {c['date']} · {c['subject']}" for c in p["commits"][:80]]
     else:
         lines += ["", "_No completed tasks or commits recorded for this month._" if is_en else "_Sin tareas cerradas ni commits registrados en este mes._"]
-    return upsert(p["project_id"], f"reporte-mensual-{month}.md", title, "monthly", "\n".join(lines) + "\n",
+    from .artifacts import project_prefix
+    from ..services import standards
+    art_name = standards.standard_artifact_name(project_prefix(p["project_id"]), "doc", f"reporte-mensual-{month}", "md")
+    return upsert(p["project_id"], art_name, title, "monthly", "\n".join(lines) + "\n",
                   author="monthly-report", tags=["reporte", month, p["project_id"]])
 
 

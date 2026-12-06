@@ -80,8 +80,11 @@ def test_report_template(client, root):
     client.patch("/api/settings", json={"report": {"title": "Informe de {mes}", "accent": "#2FB67C", "font": "serif", "density": "airy"}})
     r = client.post("/api/actions/monthly-report", json={"month": "2026-11", "project_id": "all"}).json()
     assert isinstance(r["projects"], list) and len(r["artifacts"]) >= 2
-    art_a = client.get("/api/artifacts/alpha/reporte-mensual-2026-11.md").json()
-    art_b = client.get("/api/artifacts/beta/reporte-mensual-2026-11.md").json()
+    name_a = next(p.rsplit("/", 1)[-1] for p in r["artifacts"] if "/alpha/" in p)
+    name_b = next(p.rsplit("/", 1)[-1] for p in r["artifacts"] if "/beta/" in p)
+    assert name_a.endswith("_doc_reporte-mensual-2026-11.md") and name_b.endswith("_doc_reporte-mensual-2026-11.md")
+    art_a = client.get(f"/api/artifacts/alpha/{name_a}").json()
+    art_b = client.get(f"/api/artifacts/beta/{name_b}").json()
     assert art_a["title"].startswith("Informe de noviembre 2026")
     assert art_b["title"].startswith("Informe de noviembre 2026")
     rep = client.get("/api/settings").json()["report"]
@@ -91,8 +94,8 @@ def test_report_template(client, root):
     client.patch("/api/settings", json={"report": {"language": "en", "title": "Reporte mensual · {mes}"}})
     r_one = client.post("/api/actions/monthly-report", json={"month": "2026-11", "project_id": "alpha"}).json()
     assert r_one["count"] == 1
-    art_en = client.get("/api/artifacts/alpha/reporte-mensual-2026-11.md").json()
-    art_b_after = client.get("/api/artifacts/beta/reporte-mensual-2026-11.md").json()
+    art_en = client.get(f"/api/artifacts/alpha/{name_a}").json()
+    art_b_after = client.get(f"/api/artifacts/beta/{name_b}").json()
     assert art_en["title"].startswith("Monthly report · November 2026") and "## Summary" in art_en["content"]
     assert art_b_after["title"].startswith("Informe de noviembre 2026")
     client.patch("/api/settings", json={"report": {"language": "es", "title": "Reporte mensual · {mes}"}})

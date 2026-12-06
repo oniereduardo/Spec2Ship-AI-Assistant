@@ -1,10 +1,79 @@
-"""Formateo y parseo de estándares globales de tareas (GLOBAL_TASK_PLANNING_STANDARD) y reportes QA (GLOBAL_QA_REPORT_STANDARD)."""
+"""Formateo y parseo de estándares globales de tareas (GLOBAL_TASK_PLANNING_STANDARD), reportes QA (GLOBAL_QA_REPORT_STANDARD) y artefactos (GLOBAL_DOCS_AND_ARTIFACTS_STANDARD)."""
 from __future__ import annotations
 
 import platform
 import re
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any
+
+ARTIFACT_KINDS = ("cun", "cus", "diag-cu", "diag-seq", "diag-act", "diag-er", "diag-arq", "qa", "spec", "doc")
+TYPE_TO_ARTIFACT_KIND: dict[str, str] = {
+    "cun": "cun",
+    "cus": "cus",
+    "diag-cu": "diag-cu",
+    "diag-seq": "diag-seq",
+    "diag-act": "diag-act",
+    "diag-er": "diag-er",
+    "diag-arq": "diag-arq",
+    "qa": "qa",
+    "spec": "spec",
+    "plan": "spec",
+    "contract": "spec",
+    "adr": "spec",
+    "doc": "doc",
+    "documento": "doc",
+    "map": "doc",
+    "monthly": "doc",
+    "release": "doc",
+    "report": "doc",
+    "informe": "doc",
+}
+_STD_STEM_RE = re.compile(
+    r"^[a-z0-9]+(?:-[a-z0-9]+)*_(?:cun|cus|diag-(?:cu|seq|act|er|arq)|qa|spec|doc)_[a-z0-9]+(?:-[a-z0-9]+)*$"
+)
+
+
+def slugify_kebab(text: str, max_len: int = 60, fallback: str = "artefacto") -> str:
+    """Convierte cualquier texto a minúsculas kebab-case ASCII sin tildes ni caracteres especiales."""
+    norm = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode("ascii").lower()
+    out = re.sub(r"[^a-z0-9]+", "-", norm).strip("-")
+    if len(out) > max_len:
+        out = out[:max_len].rstrip("-")
+    return out or fallback
+
+
+def normalize_artifact_kind(kind: str) -> str:
+    k = slugify_kebab(kind or "doc", max_len=20, fallback="doc")
+    return TYPE_TO_ARTIFACT_KIND.get(k, "doc")
+
+
+def infer_project_prefix(project_id: str, sample_code: str | None = None) -> str:
+    """Deriva el prefijo <PROJ-CODE> en minúsculas desde el código de tareas del proyecto o su id."""
+    if sample_code:
+        m = re.match(r"^([A-Za-z0-9]+)-\d+", str(sample_code).strip())
+        if m:
+            return slugify_kebab(m.group(1), max_len=16, fallback="proj")
+    pid = (project_id or "").strip().lower()
+    if not pid or pid == "general":
+        return "orch"
+    return slugify_kebab(pid, max_len=20, fallback="proj")
+
+
+def standard_artifact_name(prefix: str, kind: str, descriptive: str, ext: str = "md") -> str:
+    """Genera el nombre obligatorio <TASK-CODE|PROJ-CODE>_<TIPO>_<nombre-descriptivo>.<ext>."""
+    p = slugify_kebab(prefix, max_len=24, fallback="orch")
+    k = normalize_artifact_kind(kind)
+    d = slugify_kebab(descriptive, max_len=60, fallback="documento")
+    for redundant in (f"{p}-", f"{k}-"):
+        if d.startswith(redundant) and len(d) > len(redundant):
+            d = d[len(redundant):]
+    e = re.sub(r"[^a-z0-9]+", "", str(ext or "md").lstrip(".").lower()) or "md"
+    return f"{p}_{k}_{d}.{e}"
+
+
+def is_standard_artifact_stem(stem: str) -> bool:
+    return bool(_STD_STEM_RE.match(str(stem or "")))
 
 TASK_TYPES = ("feature", "modification", "bugfix", "refactor")
 TASK_TYPE_ES = {

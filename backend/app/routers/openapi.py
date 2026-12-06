@@ -280,7 +280,9 @@ def apply(cid: str, body: ApplyIn = ApplyIn()):
             publish("task.created", st)
     report = None
     if created:
-        report = artifacts.upsert(p["id"], f"openapi-{cid}.md", f"Contrato OpenAPI · {result['api']['title']}", "report",
+        from ..services import standards
+        oas_art = standards.standard_artifact_name(artifacts.project_prefix(p["id"]), "spec", f"openapi-{cid}", "md")
+        report = artifacts.upsert(p["id"], oas_art, f"Contrato OpenAPI · {result['api']['title']}", "report",
                                   _report(result, created), tags=["openapi"])
         publish("openapi.planned", {"id": cid, "project_id": p["id"], "tasks": [t["code"] for t in created]})
     return {"created": [{"id": t["id"], "code": t["code"], "title": t["title"], "endpoints": t["endpoints"],

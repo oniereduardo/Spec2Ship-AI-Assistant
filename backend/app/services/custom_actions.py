@@ -464,11 +464,14 @@ def execute_action(action: dict[str, Any], *, source: str, project: Optional[dic
         "stderr": err[-5000:],
     }
     if action.get("save_artifact") and code == 0:
-        from ..routers.artifacts import upsert
+        from ..routers.artifacts import project_prefix, upsert
+        from . import standards
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
         aid_slug = slug_id(action.get("raw_id") or action["id"])
+        pid = project["id"] if project else "general"
+        art_name = standards.standard_artifact_name(project_prefix(pid), "doc", f"accion-{aid_slug}", "md")
         body_md = f"# {action['name']}\n\n> Generado por una acción el {stamp} UTC.\n\n```text\n{out[-20000:]}\n```\n"
-        art = upsert(project["id"] if project else "general", f"accion-{aid_slug}.md", action["name"], "documento", body_md,
+        art = upsert(pid, art_name, action["name"], "documento", body_md,
                      author="acción propia", tags=["accion"])
         result["artifact"] = art["path"]
     return result

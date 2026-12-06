@@ -85,7 +85,7 @@ def test_file_source_preview_and_apply_without_duplicates(client, proj):
     assert states["GET /api/v1/payments"] == "missing" and states["POST /api/v1/payments"] == "implemented"
 
     out = client.post(f"/api/openapi/{cid}/apply", json={"sprint": "S1"}).json()
-    assert len(out["created"]) == 2 and out["artifact"] == f"openapi-{cid}.md"
+    assert len(out["created"]) == 2 and out["artifact"] == f"pag_spec_openapi-{cid}.md"
     tasks = client.get("/api/tasks?project_id=pagos").json()
     tasks = tasks.get("tasks", tasks) if isinstance(tasks, dict) else tasks
     parents = {t["title"]: t for t in tasks if not t.get("parent_id")}
