@@ -64,3 +64,7 @@ Formato obligatorio por cada error detectado:
 - Bloque de código con los comandos exactos ejecutados según el stack del proyecto y su salida resumida (tests pasados, fallidos, warnings).
 - Listado de capturas o artefactos generados vinculando cada archivo con el `ID / CA` correspondiente de la Matriz de Pruebas.
 - **Incrustación visual obligatoria de capturas QA:** Toda captura tomada durante un test QA debe guardarse en `projects/<id>/artifacts/media/<TASK-CODE>/` (o adjuntarse vía `--screenshots` en `orch test` / `orch qa`) e **incrustarse directamente en el artefacto resultante** con sintaxis de imagen Markdown `![<ID / CA — descripción>](media/<TASK-CODE>/<archivo>.png)` bajo `### Evidencias Visuales (Capturas QA)` para que se renderice en la vista previa del panel y en las exportaciones PDF y DOCX.
+- **Pertinencia y carga completa obligatoria de las capturas:**
+  - Cada captura debe mostrar **directamente la pantalla, modal, drawer o componente específico de la funcionalidad/modificación de la tarea** (prohibido adjuntar vistas genéricas no relacionadas con el alcance).
+  - Antes de capturar, **esperar obligatoriamente a que la página termine de cargar por completo** (sin esqueletos `.skel`, sin textos `cargando…` o `Conectando…`, sin spinners activos y con datos reales renderizados).
+  - Inspeccionar visualmente cada captura antes de incluirla en el reporte QA; si aparece en estado de carga o no evidencia la funcionalidad de la tarea, descartarla y volver a capturarla.

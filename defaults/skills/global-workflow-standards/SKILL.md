@@ -51,7 +51,7 @@ Todo reporte QA (Markdown, PDF y DOCX) debe contener las 5 secciones:
 2. **Trazabilidad de Cambios (Código vs. Plan):** Tabla `| Commit | Archivo | Tipo (Nuevo/Modificado/Fix) | Descripción del cambio |`.
 3. **Matriz de Pruebas Ejecutadas:** Tabla `| ID / CA | Escenario / Flujo | Precondición / Datos | Resultado Esperado | Estado (PASS/FAIL/SKIP) | Evidencia (Captura / Log) |`.
 4. **Hallazgos y Correcciones Aplicadas Durante QA:** Resueltos en el ciclo (obligatorio incluir archivo/líneas, prueba de regresión, commit, **fragmento de código donde se detectó el error** `error_snippet` y **fragmento de la solución aplicada** `fix_snippet`) y Pendientes / Riesgos / Limitaciones de entorno (con `error_snippet` si hay fallo bloqueante en código).
-5. **Validación Técnica y Evidencias:** Bloque de código con comandos exactos + salida resumida, listado de evidencias vinculadas a `ID / CA` y **capturas QA incrustadas visualmente** (`![<ID / CA — descripción>](media/<TASK-CODE>/<archivo>.png)`) guardadas en `projects/<id>/artifacts/media/<TASK-CODE>/` o pasadas con `--screenshots`.
+5. **Validación Técnica y Evidencias:** Bloque de código con comandos exactos + salida resumida, listado de evidencias vinculadas a `ID / CA` y **capturas QA incrustadas visualmente** (`![<ID / CA — descripción>](media/<TASK-CODE>/<archivo>.png)`) guardadas en `projects/<id>/artifacts/media/<TASK-CODE>/` o pasadas con `--screenshots`. Cada captura debe corresponder a la funcionalidad exacta de la tarea, tomarse tras esperar la carga completa (sin esqueletos `.skel`, `cargando…` ni `Conectando…`) y verificarse visualmente antes de adjuntarla.
 
 Comandos `orch`:
 ```bash
