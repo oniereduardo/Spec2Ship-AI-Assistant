@@ -1803,3 +1803,32 @@ html.resizing, html.resizing * { cursor: col-resize !important; user-select: non
 @media (prefers-reduced-motion: reduce) {
   .gantt-bar { animation: none !important; opacity: 1 !important; transform: none !important; }
 }
+
+
+/* Animación de confirmación al aplicar configuración de Onboarding */
+@keyframes ob-ring-pop {
+  0% { transform: scale(.65); opacity: 0; }
+  65% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes ob-check-draw {
+  0% { stroke-dashoffset: 32; opacity: 0; }
+  20% { opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 1; }
+}
+.ob-success-ring {
+  width: 64px; height: 64px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: rgba(47,182,124,.16);
+  border: 1.5px solid rgba(47,182,124,.45);
+  box-shadow: 0 0 28px rgba(47,182,124,.25);
+  animation: ob-ring-pop 420ms var(--ease-spring) both;
+}
+.ob-success-check {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 0;
+  animation: ob-check-draw 460ms var(--ease-out) 120ms both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ob-success-ring, .ob-success-check { animation: none !important; stroke-dashoffset: 0; opacity: 1; }
+}

@@ -492,3 +492,69 @@ def delete_project(project_id: str, purge_files: bool = False):
         shutil.rmtree(PROJECTS_DIR / project_id, ignore_errors=True)
     publish("project.deleted", {"id": project_id})
     return {"deleted": project_id, "files_purged": purge_files}
+
+
+class BootstrapIn(BaseModel):
+    install_agents: bool = True
+    write_map_to_repo: bool = False
+
+
+@router.post("/{project_id}/bootstrap")
+def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
+    """Prepara un proyecto recién añadido sin scripts manuales: PROJECT_MAP, red de casos de uso e instrucciones/hooks de agentes."""
+    from .. import settings as _settings
+    from ..schemas import ProjectMapIn
+    from ..services import graph_sync, hooks, instructions
+    from .actions import regenerate_project_map
+
+    with get_conn() as conn:
+        p = get_project_or_404(conn, project_id)
+
+    warnings: list[str] = []
+    map_ok = False
+    graph_ok = False
+    agents_configured: list[dict] = []
+
+    try:
+        regenerate_project_map(ProjectMapIn(project_id=project_id, write_to_repo=body.write_map_to_repo))
+        map_ok = True
+    except Exception as e:  # noqa: BLE001
+        warnings.append(f"project_map: {e}")
+
+    try:
+        with get_conn() as conn:
+            graph_sync.sync(conn, [p])
+        graph_ok = True
+        publish("graph.updated", {"project_id": project_id})
+    except Exception as e:  # noqa: BLE001
+        warnings.append(f"graph_sync: {e}")
+
+    if body.install_agents:
+        for ag in _settings.load().get("agents") or []:
+            name = ag.get("name") or ""
+            delivery = ag.get("delivery") or "manual"
+            if not name or delivery in ("manual", "none"):
+                continue
+            entry: dict[str, object] = {"name": name, "delivery": delivery, "instructions": None, "hook": None}
+            try:
+                res_i = instructions.apply(delivery, name, install=True, force=False)
+                entry["instructions"] = res_i.get("status")
+            except PermissionError:
+                entry["instructions"] = "manual"
+            except (ValueError, OSError) as e:
+                warnings.append(f"{name} instructions: {e}")
+            try:
+                res_h = hooks.apply(delivery, name, install=True)
+                entry["hook"] = "installed" if res_h.get("changes") or hooks.is_installed(delivery, name) else "unchanged"
+            except (ValueError, OSError) as e:
+                warnings.append(f"{name} hook: {e}")
+            agents_configured.append(entry)
+
+    publish("project.updated", {"id": project_id, "bootstrapped": True})
+    return {
+        "project_id": project_id,
+        "project_map": map_ok,
+        "graph_synced": graph_ok,
+        "agents_configured": agents_configured,
+        "warnings": warnings,
+    }

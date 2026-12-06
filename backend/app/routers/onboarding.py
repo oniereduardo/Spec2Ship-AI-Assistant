@@ -1,6 +1,8 @@
 """Asistente de primer uso: escanear el workspace y registrar proyectos."""
 import json
+import os
 import re
+import shutil
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -77,6 +79,21 @@ def _stack(d: Path) -> str:
 
 def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "project"
+
+
+@router.get("/detect-agents")
+def detect_agents():
+    """Detecta qué herramientas de agentes están instaladas en el equipo para preseleccionarlas en el onboarding."""
+    home = Path.home()
+    checks = {
+        "claude": bool(shutil.which("claude") or (home / ".claude").exists()),
+        "antigravity": bool((home / ".gemini").exists() or shutil.which("agy")),
+        "opencode": bool(shutil.which("opencode") or (home / ".config" / "opencode").exists()),
+        "copilot": bool(shutil.which("copilot") or shutil.which("gh") or (home / ".copilot").exists()),
+        "codex": bool(shutil.which("codex") or (home / ".codex").exists()),
+        "cursor": bool(shutil.which("cursor") or (home / ".cursor").exists()),
+    }
+    return {"detected": checks}
 
 
 @router.post("/scan")

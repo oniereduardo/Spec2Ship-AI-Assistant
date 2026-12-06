@@ -213,6 +213,7 @@ export function Shell() {
   const [pal, setPal] = useState(false)
   const [crumb, setCrumb] = useState('')
   const [obOpen, setObOpen] = useState(false)
+  const [welcomeInfo, setWelcomeInfo] = useState(null)
   // Barra lateral contraída (solo iconos); se recuerda en este navegador.
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem('orchSidebar') === 'collapsed' } catch { return false } })
   useEffect(() => { try { localStorage.setItem('orchSidebar', collapsed ? 'collapsed' : 'open') } catch { /* sin storage */ } }, [collapsed])
@@ -521,8 +522,57 @@ export function Shell() {
       <UpdateOverlay />
       <Suspense fallback={null}>
         {pal && <Palette onClose={() => setPal(false)} go={go} byId={byId} />}
-        {showOb && <Onboarding onClose={() => setObOpen(false)} projects={allProjects} go={go} />}
+        {showOb && (
+          <Onboarding
+            onClose={() => setObOpen(false)}
+            projects={allProjects}
+            go={go}
+            theme={theme}
+            onThemeChange={changeTheme}
+            onApplied={(summary) => setWelcomeInfo(summary)}
+          />
+        )}
       </Suspense>
+      {welcomeInfo && (
+        <div
+          className="modal-backdrop"
+          data-state="open"
+          style={{ position: 'fixed', inset: 0, zIndex: 72, display: 'grid', placeItems: 'center', padding: 20, background: 'rgba(5,6,9,.58)' }}
+          onClick={() => setWelcomeInfo(null)}
+        >
+          <div
+            className="modal-panel glass-strong"
+            data-state="open"
+            role="dialog"
+            aria-modal="true"
+            aria-label={L('Bienvenido a Spec2Ship', 'Welcome to Spec2Ship')}
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: 460, borderRadius: 16, padding: '26px 26px 22px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, textAlign: 'center' }}
+          >
+            <Logo size={40} />
+            <div>
+              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 600, letterSpacing: '-.015em' }}>
+                {L('¡Te damos la bienvenida a Spec2Ship!', 'Welcome to Spec2Ship!')}
+              </h2>
+              <p style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--muted)', lineHeight: 1.55 }}>
+                {L(
+                  `Tu espacio de trabajo está listo (${welcomeInfo.projectsCount} proyecto${welcomeInfo.projectsCount === 1 ? '' : 's'}, ${welcomeInfo.agentsCount} agente${welcomeInfo.agentsCount === 1 ? '' : 's'}). Los mapas de código, reglas e instrucciones de agentes ya quedaron configurados automáticamente.`,
+                  `Your workspace is ready (${welcomeInfo.projectsCount} project${welcomeInfo.projectsCount === 1 ? '' : 's'}, ${welcomeInfo.agentsCount} agent${welcomeInfo.agentsCount === 1 ? '' : 's'}). Code maps, rules, and agent instructions are now automatically configured.`
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btnp"
+              autoFocus
+              onClick={() => setWelcomeInfo(null)}
+              style={{ marginTop: 4, padding: '9px 24px', borderRadius: 8, background: 'var(--acc)', color: 'var(--accfg)', fontWeight: 600 }}
+            >
+              {L('Aceptar', 'Accept')}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

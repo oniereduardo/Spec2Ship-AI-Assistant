@@ -67,7 +67,7 @@ def block(agent: str, lang: str | None = None) -> str:
 
 You are **{agent}**. In the projects registered in the orchestrator (`{orch_projects}`):
 
-1. Read `{root}/ORCHESTRATOR.md` and follow `{root}/core-rules/00-orchestrator-protocol.md` plus the mandatory global standards (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`).
+1. Read `{root}/ORCHESTRATOR.md` and follow `{root}/core-rules/00-orchestrator-protocol.md` plus the mandatory global standards (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
 2. Your role rules: `{rules}` (plus `{root}/projects/<id>/rules/` if it exists).
 3. Skills: `{root}/skills/`. Code map: `{root}/projects/<id>/context/PROJECT_MAP.md`.
 4. Report every task, plan, status change, test result and handoff with `{orch} …`.
@@ -81,7 +81,7 @@ Outside those projects, this block does not apply."""
 
 Eres **{agent}**. En los proyectos registrados en el orquestador (`{orch_projects}`):
 
-1. Lee `{root}/ORCHESTRATOR.md` y sigue `{root}/core-rules/00-orchestrator-protocol.md` junto con los estándares globales obligatorios (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`).
+1. Lee `{root}/ORCHESTRATOR.md` y sigue `{root}/core-rules/00-orchestrator-protocol.md` junto con los estándares globales obligatorios (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
 2. Tus reglas de rol: `{rules}` (más `{root}/projects/<id>/rules/` si existe).
 3. Skills: `{root}/skills/`. Mapa del código: `{root}/projects/<id>/context/PROJECT_MAP.md`.
 4. Reporta cada tarea, plan, cambio de estado, resultado de test y relevo con `{orch} …`.

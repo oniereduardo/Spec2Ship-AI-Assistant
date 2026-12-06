@@ -247,7 +247,49 @@ function AnalyzerSelect({ value, options, disabled, onChange, ariaLabel }) {
   );
 }
 
-export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
+function EcoHint({ title, text }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "flex-start",
+        gap: 9,
+        padding: "10px 13px",
+        borderRadius: 10,
+        border: "1px solid var(--line)",
+        background: "var(--elev)",
+        fontSize: 12,
+        lineHeight: 1.5,
+        color: "var(--muted)",
+      }}
+    >
+      <Icon
+        name="info"
+        size={15}
+        stroke={2}
+        style={{ color: "var(--acc)", flex: "none", marginTop: 1 }}
+      />
+      <span>
+        {title && (
+          <strong style={{ color: "var(--fg)", fontWeight: 600 }}>
+            {title}:{" "}
+          </strong>
+        )}
+        {text}
+      </span>
+    </div>
+  );
+}
+
+export default function Onboarding({
+  onClose,
+  projects,
+  go,
+  initialStep = 0,
+  theme = "dark",
+  onThemeChange,
+  onApplied,
+}) {
   const { settings, update, reload } = useSettings();
   const { en, L } = useT();
   const toast = useToast();
@@ -279,21 +321,24 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
 
   const [step, setStep] = useState(initialStep);
   const [lang, setLang] = useState(settings.language === "en" ? "en" : "es");
+  const [planReview, setPlanReview] = useState(settings.plan_review ?? "high");
+  const [wantNotif, setWantNotif] = useState(settings.notifications?.enabled !== false);
   const [path, setPath] = useState(home(settings.workspace || "~/dev"));
   const [scanning, setScanning] = useState(false);
 
   const [found, setFound] = useState([]);
   const [sel, setSel] = useState({});
   const [analyzers, setAnalyzers] = useState({});
-  const [registering, setRegistering] = useState(false);
   const [registeredProjectIds, setRegisteredProjectIds] = useState([]);
 
   const [agentsCfg, setAgentsCfg] = useState([]);
+  const [detectedAgents, setDetectedAgents] = useState({});
+  const [autoConnectAgents, setAutoConnectAgents] = useState(true);
   const [agentModal, setAgentModal] = useState(null);
   const [hookModal, setHookModal] = useState(null);
   const [modifiedFiles, setModifiedFiles] = useState([]);
   const [autostart, setAutostart] = useState(null);
-  const [autoBusy, setAutoBusy] = useState(false);
+  const [wantAutostart, setWantAutostart] = useState(false);
 
   const [integrations, setIntegrations] = useState([]);
   const [connModal, setConnModal] = useState(null);
@@ -303,12 +348,10 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
   const [selectedPack, setSelectedPack] = useState("neutral");
   const [ruleScope, setRuleScope] = useState("all");
   const [ruleProject, setRuleProject] = useState(projects[0]?.id ?? "");
-  const [applyingRules, setApplyingRules] = useState(false);
-  const [rulesSummary, setRulesSummary] = useState({
-    pack: "",
-    created: 0,
-    skipped: 0,
-  });
+  const [applyPhase, setApplyPhase] = useState("idle"); // idle | applying | done
+  const [applyCurrent, setApplyCurrent] = useState("");
+  const [applyLog, setApplyLog] = useState([]);
+  const [applyError, setApplyError] = useState("");
 
   const stepNames = lang === "en" || en ? STEP_NAMES_EN : STEP_NAMES_ES;
 
@@ -316,26 +359,12 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
     if (step !== 5 || autostart) return;
     api
       .get("/api/system/autostart")
-      .then(setAutostart)
+      .then((res) => {
+        setAutostart(res);
+        setWantAutostart(!!res?.enabled);
+      })
       .catch(() => setAutostart({ supported: false }));
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggleAutostart = async () => {
-    if (!autostart?.supported || autoBusy) return;
-    setAutoBusy(true);
-    try {
-      setAutostart(
-        await api.post("/api/system/autostart", {
-          enabled: !autostart.enabled,
-          confirm: true,
-        }),
-      );
-    } catch (e) {
-      toast(L("No se pudo cambiar", "Could not update"), e.message, true);
-    } finally {
-      setAutoBusy(false);
-    }
-  };
   const { list: analyzerList, labels: apiLabels } = useAnalyzers();
   const analyzerLabels = {
     ...apiLabels,
@@ -357,6 +386,10 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
   useEffect(() => {
     refreshAgents();
     refreshIntegrations();
+    api
+      .get("/api/onboarding/detect-agents")
+      .then((r) => setDetectedAgents(r.detected ?? {}))
+      .catch(() => {});
     api
       .get("/api/onboarding/rule-packs")
       .then((r) => {
@@ -416,38 +449,9 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
     }
   };
 
-  const registerProjects = async () => {
-    setRegistering(true);
-    try {
-      if (chosen.length) {
-        const r = await api.post("/api/onboarding/register", {
-          workspace: path,
-          projects: chosen.map((c) => ({
-            name: c.name,
-            path: c.path,
-            stack: c.stack,
-            analyzer: analyzers[c.path] || "auto",
-          })),
-        });
-        setRegisteredProjectIds((ids) => [
-          ...new Set([...ids, ...r.created.map((project) => project.id)]),
-        ]);
-        toast(
-          L(
-            `${r.created.length} proyecto${r.created.length === 1 ? "" : "s"} registrado${r.created.length === 1 ? "" : "s"}`,
-            `${r.created.length} project${r.created.length === 1 ? "" : "s"} registered`,
-          ),
-          L("colores asignados", "colors assigned"),
-        );
-        api.post("/api/graph/sync", {}).catch(() => {});
-        if (!ruleProject && r.created[0]) setRuleProject(r.created[0].id);
-      }
-      setStep(2);
-    } catch (e) {
-      toast(L("No se pudo registrar", "Could not register"), e.message, true);
-    } finally {
-      setRegistering(false);
-    }
+  const continueFromProjects = () => {
+    if (!ruleProject && chosen[0]) setRuleProject(chosen[0].name);
+    setStep(2);
   };
 
   const testIntegration = async (item) => {
@@ -474,52 +478,239 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
   const packDesc = (p) =>
     en && PACK_EN[p?.id] ? PACK_EN[p.id][1] : (p?.description ?? "");
 
-  const applyRulesAndContinue = async () => {
-    const packObj = packs.find((p) => p.id === selectedPack);
-    if (!selectedPack || selectedPack === "empty") {
-      setRulesSummary({
-        pack: packName(packObj) || L("Empezar vacío", "Start empty"),
-        created: 0,
-        skipped: 0,
-      });
-      setStep(5);
-      return;
-    }
-    setApplyingRules(true);
-    try {
-      const body = {
-        pack: selectedPack,
-        project_id: ruleScope === "project" ? ruleProject || null : null,
-      };
-      const r = await api.post("/api/onboarding/rule-packs/apply", body);
-      setRulesSummary({
-        pack: packName(packObj) || selectedPack,
-        created: r.created.length,
-        skipped: r.skipped.length,
-      });
-      toast(
-        L("Reglas aplicadas", "Rules applied"),
-        L(
-          `${r.created.length} creadas · ${r.skipped.length} ya existían`,
-          `${r.created.length} created · ${r.skipped.length} already existed`,
-        ),
-      );
-      setStep(5);
-    } catch (e) {
-      toast(
-        L("No se pudieron aplicar las reglas", "Could not apply rules"),
-        e.message,
-        true,
-      );
-    } finally {
-      setApplyingRules(false);
-    }
+  const pushStep = (msg) => {
+    setApplyCurrent(msg);
+  };
+  const completeStep = (msg) => {
+    setApplyLog((prev) => [...prev, msg]);
   };
 
-  const finish = async (dest = "dashboard") => {
-    await update({ onboarded: true, language: lang }).catch(() => {});
-    reload();
-    requestClose(() => go(dest));
+  const applyAllConfiguration = async () => {
+    if (applyPhase !== "idle") return;
+    setApplyPhase("applying");
+    setApplyError("");
+    setApplyLog([]);
+    const wait = (ms) => new Promise((r) => setTimeout(r, reduced ? 0 : ms));
+    try {
+      // 1. Preferencias generales (idioma, aprobación de planes, notificaciones, workspace)
+      pushStep(
+        L(
+          "Guardando idioma, tema, notificaciones y flujo de trabajo…",
+          "Saving language, theme, notifications, and workflow preferences…",
+        ),
+      );
+      await update({
+        language: lang,
+        plan_review: planReview,
+        workspace: path,
+        notifications: {
+          ...(settings.notifications ?? {}),
+          enabled: wantNotif,
+        },
+      }).catch(() => {});
+      if (
+        wantNotif &&
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        Notification.permission === "default"
+      ) {
+        try {
+          Notification.requestPermission().catch(() => {});
+        } catch {
+          /* */
+        }
+      }
+      completeStep(
+        L(
+          "Preferencias de idioma, tema y flujo guardadas",
+          "Language, theme, and workflow preferences saved",
+        ),
+      );
+      await wait(240);
+
+      // 2. Registrar proyectos seleccionados
+      let createdProjects = [];
+      if (chosen.length) {
+        pushStep(
+          L(
+            `Registrando ${chosen.length} proyecto${chosen.length === 1 ? "" : "s"} seleccionado${chosen.length === 1 ? "" : "s"}…`,
+            `Registering ${chosen.length} selected project${chosen.length === 1 ? "" : "s"}…`,
+          ),
+        );
+        const reg = await api.post("/api/onboarding/register", {
+          workspace: path,
+          projects: chosen.map((c) => ({
+            name: c.name,
+            path: c.path,
+            stack: c.stack,
+            analyzer: analyzers[c.path] || "auto",
+          })),
+        });
+        createdProjects = reg.created ?? [];
+        setRegisteredProjectIds((ids) => [
+          ...new Set([...ids, ...createdProjects.map((p) => p.id)]),
+        ]);
+        completeStep(
+          L(
+            `${createdProjects.length} proyecto${createdProjects.length === 1 ? "" : "s"} registrado${createdProjects.length === 1 ? "" : "s"}`,
+            `${createdProjects.length} project${createdProjects.length === 1 ? "" : "s"} registered`,
+          ),
+        );
+        await wait(240);
+      }
+
+      // 3. Bootstrap de proyectos nuevos (PROJECT_MAP.md + red de casos de uso + instrucciones/hooks)
+      if (createdProjects.length) {
+        for (const proj of createdProjects) {
+          pushStep(
+            L(
+              `Configurando ${proj.name}: generando PROJECT_MAP.md y sincronizando red de casos de uso…`,
+              `Configuring ${proj.name}: generating PROJECT_MAP.md and syncing use-case network…`,
+            ),
+          );
+          await api
+            .post(`/api/projects/${encodeURIComponent(proj.id)}/bootstrap`, {
+              install_agents: autoConnectAgents,
+            })
+            .catch(() => {});
+        }
+        completeStep(
+          L(
+            "Mapas de código y red de casos de uso sincronizados",
+            "Code maps and use-case network synced",
+          ),
+        );
+        await wait(240);
+      } else if (autoConnectAgents && agentsCfg.length) {
+        // 4. Si no hubo proyectos nuevos pero sí agentes, asegurar instrucciones + hooks globales
+        pushStep(
+          L(
+            "Instalando instrucciones globales y entrega automática en tus agentes…",
+            "Installing global instructions and automatic inbox hooks for your agents…",
+          ),
+        );
+        for (const ag of agentsCfg) {
+          if (!ag.name || ag.delivery === "manual" || ag.delivery === "none")
+            continue;
+          await api
+            .post(
+              `/api/agents/config/${encodeURIComponent(ag.name)}/instructions`,
+              { action: "install", confirm: true },
+            )
+            .catch(() => {});
+          await api
+            .post(`/api/agents/config/${encodeURIComponent(ag.name)}/hook`, {
+              action: "install",
+              confirm: true,
+            })
+            .catch(() => {});
+        }
+        completeStep(
+          L(
+            "Instrucciones globales y hooks de agentes configurados",
+            "Global instructions and agent hooks configured",
+          ),
+        );
+        await wait(240);
+      }
+
+      // 5. Paquete de reglas de partida
+      if (selectedPack && selectedPack !== "empty") {
+        pushStep(
+          L(
+            `Aplicando paquete de reglas «${packName(curPack) || selectedPack}»…`,
+            `Applying starter rules pack “${packName(curPack) || selectedPack}”…`,
+          ),
+        );
+        const targetProjId =
+          ruleScope === "project"
+            ? createdProjects[0]?.id || ruleProject || projects[0]?.id || null
+            : null;
+        await api
+          .post("/api/onboarding/rule-packs/apply", {
+            pack: selectedPack,
+            project_id: targetProjId,
+          })
+          .catch(() => {});
+        completeStep(
+          L(
+            `Reglas «${packName(curPack) || selectedPack}» aplicadas`,
+            `Rules “${packName(curPack) || selectedPack}” applied`,
+          ),
+        );
+        await wait(240);
+      }
+
+      // 6. Arranque automático (si el usuario lo cambió)
+      if (autostart?.supported && wantAutostart !== !!autostart.enabled) {
+        pushStep(
+          L(
+            wantAutostart
+              ? "Activando arranque automático al iniciar sesión…"
+              : "Desactivando arranque automático…",
+            wantAutostart
+              ? "Enabling start at login…"
+              : "Disabling start at login…",
+          ),
+        );
+        await api
+          .post("/api/system/autostart", {
+            enabled: wantAutostart,
+            confirm: true,
+          })
+          .catch(() => {});
+        completeStep(
+          L(
+            wantAutostart
+              ? "Arranque automático activado"
+              : "Arranque automático desactivado",
+            wantAutostart
+              ? "Start at login enabled"
+              : "Start at login disabled",
+          ),
+        );
+        await wait(220);
+      }
+
+      // 7. Marcar onboarding completado
+      await update({ onboarded: true, language: lang }).catch(() => {});
+      reload();
+      setApplyCurrent(
+        L(
+          "Configuración aplicada correctamente",
+          "Configuration applied successfully",
+        ),
+      );
+      setApplyPhase("done");
+
+      const summary = {
+        projectsCount: new Set([
+          ...projects.map((p) => p.id),
+          ...registeredProjectIds,
+          ...createdProjects.map((p) => p.id),
+        ]).size,
+        agentsCount: agentsCfg.length,
+        pack: packName(curPack) || L("Estándares globales", "Global standards"),
+      };
+      timerRef.current = setTimeout(
+        () => {
+          requestClose(() => {
+            go("dashboard");
+            onApplied?.(summary);
+          });
+        },
+        reduced ? 300 : 1250,
+      );
+    } catch (e) {
+      setApplyError(
+        e.message ||
+          L(
+            "Ocurrió un error al aplicar la configuración",
+            "An error occurred while applying configuration",
+          ),
+      );
+      setApplyPhase("idle");
+    }
   };
 
   const skipAll = async () => {
@@ -532,8 +723,145 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
   const totalProjects = new Set([
     ...projects.map((project) => project.id),
     ...registeredProjectIds,
+    ...chosen.map((c) => c.path),
   ]).size;
   const configuredIntegrations = integrations.filter((i) => i.configured);
+
+  if (applyPhase !== "idle") {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={L("Aplicando configuración", "Applying configuration")}
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 75,
+          background: "var(--bg)",
+          display: "grid",
+          placeItems: "center",
+          padding: 24,
+        }}
+      >
+        <div
+          className="glass-strong"
+          style={{
+            width: "100%",
+            maxWidth: 500,
+            borderRadius: 18,
+            padding: "32px 30px",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 18,
+            textAlign: "center",
+          }}
+        >
+          {applyPhase === "done" ? (
+            <div className="ob-success-ring" aria-hidden="true">
+              <svg
+                width="34"
+                height="34"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#2FB67C"
+                strokeWidth="2.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path className="ob-success-check" d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+          ) : (
+            <div
+              style={{
+                width: 60,
+                height: 60,
+                borderRadius: "50%",
+                display: "grid",
+                placeItems: "center",
+                background: "rgba(124,124,240,.14)",
+                border: "1px solid rgba(124,124,240,.35)",
+              }}
+            >
+              <Logo size={32} />
+            </div>
+          )}
+
+          <div>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: 20,
+                fontWeight: 600,
+                letterSpacing: "-.015em",
+                color: applyPhase === "done" ? "#2FB67C" : "var(--fg)",
+              }}
+            >
+              {applyPhase === "done"
+                ? L(
+                    "Configuración aplicada correctamente",
+                    "Configuration applied successfully",
+                  )
+                : L("Aplicando configuración…", "Applying configuration…")}
+            </h2>
+            <p
+              style={{
+                margin: "6px 0 0",
+                fontSize: 13,
+                color: "var(--muted)",
+                lineHeight: 1.5,
+              }}
+            >
+              {applyPhase === "done"
+                ? L(
+                    "Redirigiendo a tu Dashboard…",
+                    "Taking you to your Dashboard…",
+                  )
+                : applyCurrent}
+            </p>
+          </div>
+
+          {applyLog.length > 0 && (
+            <div
+              style={{
+                width: "100%",
+                border: "1px solid var(--line)",
+                borderRadius: 11,
+                background: "var(--bg)",
+                padding: "10px 14px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+                textAlign: "left",
+              }}
+            >
+              {applyLog.map((line, i) => (
+                <div
+                  key={i}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontSize: 12,
+                    color: "var(--fg)",
+                  }}
+                >
+                  <Icon
+                    name="check"
+                    size={13}
+                    stroke={2.5}
+                    style={{ color: "#2FB67C", flex: "none" }}
+                  />
+                  <span>{line}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -716,82 +1044,255 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                 </p>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span style={{ fontWeight: 500, fontSize: 12.5 }}>
-                  {L("Idioma", "Language")}
-                </span>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                    gap: 10,
-                    maxWidth: 520,
-                  }}
-                >
-                  {[
-                    ["es", "Español", "Usar el panel en español"],
-                    ["en", "English", "Use the panel in English"],
-                  ].map(([code, title, sub]) => {
-                    const on = lang === code;
-                    return (
+              <EcoHint
+                title={L("Cómo funciona esta pantalla", "How this step works")}
+                text={L(
+                  "Define el idioma (interfaz, reportes QA e instrucciones que leen tus agentes), el tema visual, cuándo los agentes deben esperar tu aprobación antes de programar y la carpeta raíz donde viven tus proyectos.",
+                  "Sets your language (UI, QA reports, and agent instruction blocks), visual theme, when agents must pause for plan approval before coding, and the root folder where your repositories live.",
+                )}
+              />
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                  gap: 16,
+                }}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <span style={{ fontWeight: 500, fontSize: 12.5 }}>
+                    {L("Idioma", "Language")}
+                  </span>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr",
+                      gap: 8,
+                    }}
+                  >
+                    {[
+                      ["es", "Español", "Interfaz y reportes"],
+                      ["en", "English", "UI and reports"],
+                    ].map(([code, title, sub]) => {
+                      const on = lang === code;
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => pickLang(code)}
+                          role="radio"
+                          aria-checked={on}
+                          style={{
+                            textAlign: "left",
+                            padding: "10px 12px",
+                            borderRadius: 10,
+                            border: `1px solid ${on ? "var(--acc)" : "var(--line)"}`,
+                            background: on
+                              ? "rgba(124,124,240,.08)"
+                              : "var(--bg)",
+                            display: "flex",
+                            alignItems: "flex-start",
+                            gap: 9,
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: 15,
+                              height: 15,
+                              borderRadius: "50%",
+                              border: `2px solid ${on ? "var(--acc)" : "var(--subtle)"}`,
+                              display: "grid",
+                              placeItems: "center",
+                              marginTop: 2,
+                              flex: "none",
+                            }}
+                          >
+                            {on && (
+                              <span
+                                style={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: "50%",
+                                  background: "var(--acc)",
+                                }}
+                              />
+                            )}
+                          </span>
+                          <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                            <span style={{ fontWeight: 600, fontSize: 13 }}>{title}</span>
+                            <span style={{ fontSize: 11.5, color: "var(--muted)" }}>{sub}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <span style={{ fontWeight: 500, fontSize: 12.5 }}>
+                    {L("Tema visual", "Visual theme")}
+                  </span>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr",
+                      gap: 8,
+                    }}
+                  >
+                    {[
+                      ["dark", L("Oscuro", "Dark"), L("Ideal para largas sesiones", "Easy on the eyes")],
+                      ["light", L("Claro", "Light"), L("Alto contraste de día", "High daylight contrast")],
+                    ].map(([mode, title, sub]) => {
+                      const on = theme === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={(e) => onThemeChange?.(mode, e)}
+                          role="radio"
+                          aria-checked={on}
+                          style={{
+                            textAlign: "left",
+                            padding: "10px 12px",
+                            borderRadius: 10,
+                            border: `1px solid ${on ? "var(--acc)" : "var(--line)"}`,
+                            background: on
+                              ? "rgba(124,124,240,.08)"
+                              : "var(--bg)",
+                            display: "flex",
+                            alignItems: "flex-start",
+                            gap: 9,
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: 15,
+                              height: 15,
+                              borderRadius: "50%",
+                              border: `2px solid ${on ? "var(--acc)" : "var(--subtle)"}`,
+                              display: "grid",
+                              placeItems: "center",
+                              marginTop: 2,
+                              flex: "none",
+                            }}
+                          >
+                            {on && (
+                              <span
+                                style={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: "50%",
+                                  background: "var(--acc)",
+                                }}
+                              />
+                            )}
+                          </span>
+                          <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                            <span style={{ fontWeight: 600, fontSize: 13 }}>{title}</span>
+                            <span style={{ fontSize: 11.5, color: "var(--muted)" }}>{sub}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                  gap: 16,
+                }}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                  <span style={{ fontWeight: 500, fontSize: 12.5 }}>
+                    {L("Aprobación de planes por agentes", "Agent plan approval")}
+                  </span>
+                  <div
+                    role="radiogroup"
+                    style={{
+                      display: "flex",
+                      padding: 3,
+                      borderRadius: 8,
+                      background: "var(--elev)",
+                      gap: 2,
+                    }}
+                  >
+                    {[
+                      ["never", L("Nunca", "Never")],
+                      ["high", L("Alta y crítica", "High & urgent")],
+                      ["always", L("Siempre", "Always")],
+                    ].map(([v, lbl]) => (
                       <button
-                        key={code}
+                        key={v}
                         type="button"
-                        onClick={() => pickLang(code)}
                         role="radio"
-                        aria-checked={on}
+                        aria-checked={planReview === v}
+                        className={`seg ${planReview === v ? "on" : ""}`}
+                        onClick={() => setPlanReview(v)}
                         style={{
-                          textAlign: "left",
-                          padding: "12px 14px",
-                          borderRadius: 10,
-                          border: `1px solid ${on ? "var(--acc)" : "var(--line)"}`,
-                          background: on
-                            ? "rgba(124,124,240,.08)"
-                            : "var(--bg)",
-                          display: "flex",
-                          alignItems: "flex-start",
-                          gap: 10,
+                          flex: 1,
+                          padding: "6px 8px",
+                          borderRadius: 6,
+                          fontSize: 12,
+                          color: planReview === v ? "var(--fg)" : "var(--muted)",
                         }}
                       >
-                        <span
-                          style={{
-                            width: 16,
-                            height: 16,
-                            borderRadius: "50%",
-                            border: `2px solid ${on ? "var(--acc)" : "var(--subtle)"}`,
-                            display: "grid",
-                            placeItems: "center",
-                            marginTop: 2,
-                            flex: "none",
-                          }}
-                        >
-                          {on && (
-                            <span
-                              style={{
-                                width: 8,
-                                height: 8,
-                                borderRadius: "50%",
-                                background: "var(--acc)",
-                              }}
-                            />
-                          )}
-                        </span>
-                        <span
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 2,
-                          }}
-                        >
-                          <span style={{ fontWeight: 600 }}>{title}</span>
-                          <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                            {sub}
-                          </span>
-                        </span>
+                        {lbl}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
+                  <span style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.45 }}>
+                    {planReview === "never"
+                      ? L(
+                          "Los agentes implementan directamente tras planificar.",
+                          "Agents implement directly after planning.",
+                        )
+                      : planReview === "always"
+                        ? L(
+                            "Cada tarea nueva espera tu visto bueno antes de escribir código.",
+                            "Every task waits for your go-ahead before writing code.",
+                          )
+                        : L(
+                            "Recomendado: solo las tareas de prioridad alta y crítica piden tu visto bueno.",
+                            "Recommended: only high and urgent priority tasks ask for approval.",
+                          )}
+                  </span>
                 </div>
+
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: 10,
+                    padding: "11px 13px",
+                    borderRadius: 10,
+                    border: "1px solid var(--line)",
+                    background: "var(--bg)",
+                    cursor: "pointer",
+                    alignSelf: "start",
+                    marginTop: 22,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={wantNotif}
+                    onChange={(e) => setWantNotif(e.target.checked)}
+                    style={{ accentColor: "var(--acc)", width: 15, height: 15, marginTop: 2 }}
+                  />
+                  <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    <span style={{ fontWeight: 500, fontSize: 12.5 }}>
+                      {L("Activar notificaciones de agentes", "Enable agent notifications")}
+                    </span>
+                    <span style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.45 }}>
+                      {L(
+                        "Te avisa cuando un agente hace una pregunta, pide aprobar un plan o fallan los tests.",
+                        "Alerts you when an agent asks a question, awaits plan approval, or tests fail.",
+                      )}
+                    </span>
+                  </span>
+                </label>
               </div>
 
               <div
@@ -885,6 +1386,13 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                   )}
                 </p>
               </div>
+              <EcoHint
+                title={L("Para qué sirve registrar proyectos", "Why register projects")}
+                text={L(
+                  "Cada proyecto registrado obtiene su tablero Kanban, mapa de código automático (PROJECT_MAP.md), red de casos de uso y trazabilidad de commits/QA. El analizador indica cómo leer la estructura de tu código.",
+                  "Each registered project gets its own Kanban board, automatic code map (PROJECT_MAP.md), use-case network, and commit/QA traceability. The analyzer tells the orchestrator how to parse your codebase.",
+                )}
+              />
               <div
                 style={{
                   display: "grid",
@@ -1023,6 +1531,39 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                   )}
                 </p>
               </div>
+              <EcoHint
+                title={L("Cómo se conectan los agentes al ecosistema", "How agents connect to the ecosystem")}
+                text={L(
+                  "Cada agente recibe un bloque de instrucciones globales (CLAUDE.md, GEMINI.md, AGENTS.md…) y un hook de buzón automático para que reconozca tus proyectos registrados y reciba mensajes del panel sin ejecutar scripts manuales.",
+                  "Each agent receives a global instruction block (CLAUDE.md, GEMINI.md, AGENTS.md…) and an automatic inbox hook so it recognizes your registered projects and receives dashboard messages with zero manual scripts.",
+                )}
+              />
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 9,
+                  padding: "9px 12px",
+                  borderRadius: 9,
+                  border: "1px solid var(--line)",
+                  background: "var(--bg)",
+                  fontSize: 12.5,
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={autoConnectAgents}
+                  onChange={(e) => setAutoConnectAgents(e.target.checked)}
+                  style={{ accentColor: "var(--acc)", width: 15, height: 15 }}
+                />
+                <span>
+                  {L(
+                    "Instalar automáticamente instrucciones globales y hooks de buzón en mis agentes al aplicar",
+                    "Automatically install global instructions and inbox hooks for my agents when applying",
+                  )}
+                </span>
+              </label>
               <div
                 className="scroll-shadows"
                 style={{
@@ -1039,6 +1580,7 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                   const already = agentsCfg.some(
                     (a) => a.name.toLowerCase() === p.name.toLowerCase(),
                   );
+                  const detected = !!detectedAgents[p.id];
                   return (
                     <button
                       key={p.id}
@@ -1049,7 +1591,7 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                         textAlign: "left",
                         padding: 13,
                         borderRadius: 11,
-                        border: `1px solid ${already ? "#2FB67C" : "var(--line)"}`,
+                        border: `1px solid ${already ? "#2FB67C" : detected ? "rgba(124,124,240,.45)" : "var(--line)"}`,
                         background: "var(--bg)",
                         display: "flex",
                         flexDirection: "column",
@@ -1067,6 +1609,20 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                         <span style={{ fontWeight: 600, flex: 1 }}>
                           {p.name}
                         </span>
+                        {detected && !already && (
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: 9.5,
+                              padding: "1px 6px",
+                              borderRadius: 4,
+                              background: "rgba(124,124,240,.16)",
+                              color: "var(--acc)",
+                            }}
+                          >
+                            {L("Detectado", "Detected")}
+                          </span>
+                        )}
                         {already && (
                           <span
                             className="mono"
@@ -1236,6 +1792,13 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                   )}
                 </p>
               </div>
+              <EcoHint
+                title={L("Función de las integraciones", "Role of integrations")}
+                text={L(
+                  "GitHub y GitLab alimentan la vista de Repositorio (PRs, MRs y pipelines); Basecamp, Jira y Linear permiten publicar reportes mensuales o importar tareas. Todas las credenciales se almacenan en el llavero local.",
+                  "GitHub and GitLab power the Repository view (PRs, MRs, and pipelines); Basecamp, Jira, and Linear let you publish monthly reports or import tasks. All credentials remain in your local keychain.",
+                )}
+              />
               <div
                 className="scroll-shadows"
                 style={{
@@ -1288,6 +1851,13 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                   )}
                 </p>
               </div>
+              <EcoHint
+                title={L("Cómo influyen las reglas en el ecosistema", "How rules guide the ecosystem")}
+                text={L(
+                  "Estas guías se suman a los estándares globales obligatorios (planificación, commits, QA y nomenclatura de artefactos) y son leídas por tus agentes antes de diseñar o escribir código en cada proyecto.",
+                  "These guides complement the mandatory global standards (planning, commits, QA, and artifact naming) and are read by your agents before designing or writing code in any project.",
+                )}
+              />
 
               <div
                 style={{
@@ -1545,15 +2115,43 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
               </span>
               <div style={{ textAlign: "center" }}>
                 <h2 style={{ margin: 0, fontSize: 22, fontWeight: 600 }}>
-                  {L("Todo listo", "All set")}
+                  {L("Resumen de configuración", "Configuration summary")}
                 </h2>
                 <p style={{ margin: "5px 0 0", color: "var(--muted)" }}>
                   {L(
-                    "Esto es lo que configuraste. Puedes cambiarlo cuando quieras en Ajustes.",
-                    "Here is what you configured. You can change any of this in Settings.",
+                    "Revisa tus selecciones antes de aplicarlas. Podrás modificar cualquier opción después en Ajustes.",
+                    "Review your selections before applying them. You can change any option later in Settings.",
                   )}
                 </p>
               </div>
+
+              <div style={{ width: "100%", maxWidth: 640 }}>
+                <EcoHint
+                  title={L("Qué sucederá al aplicar", "What happens when you apply")}
+                  text={L(
+                    "El orquestador guardará tus preferencias, registrará los proyectos elegidos, generará sus mapas de código (PROJECT_MAP.md), sincronizará la red de casos de uso e instalará las instrucciones y hooks de tus agentes automáticamente.",
+                    "The orchestrator will save your preferences, register selected projects, generate their code maps (PROJECT_MAP.md), sync the use-case network, and automatically install instructions and hooks for your agents.",
+                  )}
+                />
+              </div>
+
+              {applyError && (
+                <div
+                  role="alert"
+                  style={{
+                    width: "100%",
+                    maxWidth: 640,
+                    padding: "9px 12px",
+                    borderRadius: 9,
+                    border: "1px solid rgba(240,82,82,.45)",
+                    background: "rgba(240,82,82,.08)",
+                    color: "#F05252",
+                    fontSize: 12.5,
+                  }}
+                >
+                  {applyError}
+                </div>
+              )}
 
               <div
                 style={{
@@ -1567,21 +2165,38 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
               >
                 {[
                   [
-                    L("Idioma", "Language"),
-                    lang === "en" ? "English" : "Español",
+                    L("Idioma y tema", "Language & theme"),
+                    `${lang === "en" ? "English" : "Español"} · ${theme === "light" ? L("Claro", "Light") : L("Oscuro", "Dark")}`,
+                  ],
+                  [
+                    L("Aprobación de planes", "Plan approval"),
+                    planReview === "never"
+                      ? L("Nunca", "Never")
+                      : planReview === "always"
+                        ? L("Siempre", "Always")
+                        : L("Alta y crítica", "High & urgent"),
+                  ],
+                  [
+                    L("Notificaciones", "Notifications"),
+                    wantNotif ? L("Activadas", "Enabled") : L("Desactivadas", "Disabled"),
                   ],
                   [L("Carpeta", "Folder"), path],
                   [
                     L("Proyectos", "Projects"),
-                    L(
-                      `${totalProjects} registrados`,
-                      `${totalProjects} registered`,
-                    ),
+                    chosen.length
+                      ? L(
+                          `${chosen.length} por registrar · ${totalProjects} en total`,
+                          `${chosen.length} to register · ${totalProjects} total`,
+                        )
+                      : L(
+                          `${totalProjects} registrados`,
+                          `${totalProjects} registered`,
+                        ),
                   ],
                   [
                     L("Agentes", "Agents"),
                     agentsCfg.length
-                      ? agentsCfg.map((a) => a.name).join(", ")
+                      ? `${agentsCfg.map((a) => a.name).join(", ")}${autoConnectAgents ? L(" (instrucciones y hooks automáticos)", " (auto instructions & hooks)") : ""}`
                       : L(
                           "ninguno (puedes añadirlos luego)",
                           "none (you can add them later)",
@@ -1594,28 +2209,20 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                       : L("ninguna", "none"),
                   ],
                   [
-                    L("Reglas", "Rules"),
-                    rulesSummary.pack || L("ninguna", "none"),
+                    L("Reglas de partida", "Starter rules"),
+                    selectedPack === "empty"
+                      ? L("Solo estándares globales", "Global standards only")
+                      : packName(curPack) || selectedPack,
                   ],
-                  [
-                    L(
-                      "Agentes con archivos modificados (.orch-bak)",
-                      "Agents with modified config files (.orch-bak)",
-                    ),
-                    modifiedFiles.length
-                      ? modifiedFiles.join(", ")
-                      : L("ninguno", "none"),
-                  ],
-                  [
-                    L(
-                      "Reglas creadas · ya existían",
-                      "Rules created · already existed",
-                    ),
-                    L(
-                      `${rulesSummary.created} creadas · ${rulesSummary.skipped} ya existían`,
-                      `${rulesSummary.created} created · ${rulesSummary.skipped} already existed`,
-                    ),
-                  ],
+                  ...(modifiedFiles.length
+                    ? [[
+                        L(
+                          "Archivos de agentes modificados (.orch-bak)",
+                          "Modified agent config files (.orch-bak)",
+                        ),
+                        modifiedFiles.join(", "),
+                      ]]
+                    : []),
                 ].map(([k, v], i, arr) => (
                   <div
                     key={k}
@@ -1652,14 +2259,13 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                     border: "1px solid var(--line)",
                     borderRadius: 12,
                     background: "var(--bg)",
-                    cursor: autoBusy ? "wait" : "pointer",
+                    cursor: "pointer",
                   }}
                 >
                   <input
                     type="checkbox"
-                    checked={!!autostart.enabled}
-                    disabled={autoBusy}
-                    onChange={toggleAutostart}
+                    checked={wantAutostart}
+                    onChange={(e) => setWantAutostart(e.target.checked)}
                     style={{
                       accentColor: "var(--acc)",
                       width: 15,
@@ -1699,22 +2305,8 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
               >
                 <button
                   type="button"
-                  className="btnp"
-                  onClick={() => finish("dashboard")}
-                  style={{
-                    padding: "9px 18px",
-                    borderRadius: 8,
-                    background: "var(--acc)",
-                    color: "var(--accfg)",
-                    fontWeight: 500,
-                  }}
-                >
-                  {L("Abrir el panel", "Open dashboard")}
-                </button>
-                <button
-                  type="button"
                   className="hv"
-                  onClick={() => finish("agents")}
+                  onClick={() => setStep(4)}
                   style={{
                     padding: "9px 16px",
                     borderRadius: 8,
@@ -1722,7 +2314,21 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                     fontWeight: 500,
                   }}
                 >
-                  {L("Ver cómo trabajan los agentes", "See how agents work")}
+                  {L("Atrás", "Back")}
+                </button>
+                <button
+                  type="button"
+                  className="btnp"
+                  onClick={applyAllConfiguration}
+                  style={{
+                    padding: "9px 22px",
+                    borderRadius: 8,
+                    background: "var(--acc)",
+                    color: "var(--accfg)",
+                    fontWeight: 600,
+                  }}
+                >
+                  {L("Aplicar configuración", "Apply configuration")}
                 </button>
               </div>
             </div>
@@ -1791,8 +2397,7 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                 <button
                   type="button"
                   className="btnp"
-                  disabled={registering}
-                  onClick={registerProjects}
+                  onClick={continueFromProjects}
                   style={{
                     padding: "8px 16px",
                     borderRadius: 8,
@@ -1801,14 +2406,12 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                     fontWeight: 500,
                   }}
                 >
-                  {registering
-                    ? L("Registrando…", "Registering…")
-                    : chosen.length
-                      ? L(
-                          `Registrar ${chosen.length} proyecto${chosen.length === 1 ? "" : "s"}`,
-                          `Register ${chosen.length} project${chosen.length === 1 ? "" : "s"}`,
-                        )
-                      : L("Continuar", "Continue")}
+                  {chosen.length
+                    ? L(
+                        `Continuar (${chosen.length} seleccionado${chosen.length === 1 ? "" : "s"})`,
+                        `Continue (${chosen.length} selected)`,
+                      )
+                    : L("Continuar", "Continue")}
                 </button>
               )}
               {step === 2 && (
@@ -1849,8 +2452,7 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                 <button
                   type="button"
                   className="btnp"
-                  disabled={applyingRules}
-                  onClick={applyRulesAndContinue}
+                  onClick={() => setStep(5)}
                   style={{
                     padding: "8px 16px",
                     borderRadius: 8,
@@ -1859,9 +2461,7 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
                     fontWeight: 500,
                   }}
                 >
-                  {applyingRules
-                    ? L("Aplicando…", "Applying…")
-                    : L("Continuar", "Continue")}
+                  {L("Ver resumen", "Review summary")}
                 </button>
               )}
             </div>

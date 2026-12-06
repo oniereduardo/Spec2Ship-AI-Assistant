@@ -12,6 +12,7 @@ import { Isotype } from "../components/Brand";
 import Icon, { PlayIcon } from "../components/Icons";
 import InfoNote from "../components/InfoNote";
 import ConnectorModal from "../components/ConnectorModal";
+import AddProjectModal from "../components/AddProjectModal";
 import ProjectInfoModal from "../components/ProjectInfoModal";
 import { UpdateCard } from "../components/UpdateManager";
 import { AgentModal, HookPreviewModal } from "../components/AgentModals";
@@ -301,6 +302,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
   );
   const [testingNotif, setTestingNotif] = useState(false);
   const [inspectProject, setInspectProject] = useState(null);
+  const [addProjectOpen, setAddProjectOpen] = useState(false);
   const toggleNotif = async () => {
     if (!notif.enabled && perm !== "granted" && perm !== "unsupported") {
       const r = await Notification.requestPermission();
@@ -760,7 +762,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
             <button
               type="button"
               className="hv"
-              onClick={openOnboarding}
+              onClick={() => setAddProjectOpen(true)}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -872,6 +874,12 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
         <ProjectInfoModal
           project={inspectProject}
           onClose={() => setInspectProject(null)}
+        />
+      )}
+      {addProjectOpen && (
+        <AddProjectModal
+          projects={allProjects}
+          onClose={() => setAddProjectOpen(false)}
         />
       )}
 
@@ -1205,6 +1213,24 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
           </div>
         </Card>
       </div>
+
+      {openOnboarding && (
+        <Card>
+          <CardRow
+            last
+            title={L("Asistente de configuración inicial", "Initial setup wizard")}
+            sub={L(
+              "Revisa idioma, tema, carpeta de proyectos, agentes e instrucciones en un único flujo guiado.",
+              "Review language, theme, projects folder, agents, and instructions in a single guided flow.",
+            )}
+          >
+            <Btn onClick={openOnboarding}>
+              <Icon name="sliders" size={12} />{" "}
+              {L("Abrir asistente", "Open wizard")}
+            </Btn>
+          </CardRow>
+        </Card>
+      )}
     </>
   );
 }
