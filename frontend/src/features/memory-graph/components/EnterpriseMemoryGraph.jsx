@@ -1034,7 +1034,9 @@ export function EnterpriseMemoryGraph({
                   }}
                 >
                   {pObj ? (
-                    <ProjectIcon project={pObj} size={15} circle />
+                    <span style={{ width: 16, height: 16, borderRadius: '50%', overflow: 'hidden', flex: 'none', display: 'grid', placeItems: 'center' }}>
+                      <ProjectIcon project={pObj} size={16} circle />
+                    </span>
                   ) : (
                     <span style={{ width: 7, height: 7, borderRadius: '50%', background: pn.project_color, flex: 'none' }} />
                   )}
