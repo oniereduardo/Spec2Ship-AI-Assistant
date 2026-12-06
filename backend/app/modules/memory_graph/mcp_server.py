@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from app.core.context import current_workspace_id
+from app.core.events import publish
 from app.db.models import normalize_canonical_key
 from app.modules.memory_graph import canonical_resolver, repository
 from app.modules.memory_graph.sync import node_id_project
@@ -95,7 +96,7 @@ def get_ecosystem_neighbors(
 ) -> dict[str, Any]:
     """Devuelve proyectos vecinos aguas arriba/abajo y sus contratos compartidos."""
     ws = workspace_id or current_workspace_id()
-    depth = max(1, min(4, int(depth)))
+    depth = max(1, min(4, depth))
     with repository.session() as conn:
         proj = repository.row(conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone())
         if not proj:
@@ -268,7 +269,7 @@ def inspect_contract(
     for rn in rule_nodes:
         rules.append(f"{rn.get('label')}: {rn.get('description') or ''}".strip(": "))
 
-    return {
+    res = {
         "canonical_key": node.get("canonical_key") or norm_key,
         "node_id": node["id"],
         "workspace_id": ws,
@@ -290,6 +291,8 @@ def inspect_contract(
         "business_rules": rules,
         "breaking_changes": meta.get("breaking_changes") or [],
     }
+    publish("graph.activity", {"action": "inspect_contract", "node_id": node["id"], "canonical_key": res["canonical_key"]})
+    return res
 
 
 def check_integration_compatibility(
@@ -457,7 +460,7 @@ def handle_mcp_jsonrpc(payload: dict[str, Any]) -> dict[str, Any]:
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": str(exc.detail)}],
+                    "content": [{"type": "text", "text": exc.detail}],
                     "isError": True,
                 },
             }

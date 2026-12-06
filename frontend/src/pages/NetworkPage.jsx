@@ -13,6 +13,7 @@ import { ResizeHandle, usePanelWidth } from '@/shared/components/Resizable'
 import { useConfirm } from '@/shared/components/Confirm'
 import { EdgeForm, NodeForm } from '@/features/memory-graph/components/GraphForms'
 import { ContextPreviewModal } from '@/features/memory-graph/components/ContextPreviewModal'
+import { EnterpriseMemoryGraph } from '@/features/memory-graph/components/EnterpriseMemoryGraph'
 import {
   ECOSYSTEM_EDGES,
   EDGE_COLORS,
@@ -111,6 +112,17 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const { lang, en, L } = useT()
   const [form, setForm] = useState(null)
   const [showCtx, setShowCtx] = useState(false)
+  const [ctxProj, setCtxProj] = useState(null)
+  const [mode, setMode] = useState(() => {
+    try { return localStorage.getItem('memory-graph-mode') || 'neural' } catch { return 'neural' }
+  })
+  const toggleMode = useCallback(() => {
+    setMode((m) => {
+      const next = m === 'neural' ? 'radial' : 'neural'
+      try { localStorage.setItem('memory-graph-mode', next) } catch { /* */ }
+      return next
+    })
+  }, [])
   const confirmDel = useConfirm()
   const toast = useToast()
 
@@ -300,6 +312,26 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const MW = 220, f = MW / W, MH = Math.round(H * f)
   const { w: vw, h: vh } = size()
 
+  if (mode === 'neural') {
+    return (
+      <>
+        <EnterpriseMemoryGraph
+          project={project}
+          projects={projects}
+          initialSelected={arg}
+          onSwitchMode={toggleMode}
+          onOpenContext={(pid) => { setCtxProj(pid || project); setShowCtx(true) }}
+          onEditNode={(n) => setForm({ kind: 'node', node: nodeById[n.id] || n })}
+          onConnectNode={(nid) => setForm({ kind: 'edge', source: nid })}
+          onGoTask={(id) => go('tasks', String(id))}
+        />
+        {form?.kind === 'node' && <NodeForm node={form.node} projects={projects} defaultProject={project !== 'all' ? project : undefined} onClose={() => setForm(null)} onSaved={(n) => setSel(n.id)} />}
+        {form?.kind === 'edge' && <EdgeForm source={form.source} edge={form.edge} nodes={nodes} pOf={pOf} onClose={() => setForm(null)} onSaved={(e) => setSel(`e:${e.id}`)} />}
+        {showCtx && <ContextPreviewModal projects={projects} initialProject={ctxProj || project} onClose={() => setShowCtx(false)} onSelectNode={(nid) => setSel(nid)} />}
+      </>
+    )
+  }
+
   return (
     <section ref={netRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onWheel={onWheel}
       className="fill-view" style={{ position: 'relative', minHeight: 0, overflow: 'hidden', cursor: dragging ? 'grabbing' : 'grab', backgroundColor: 'transparent', backgroundImage: 'radial-gradient(var(--line) 1.2px, transparent 1.2px)', backgroundSize: `${24 * view.z}px ${24 * view.z}px`, backgroundPosition: `${view.px}px ${view.py}px`, touchAction: 'none' }}>
@@ -416,6 +448,9 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <button type="button" className="hv" onClick={toggleMode} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid rgba(56,189,248,.45)', background: 'rgba(56,189,248,.1)', color: '#38BDF8', fontSize: 12, fontWeight: 500 }}>
+            <Icon name="network" size={13} stroke={2} />{L('Red neuronal 2D', '2D Neural Graph')}
+          </button>
           <Btn type="button" onClick={sync} loading={syncing} style={{ padding: '6px 10px', background: 'var(--elev)', fontSize: 12 }}>
             <Icon name="refresh" size={13} stroke={2} />{L('Sincronizar módulos', 'Sync modules')}
           </Btn>

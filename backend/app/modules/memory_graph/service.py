@@ -168,4 +168,127 @@ def get_context(
         max_nodes=max_nodes,
         max_tokens=max_tokens,
     )
-    return build_context_from_db(req).model_dump()
+    res = build_context_from_db(req).model_dump()
+    publish("graph.activity", {"action": "context", "project_id": project_id, "node_id": f"project:{project_id}"})
+    return res
+
+
+def get_topology(project_id: Optional[str] = None, workspace_id: Optional[str] = None):
+    """Devuelve { nodes, links, metrics } listo para la vista Red Neuronal (EnterpriseMemoryGraph)."""
+    from app.core.context import current_workspace_id
+
+    ws = workspace_id or current_workspace_id()
+    with session() as conn:
+        proj_rows = rows(conn.execute("SELECT id, name, color, stack FROM projects"))
+        proj_map = {p["id"]: p for p in proj_rows}
+        if project_id:
+            base_nodes = rows(
+                conn.execute(
+                    "SELECT * FROM graph_nodes WHERE workspace_id=? AND project_id=?",
+                    (ws, project_id),
+                )
+            )
+            ids = {n["id"] for n in base_nodes}
+            all_edges = rows(conn.execute("SELECT * FROM graph_edges WHERE workspace_id=?", (ws,)))
+            rel_edges = [e for e in all_edges if e["source"] in ids or e["target"] in ids]
+            extra_ids = ({e["source"] for e in rel_edges} | {e["target"] for e in rel_edges}) - ids
+            if extra_ids:
+                base_nodes += rows(
+                    conn.execute(
+                        f"SELECT * FROM graph_nodes WHERE id IN ({','.join('?' * len(extra_ids))})",
+                        list(extra_ids),
+                    )
+                )
+            raw_nodes = base_nodes
+            raw_edges = rel_edges
+        else:
+            raw_nodes = rows(conn.execute("SELECT * FROM graph_nodes WHERE workspace_id=?", (ws,)))
+            raw_edges = rows(conn.execute("SELECT * FROM graph_edges WHERE workspace_id=?", (ws,)))
+
+    valid_ids = {n["id"] for n in raw_nodes}
+    links = [
+        {
+            "id": e["id"],
+            "source": e["source"],
+            "target": e["target"],
+            "type": e["type"],
+            "relation_label": e.get("relation_label") or "",
+            "description": e.get("description") or "",
+            "props": e.get("props") if isinstance(e.get("props"), dict) else {},
+        }
+        for e in raw_edges
+        if e["source"] in valid_ids and e["target"] in valid_ids
+    ]
+
+    degree: dict[str, int] = {}
+    for lk in links:
+        degree[lk["source"]] = degree.get(lk["source"], 0) + 1
+        degree[lk["target"]] = degree.get(lk["target"], 0) + 1
+
+    by_kind: dict[str, int] = {}
+    cluster_stats: dict[str, dict] = {}
+    nodes = []
+    for n in raw_nodes:
+        kind = "project" if n.get("type") == "project" else (n.get("node_kind") or n.get("type") or "use_case")
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+        pid = n.get("project_id") or ""
+        pinfo = proj_map.get(pid, {})
+        meta = n.get("meta") if isinstance(n.get("meta"), dict) else {}
+        deg = degree.get(n["id"], 0)
+        val = 18 if kind == "project" else (9 if kind in ("contract", "event") and deg >= 2 else 5)
+        nodes.append(
+            {
+                "id": n["id"],
+                "label": n.get("label") or n["id"],
+                "type": n.get("type") or "use_case",
+                "node_kind": kind,
+                "project_id": pid,
+                "project_name": pinfo.get("name") or pid,
+                "project_color": pinfo.get("color") or "#7C7CF0",
+                "canonical_key": n.get("canonical_key") or "",
+                "direction": n.get("direction") or "internal",
+                "status": n.get("status") or "implemented",
+                "env": n.get("env") or "",
+                "branch": n.get("branch") or "",
+                "description": n.get("description") or "",
+                "meta": meta,
+                "degree": deg,
+                "val": val,
+                "breaking_count": len(meta.get("breaking_changes") or []),
+            }
+        )
+        if pid:
+            cs = cluster_stats.setdefault(
+                pid,
+                {
+                    "project_id": pid,
+                    "name": pinfo.get("name") or pid,
+                    "color": pinfo.get("color") or "#7C7CF0",
+                    "nodes": 0,
+                    "contracts": 0,
+                    "connections": 0,
+                },
+            )
+            cs["nodes"] += 1
+            if kind in ("contract", "event", "package"):
+                cs["contracts"] += 1
+            cs["connections"] += deg
+
+    n_count = len(nodes)
+    e_count = len(links)
+    density = round((2.0 * e_count) / (n_count * (n_count - 1)), 4) if n_count > 1 else 0.0
+    top_clusters = sorted(cluster_stats.values(), key=lambda x: (x["connections"], x["nodes"]), reverse=True)[:6]
+
+    return {
+        "workspace_id": ws,
+        "nodes": nodes,
+        "links": links,
+        "metrics": {
+            "total_projects": by_kind.get("project", 0),
+            "total_nodes": n_count,
+            "total_links": e_count,
+            "density": density,
+            "by_kind": by_kind,
+            "top_clusters": top_clusters,
+        },
+    }

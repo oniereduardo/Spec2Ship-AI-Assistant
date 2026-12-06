@@ -107,6 +107,7 @@ def create_app() -> FastAPI:
         analyzers, openapi, templates, panel, notifications, updates,
     ):
         application.include_router(r.router)
+    application.include_router(graph.topology_router)
 
     # Hook condicional Enterprise: en modo "community" nunca se importan ni montan rutas Enterprise.
     if settings.is_enterprise():
