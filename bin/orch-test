@@ -32,7 +32,7 @@ if [[ "$what" == all || "$what" == backend ]]; then
       PG_TEST_DB=""
     fi
   fi
-  (cd "$ROOT/backend" && env -u ORCH_ROOT -u ORCH_DB "${PG_ENV[@]}" .venv/bin/python -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning tests) || status=1
+  (cd "$ROOT/backend" && env -u ORCH_ROOT -u ORCH_DB ${PG_ENV[@]+"${PG_ENV[@]}"} .venv/bin/python -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning tests) || status=1
 fi
 if [[ "$what" == all || "$what" == frontend ]]; then
   echo "▶ frontend (node --test)"

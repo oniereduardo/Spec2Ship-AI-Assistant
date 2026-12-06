@@ -11,10 +11,10 @@ config.json
 *.db
 *.db-wal
 *.db-shm
-logs/
-backups/
-artifacts/
-projects/
+/logs/
+/backups/
+/artifacts/
+/projects/
 
 # Sistema y editores
 .DS_Store
