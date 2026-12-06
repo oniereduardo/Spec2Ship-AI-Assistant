@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { countActiveFilters, filterTasks } from '../src/lib/taskFilters.js'
+import { countActiveFilters, filterTasks } from '../src/features/kanban/utils/taskFilters.js'
 
 const SAMPLE = [
   { id: 1, code: 'NP-001', title: 'Pago biométrico', description: 'Huella y FaceID', agent: 'Claude Code', priority: 'high', tags: ['seguridad', 'ui'], sprint: 'Sprint 12' },

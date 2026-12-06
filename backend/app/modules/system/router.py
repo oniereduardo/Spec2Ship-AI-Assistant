@@ -1,0 +1,80 @@
+"""Qué funciona en este equipo: avisos, credenciales, PDF, git y entrega automática de cada agente."""
+import os
+import platform
+import shutil
+import sys
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from app.core.config import APP_ROOT, ORCH_ROOT, app_version
+from app.modules.agents import instructions
+from app.modules.artifacts.export import find_chrome
+from app.modules.agents.service import DELIVERY_FILES, _auto_delivery, _instructions, configured
+
+router = APIRouter(prefix="/api/system", tags=["system"])
+
+
+def _notifier() -> str | None:
+    system = platform.system()
+    return {"Darwin": "osascript", "Linux": "notify-send", "Windows": "powershell"}.get(system) \
+        if shutil.which({"Darwin": "osascript", "Linux": "notify-send", "Windows": "powershell"}.get(system, "-")) else None
+
+
+def _credentials() -> str | None:
+    system = platform.system()
+    if system == "Darwin" and shutil.which("security"):
+        return "Llavero de macOS"
+    if system == "Linux" and shutil.which("secret-tool"):
+        return "secret-tool (GNOME Keyring / KWallet)"
+    if system == "Windows":
+        return "Administrador de credenciales de Windows"
+    return None
+
+
+@router.get("")
+def system_status():
+    from app.core import secrets
+    notifier, creds, chrome = _notifier(), _credentials(), find_chrome()
+    return {
+        "secrets_store": secrets.store(), "secrets_label": creds if secrets.store() == "keyring" else "config.json (este equipo)",
+        "os": {"Darwin": "macOS", "Linux": "Linux", "Windows": "Windows"}.get(platform.system(), platform.system()),
+        "os_version": platform.release(), "python": sys.version.split()[0],
+        "version": app_version(), "app": str(APP_ROOT), "root": str(ORCH_ROOT),
+        "checks": [
+            {"id": "notifications", "label": "Avisos del sistema", "ok": bool(notifier), "detail": notifier or
+             ("Instala libnotify (notify-send)" if platform.system() == "Linux" else "No disponible")},
+            {"id": "credentials", "label": "Guardado seguro de credenciales", "ok": bool(creds), "detail": creds or
+             "Instala secret-tool para guardar tokens fuera de config.json"},
+            {"id": "pdf", "label": "Exportar a PDF", "ok": bool(chrome), "detail": chrome or "Instala Google Chrome o Chromium"},
+            {"id": "git", "label": "Git", "ok": bool(shutil.which("git")), "detail": shutil.which("git") or "Instala git"},
+            {"id": "node", "label": "Node.js (panel y conectores)", "ok": bool(shutil.which("node")), "detail": shutil.which("node") or "Instala Node.js"},
+        ],
+        "agents": [{"name": a["name"], "delivery": a.get("delivery", "manual"), "installed": _auto_delivery(a["name"]), "instructions": _instructions(a["name"]),
+                    "instructions_file": str(instructions.target(a.get("delivery", "")) or "") or None,
+                    "files": [os.path.expanduser(f) for f in DELIVERY_FILES.get(a.get("delivery", ""), [])]}
+                   for a in configured()],
+    }
+
+
+@router.get("/autostart")
+def get_autostart():
+    from app.modules.system import autostart
+    return autostart.status()
+
+
+class AutostartIn(BaseModel):
+    enabled: bool
+    confirm: bool = False
+
+
+@router.post("/autostart")
+def set_autostart(body: AutostartIn):
+    """Activa o quita el arranque automático al iniciar sesión (escribe un archivo en la carpeta del usuario)."""
+    from app.modules.system import autostart
+    if not body.confirm:
+        raise HTTPException(400, "Cambiar el arranque automático exige confirmación explícita")
+    try:
+        return autostart.enable() if body.enabled else autostart.disable()
+    except ValueError as e:
+        raise HTTPException(400, str(e))

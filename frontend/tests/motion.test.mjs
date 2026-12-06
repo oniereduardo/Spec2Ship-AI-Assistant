@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { easeOutCubic, getReducedMotion, runThemeWave } from '../src/lib/motion.js'
+import { easeOutCubic, getReducedMotion, runThemeWave } from '../src/shared/utils/motion.js'
 
 test('easeOutCubic empieza en 0, termina en 1 y desacelera hacia el final', () => {
   assert.equal(easeOutCubic(0), 0)

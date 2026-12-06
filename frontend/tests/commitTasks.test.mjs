@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { splitCommitSubject } from '../src/lib/commitTasks.js'
+import { splitCommitSubject } from '../src/shared/utils/commitTasks.js'
 
 test('enlaza un código de tarea dentro del asunto del commit', () => {
   const parts = splitCommitSubject('fix(NW-042): corregir inicio', { 'NW-042': 233 })

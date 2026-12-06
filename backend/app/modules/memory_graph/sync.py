@@ -1,0 +1,413 @@
+"""Genera el grafo de conocimiento a partir del código de cada proyecto.
+
+- Nodo `project` por proyecto registrado.
+- Nodo `use_case` por cada módulo del proyecto, según su analizador (projects.analyzer):
+  flutter → lib/features/<m>; js → src/{features,modules}/<m> o src/<m>; python → <paquete>/<m>; manual → ninguno.
+  status: tested (hay tests del módulo) > implemented (tiene código) > planned.
+- Arista `belongs_to` feature → proyecto.
+- Arista `depends_on` feature A → feature B cuando A importa archivos de B.
+Los nodos/aristas creados por el orquestador (origin/source = manual) no se tocan.
+"""
+import json
+import re
+from pathlib import Path
+
+from app.db import now
+
+IMPORT_RE = re.compile(r"""^\s*(?:import|export)\s+['"]([^'"]+)['"]""", re.M)
+SKIP_FEATURES = {"index.dart"}
+
+
+def node_id_project(pid: str) -> str:
+    return f"project:{pid}"
+
+
+def node_id_feature(pid: str, feature: str) -> str:
+    return f"{pid}:feature:{feature}"
+
+
+def _pkg_name(root: Path) -> str | None:
+    pub = root / "pubspec.yaml"
+    if pub.exists():
+        m = re.search(r"^name:\s*(\S+)", pub.read_text(encoding="utf-8"), re.M)
+        return m.group(1) if m else None
+    return None
+
+
+def _feature_of(path: Path, features_dir: Path) -> str | None:
+    try:
+        rel = path.resolve().relative_to(features_dir.resolve())
+    except ValueError:
+        return None
+    return rel.parts[0] if rel.parts else None
+
+
+def _analyze_flutter(root: Path) -> dict:
+    features_dir = root / "lib" / "features"
+    if not features_dir.is_dir():
+        return {"features": {}, "deps": set()}
+    pkg = _pkg_name(root)
+    tests_dir = root / "test"
+    test_files = [p for p in tests_dir.rglob("*_test.dart")] if tests_dir.is_dir() else []
+    features: dict[str, dict] = {}
+    deps: set[tuple[str, str]] = set()
+    for fdir in sorted(p for p in features_dir.iterdir() if p.is_dir() and p.name not in SKIP_FEATURES):
+        dart = [p for p in fdir.rglob("*.dart") if not p.name.endswith((".g.dart", ".freezed.dart"))]
+        layers = sorted({p.relative_to(fdir).parts[0] for p in dart if len(p.relative_to(fdir).parts) > 1}
+                        & {"domain", "data", "presentation", "di"})
+        has_tests = (tests_dir / "features" / fdir.name).is_dir() or any(
+            fdir.name in t.parts or t.name.startswith(fdir.name) for t in test_files)
+        status = "tested" if has_tests and dart else "implemented" if dart else "planned"
+        n_usecases = sum(1 for p in dart if "usecases" in p.parts or "use_cases" in p.parts)
+        n_blocs = sum(1 for p in dart if p.name.endswith(("_bloc.dart", "_cubit.dart")))
+        features[fdir.name] = {"status": status, "layers": layers, "files": len(dart), "path": f"lib/features/{fdir.name}",
+                               "usecases": n_usecases, "blocs": n_blocs, "has_tests": has_tests}
+        for f in dart:
+            try:
+                src = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for imp in IMPORT_RE.findall(src):
+                target = None
+                if pkg and imp.startswith(f"package:{pkg}/features/"):
+                    target = imp[len(f"package:{pkg}/features/"):].split("/")[0]
+                elif not imp.startswith(("package:", "dart:")):
+                    target = _feature_of((f.parent / imp), features_dir)
+                if target and target != fdir.name and (features_dir / target).is_dir():
+                    deps.add((fdir.name, target))
+    return {"features": features, "deps": deps}
+
+
+# ---------------------------------------------------------------- JS / TS
+JS_EXT = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"}
+JS_IMPORT_RE = re.compile(r"""(?:import\s[^'"]*?from\s*|import\s*\(\s*|require\s*\(\s*|export\s[^'"]*?from\s*)['"]([^'"]+)['"]""")
+JS_SKIP = {"node_modules", "assets", "styles", "style", "css", "public", "__tests__", "test", "tests", "types", "dist", "build"}
+TEST_RE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
+
+
+def _modules_base(root: Path, candidates: list[str]) -> Path | None:
+    for c in candidates:
+        d = root / c
+        if d.is_dir() and any(x.is_dir() for x in d.iterdir()):
+            return d
+    return None
+
+
+def _analyze_js(root: Path) -> dict:
+    base = _modules_base(root, ["src/features", "src/modules", "src/app", "app", "src"])
+    if not base:
+        return {"features": {}, "deps": set()}
+    mods = sorted(d for d in base.iterdir() if d.is_dir() and d.name not in JS_SKIP and not d.name.startswith("."))
+    names = {d.name for d in mods}
+    tests_dir = next((root / t for t in ("test", "tests", "__tests__") if (root / t).is_dir()), None)
+    test_names = [str(t) for t in tests_dir.rglob("*") if TEST_RE.search(t.name)] if tests_dir else []
+    features, deps = {}, set()
+    for m in mods:
+        files = [f for f in m.rglob("*") if f.suffix in JS_EXT and "node_modules" not in f.parts]
+        code = [f for f in files if not TEST_RE.search(f.name)]
+        has_tests = len(code) != len(files) or any(f"/{m.name}" in t or f"{m.name}." in t for t in test_names)
+        features[m.name] = {"status": "tested" if has_tests and code else "implemented" if code else "planned",
+                            "layers": [], "files": len(code), "path": m.relative_to(root).as_posix(),
+                            "usecases": 0, "blocs": 0, "has_tests": has_tests}
+        for f in code:
+            try:
+                src = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for imp in JS_IMPORT_RE.findall(src):
+                target = None
+                if imp.startswith("."):
+                    try:
+                        rel = (f.parent / imp).resolve().relative_to(base.resolve())
+                        target = rel.parts[0] if rel.parts else None
+                    except ValueError:
+                        pass
+                elif imp.startswith(("@/", "~/")):
+                    parts = imp[2:].split("/")
+                    target = next((x for x in parts if x in names), None)
+                if target and target != m.name and target in names:
+                    deps.add((m.name, target))
+    return {"features": features, "deps": deps}
+
+
+# ---------------------------------------------------------------- Python
+PY_IMPORT_RE = re.compile(r"^\s*(?:from\s+(\.*[\w.]*)\s+import|import\s+([\w.]+))", re.M)
+PY_SKIP = {"tests", "test", "migrations", "__pycache__", "venv", ".venv", "build", "dist"}
+
+
+def _py_package(root: Path) -> Path | None:
+    for base in (root / "src", root):
+        if base.is_dir():
+            pkgs = [d for d in base.iterdir() if d.is_dir() and (d / "__init__.py").exists() and d.name not in PY_SKIP]
+            if pkgs:
+                return max(pkgs, key=lambda d: sum(1 for _ in d.rglob("*.py")))
+    return None
+
+
+def _analyze_python(root: Path) -> dict:
+    pkg = _py_package(root)
+    if not pkg:
+        return {"features": {}, "deps": set()}
+    mods = sorted(d for d in pkg.iterdir() if d.is_dir() and (d / "__init__.py").exists() and d.name not in PY_SKIP)
+    names = {d.name for d in mods}
+    tests_dir = next((root / t for t in ("tests", "test") if (root / t).is_dir()), None)
+    test_files = [t.name for t in tests_dir.rglob("test_*.py")] if tests_dir else []
+    features, deps = {}, set()
+    for m in mods:
+        code = list(m.rglob("*.py"))
+        has_tests = any(m.name in t for t in test_files) or any("tests" in f.parts for f in code)
+        features[m.name] = {"status": "tested" if has_tests and code else "implemented" if code else "planned",
+                            "layers": [], "files": len(code), "path": m.relative_to(root).as_posix(),
+                            "usecases": 0, "blocs": 0, "has_tests": has_tests}
+        for f in code:
+            try:
+                src = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for frm, imp in PY_IMPORT_RE.findall(src):
+                mod = frm or imp
+                target = None
+                if mod.startswith("."):
+                    dots = len(mod) - len(mod.lstrip("."))
+                    here = f.parent
+                    for _ in range(dots - 1):
+                        here = here.parent
+                    rest = mod.lstrip(".").split(".")[0]
+                    try:
+                        rel = (here / rest).resolve().relative_to(pkg.resolve()) if rest else here.resolve().relative_to(pkg.resolve())
+                        target = rel.parts[0] if rel.parts else None
+                    except ValueError:
+                        pass
+                else:
+                    parts = mod.split(".")
+                    if parts[0] == pkg.name and len(parts) > 1:
+                        target = parts[1]
+                if target and target != m.name and target in names:
+                    deps.add((m.name, target))
+    return {"features": features, "deps": deps}
+
+
+# Analizadores escritos en código (con su prioridad de detección) + declarativos (services/analyzers.py).
+BUILTIN = {
+    "flutter": {"name": "Flutter", "priority": 100, "fn": _analyze_flutter,
+                "detect": lambda r: (r / "pubspec.yaml").exists() and (r / "lib" / "features").is_dir(),
+                "description": "Módulos de lib/features con capas domain/data/presentation y BLoC."},
+    "js": {"name": "JavaScript / TypeScript", "priority": 50, "fn": _analyze_js,
+           "detect": lambda r: (r / "package.json").exists(),
+           "description": "React, Vue, Svelte, Angular, Node… Módulos de src/features, src/modules, src/app o src."},
+    "python": {"name": "Python", "priority": 40, "fn": _analyze_python,
+               "detect": lambda r: any((r / f).exists() for f in ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")),
+               "description": "Subpaquetes del paquete principal."},
+}
+
+
+def registry() -> dict[str, dict]:
+    """Todos los analizadores disponibles: {id: {name, priority, source, description, spec?}}."""
+    from app.modules.projects import analyzers
+    out = {k: {"id": k, "name": v["name"], "priority": v["priority"], "source": "builtin", "description": v["description"]}
+           for k, v in BUILTIN.items()}
+    for k, spec in analyzers.load_all().items():
+        if k in BUILTIN:
+            continue
+        out[k] = {"id": k, "name": spec["name"], "priority": int(spec.get("priority", 50)), "source": spec["_source"],
+                  "description": spec.get("description", ""), "spec": spec}
+    return out
+
+
+def detect_all(root: Path) -> list[str]:
+    """Ids de los analizadores que encajan con el proyecto, de mayor a menor prioridad."""
+    from app.modules.projects import analyzers
+    hits = []
+    for k, a in sorted(registry().items(), key=lambda kv: -kv[1]["priority"]):
+        try:
+            ok = BUILTIN[k]["detect"](root) if k in BUILTIN else analyzers.matches(root, a["spec"])
+        except OSError:
+            ok = False
+        if ok:
+            hits.append(k)
+    return hits
+
+
+# ---------------------------------------------------------------- componentes en subcarpetas
+# Carpetas que no se recorren al buscar componentes (además de las ocultas y DEFAULT_EXCLUDE de los declarativos):
+# pruebas, documentación y ejemplos suelen traer manifiestos que no son el código del proyecto.
+SCAN_SKIP = {"test", "tests", "__tests__", "spec", "fixtures", "testdata", "example", "examples", "samples", "sample",
+             "docs", "doc", "third_party", "external", "Carthage"}
+# Dentro de un proyecto Flutter/Dart, las carpetas de plataforma son el «embedding», no componentes propios.
+PLATFORM_DIRS = {"android", "ios", "macos", "linux", "windows", "web"}
+BUNDLE_SUFFIXES = {".xcodeproj", ".xcworkspace", ".xcassets", ".framework", ".xcframework", ".app", ".bundle", ".lproj"}
+MAX_SCAN_DIRS = 20000
+
+
+def _marker_names() -> set[str]:
+    """Nombres (o globs) del último tramo de los archivos que delatan una tecnología."""
+    names = {"pubspec.yaml", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"}
+    for a in registry().values():
+        for pat in (a.get("spec") or {}).get("detect", []):
+            names.add(str(pat).split("/")[-1])
+    return names
+
+
+def find_components(root: Path) -> list[dict]:
+    """Cada carpeta del proyecto (la raíz incluida) donde encaja algún analizador, en orden de recorrido.
+    [{"path": "." | "backend", "dir": Path, "analyzer": id, "matches": [ids]}]"""
+    from app.modules.projects.analyzers import DEFAULT_EXCLUDE
+    import fnmatch
+    import os
+    if not root.is_dir():
+        return []
+    markers = _marker_names()
+    first_segments = {str(p).split("/")[0] for a in registry().values() for p in (a.get("spec") or {}).get("detect", [])
+                      if "/" in str(p) and "*" not in str(p).split("/")[0]}
+    out, seen = [], 0
+    for cur, dirs, files in os.walk(root):
+        seen += 1
+        if seen > MAX_SCAN_DIRS:
+            break
+        here = Path(cur)
+        has_marker = any(fnmatch.fnmatch(f, m) for f in files for m in markers) or \
+            any(d in first_segments for d in dirs) or any(fnmatch.fnmatch(d, m) for d in dirs for m in markers if "*" in m)
+        hits = detect_all(here) if has_marker else []
+        dart = "dart" in hits or "flutter" in hits
+        # Paquetes de Xcode (.xcodeproj, .xcworkspace…) son archivos para el sistema, no carpetas de código.
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in DEFAULT_EXCLUDE and d not in SCAN_SKIP
+                         and Path(d).suffix not in BUNDLE_SUFFIXES and not (dart and d in PLATFORM_DIRS))
+        if hits:
+            out.append({"path": here.relative_to(root).as_posix(), "dir": here, "analyzer": hits[0], "matches": hits})
+    return out
+
+
+def detect(root: Path) -> str:
+    """Analizador del proyecto: el de la raíz si encaja; si no, el de sus subcarpetas («multi» si hay varios)."""
+    hits = detect_all(root) if root.is_dir() else []
+    if hits:
+        return hits[0]
+    kinds = list(dict.fromkeys(c["analyzer"] for c in find_components(root)))
+    return kinds[0] if len(kinds) == 1 else "multi" if kinds else "manual"
+
+
+def run_analyzer(kind: str, root: Path) -> dict:
+    from app.modules.projects import analyzers
+    if kind in BUILTIN:
+        return BUILTIN[kind]["fn"](root)
+    reg = registry()
+    if kind in reg and "spec" in reg[kind]:
+        return analyzers.analyze(root, reg[kind]["spec"])
+    return {"features": {}, "deps": set()}
+
+
+def source_roots(kind: str, root: Path) -> tuple[list[Path], set[str]]:
+    """Carpetas con el código de un componente y extensiones de su lenguaje (para el mapa del proyecto)."""
+    from app.modules.projects import analyzers
+    if kind == "flutter":
+        return [root / "lib"], {".dart"}
+    if kind == "js":
+        return [root / "src" if (root / "src").is_dir() else root], JS_EXT
+    if kind == "python":
+        pkg = _py_package(root)
+        return [pkg if pkg else root], {".py"}
+    spec = (registry().get(kind) or {}).get("spec")
+    if not spec:
+        return [root], all_code_extensions()
+    _, dirs = analyzers.modules(root, spec)
+    dirs = sorted({d for d in dirs if d.is_dir()}, key=lambda d: len(d.parts))
+    tops = [d for i, d in enumerate(dirs) if not any(x in d.parents for x in dirs[:i])]
+    return tops or [root], set(spec["extensions"])
+
+
+def all_code_extensions() -> set[str]:
+    exts = {".dart", ".py"} | JS_EXT
+    for a in registry().values():
+        exts |= set((a.get("spec") or {}).get("extensions", []))
+    return exts
+
+
+def _prefixed(out: dict, prefix: str) -> dict:
+    """Módulos de un componente en subcarpeta: nombre y ruta llevan la carpeta delante (backend/routers)."""
+    if prefix in ("", "."):
+        return out
+    feats = {f"{prefix}/{n}": {**f, "path": f"{prefix}/{f['path']}"} for n, f in out["features"].items()}
+    deps = {(f"{prefix}/{a}", f"{prefix}/{b}") for a, b in out["deps"]}
+    return {"features": feats, "deps": deps}
+
+
+def components_for(root: Path, analyzer: str = "auto") -> list[dict]:
+    """Componentes que se analizan: los de la raíz y todas sus subcarpetas («auto»). Con un analizador elegido:
+    la raíz si encaja con él (comportamiento de siempre) o, si no, las subcarpetas donde encaja."""
+    if analyzer == "manual" or not root.is_dir():
+        return []
+    comps = find_components(root)
+    if analyzer not in ("auto", "", None, "multi"):
+        own = [{**c, "analyzer": analyzer} for c in comps if analyzer in c["matches"]]
+        return own if own and own[0]["path"] != "." else [{"path": ".", "dir": root, "analyzer": analyzer, "matches": []}]
+    return comps
+
+
+def analyze_project(root: Path, analyzer: str = "auto") -> dict:
+    comps = components_for(root, analyzer or "auto")
+    features, deps, used, covered = {}, set(), [], []
+    for c in comps:  # padres antes que hijos (orden de recorrido)
+        d = c["dir"].resolve()
+        if any(d == x or x in d.parents or d in x.parents for x in covered):
+            continue  # se solapa con módulos de otro componente (android/ y android/app): no se cuenta dos veces
+        raw = run_analyzer(c["analyzer"], c["dir"])
+        covered += [(c["dir"] / f["path"]).resolve() for f in raw["features"].values() if f.get("path")]
+        out = _prefixed(raw, c["path"])
+        for n, f in out["features"].items():
+            features.setdefault(n, f)
+        deps |= out["deps"]
+        used.append(c)
+    comps = used
+    kinds = list(dict.fromkeys(c["analyzer"] for c in comps))
+    kind = kinds[0] if len(kinds) == 1 else "multi" if kinds else "manual"
+    return {"features": features, "deps": deps, "analyzer": kind,
+            "components": [{"path": c["path"], "analyzer": c["analyzer"]} for c in comps]}
+
+
+def sync(conn, projects: list[dict]) -> dict:
+    ts = now()
+    summary = {}
+    for p in projects:
+        pid, root = p["id"], Path(p["path"])
+        pnode = node_id_project(pid)
+        conn.execute(
+            "INSERT INTO graph_nodes(id,type,project_id,label,description,status,tags,meta,source,updated_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,"
+            " description=excluded.description, meta=excluded.meta, updated_at=excluded.updated_at",
+            (pnode, "project", pid, p["name"], p.get("description", ""), "implemented",
+             json.dumps([p.get("stack") or "general"]), json.dumps({"path": p["path"]}), "sync", ts))
+        info = analyze_project(root, p.get("analyzer") or "auto")
+        keep = []
+        for name, f in info["features"].items():
+            nid = node_id_feature(pid, name)
+            keep.append(nid)
+            tags = [*f["layers"], *(["bloc"] if f["blocs"] else []), *(["tests"] if f["has_tests"] else [])]
+            existing = conn.execute("SELECT source FROM graph_nodes WHERE id=?", (nid,)).fetchone()
+            if existing and existing[0] == "manual":
+                continue  # el orquestador lo gestiona a mano
+            conn.execute(
+                "INSERT INTO graph_nodes(id,type,project_id,label,description,status,tags,meta,source,updated_at)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,"
+                " tags=excluded.tags, meta=excluded.meta, updated_at=excluded.updated_at",
+                (nid, "use_case", pid, name.replace("_", " "), f"Módulo {f['path']}", f["status"],
+                 json.dumps(tags), json.dumps({k: f[k] for k in ("files", "usecases", "blocs")} |
+                                              {"path": f["path"]} | f.get("meta", {})), "sync", ts))
+            conn.execute(
+                "INSERT INTO graph_edges(source,target,type,origin,updated_at) VALUES(?,?,?,?,?)"
+                " ON CONFLICT(source,target,type) DO UPDATE SET updated_at=excluded.updated_at",
+                (nid, pnode, "belongs_to", "sync", ts))
+        # Elimina nodos de sync que ya no existen en el código
+        stale = conn.execute("SELECT id FROM graph_nodes WHERE project_id=? AND type='use_case' AND source='sync'",
+                             (pid,)).fetchall()
+        for (nid,) in stale:
+            if nid not in keep:
+                conn.execute("DELETE FROM graph_nodes WHERE id=?", (nid,))
+        conn.execute("DELETE FROM graph_edges WHERE origin='sync' AND type='depends_on' AND source LIKE ?",
+                     (f"{pid}:feature:%",))
+        for a, b in sorted(info["deps"]):
+            conn.execute(
+                "INSERT INTO graph_edges(source,target,type,origin,relation_label,updated_at) VALUES(?,?,?,?,?,?)"
+                " ON CONFLICT(source,target,type) DO NOTHING",
+                (node_id_feature(pid, a), node_id_feature(pid, b), "depends_on", "sync", "import", ts))
+        summary[pid] = {"features": len(info["features"]), "dependencies": len(info["deps"]), "analyzer": info["analyzer"]}
+    return summary

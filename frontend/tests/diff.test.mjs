@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diffLines } from '../src/lib/diff.js'
+import { diffLines } from '../src/shared/utils/diff.js'
 
 test('detecta líneas añadidas en un JSON de hooks', () => {
   const before = '{\n  "theme": "dark"\n}\n'

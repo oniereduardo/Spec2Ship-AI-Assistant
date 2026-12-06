@@ -20,7 +20,7 @@ before(async () => {
     logLevel: 'silent',
     optimizeDeps: { noDiscovery: true },
   })
-  const mod = await vite.ssrLoadModule('/src/views/Tasks.jsx')
+  const mod = await vite.ssrLoadModule('/src/pages/TasksPage.jsx')
   TaskTabBadge = mod.TaskTabBadge
 })
 

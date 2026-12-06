@@ -9,13 +9,37 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 
-from . import events, settings
-from .config import APP_ROOT, CORS_ORIGINS, DB_PATH, ORCH_ROOT, app_version
+from .core import events, settings
+from .core.config import APP_ROOT, CORS_ORIGINS, DB_PATH, ORCH_ROOT, app_version
 from .db import init_db, now
-from .errors_i18n import localize
-from .routers import actions, agents, artifacts, backup, dashboard, docs, graph, mcps, notifications, onboarding, projects, repo, skills, tasks, basecamp, search, trash, system, custom_actions, integrations, analyzers, openapi, templates, panel, updates
-from .routers import settings as settings_router
-from .security import LocalOnlyMiddleware
+from .shared.errors_i18n import localize
+from .modules.actions import custom_router as custom_actions
+from .modules.actions import router as actions
+from .modules.agents import router as agents
+from .modules.artifacts import router as artifacts
+from .modules.dashboard import router as dashboard
+from .modules.dashboard import search_router as search
+from .modules.integrations import basecamp_router as basecamp
+from .modules.integrations import mcps_router as mcps
+from .modules.integrations import openapi_router as openapi
+from .modules.integrations import repo_router as repo
+from .modules.integrations import router as integrations
+from .modules.memory_graph import router as graph
+from .modules.projects import analyzers_router as analyzers
+from .modules.projects import onboarding_router as onboarding
+from .modules.projects import router as projects
+from .modules.rules import docs_router as docs
+from .modules.rules import skills_router as skills
+from .modules.rules import templates_router as templates
+from .modules.system import backup_router as backup
+from .modules.system import notifications_router as notifications
+from .modules.system import panel_router as panel
+from .modules.system import router as system
+from .modules.system import settings_router
+from .modules.system import updates_router as updates
+from .modules.tasks import router as tasks
+from .modules.tasks import trash_router as trash
+from .core.security import LocalOnlyMiddleware
 
 FRONTEND_DIST = APP_ROOT / "frontend" / "dist"
 
@@ -23,15 +47,15 @@ FRONTEND_DIST = APP_ROOT / "frontend" / "dist"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     events.bind_loop(asyncio.get_running_loop())
-    from .services import defaults
+    from .shared import defaults
     defaults.seed()  # instalación nueva: reglas, habilidades y registro MCP iniciales
     init_db()
     trash.purge_expired()
     settings.load()  # crea config.json (600) con token si no existe
-    from .services import secrets
+    from .core import secrets
     secrets.migrate()  # tokens de config.json → llavero del sistema
     backup.maybe_daily_backup()
-    from .services import updater
+    from .modules.system import updater
     updater.schedule_startup_check()
     yield
 
