@@ -544,6 +544,34 @@ const AGENTS = ['Claude Code', 'Antigravity', 'OpenCode']
 // Ancho mínimo del detalle: por debajo, las pestañas (Plan, Archivos, Commits…) no caben en una línea.
 const DRAWER_MIN_WIDTH = 600
 
+export function TaskTabBadge({ tabKey, value }) {
+  if (value === '' || value == null) return null
+  if (tabKey === 'chat') {
+    return (
+      <span
+        className="mono tnum"
+        style={{
+          minWidth: 17,
+          height: 17,
+          padding: '0 4.5px',
+          borderRadius: 999,
+          background: '#F05252',
+          color: '#FFFFFF',
+          fontSize: 10,
+          fontWeight: 700,
+          lineHeight: 1,
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {value}
+      </span>
+    )
+  }
+  return <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{value}</span>
+}
+
 function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList = AGENTS, onOpenTask, onClose, onEdit, go }) {
   const { lang, en, L } = useT()
   const [tab, setTab] = useState(initialTab || 'plan')
@@ -586,7 +614,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
     ['files', L('Archivos', 'Files'), files.length],
     ['commits', 'Commits', commitsData ? (commitsData.commits?.length ?? 0) : ''],
     ['tests', 'Tests', t?.tests.length ?? ''],
-    ['chat', L('Conversación', 'Chat'), unread ? L(`${unread} nuevo${unread > 1 ? 's' : ''}`, `${unread} new`) : ''],
+    ['chat', L('Conversación', 'Chat'), unread ? (unread > 99 ? '99+' : unread) : ''],
     ['activity', L('Actividad', 'Activity'), t?.logs.length ?? ''],
   ]
 
@@ -650,8 +678,9 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           )}
           <div style={{ display: 'flex', gap: 2, marginTop: 6, flexWrap: 'nowrap', overflowX: 'auto', scrollbarWidth: 'none' }} role="tablist">
             {tabs.map(([k, label, n]) => (
-              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} style={{ flex: 'none', whiteSpace: 'nowrap', padding: '9px 11px', borderBottom: `2px solid ${tab === k ? 'var(--acc)' : 'transparent'}`, color: tab === k ? 'var(--fg)' : 'var(--muted)', fontWeight: 500 }}>
-                {label} <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{n}</span>
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} style={{ flex: 'none', display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', padding: '9px 11px', borderBottom: `2px solid ${tab === k ? 'var(--acc)' : 'transparent'}`, color: tab === k ? 'var(--fg)' : 'var(--muted)', fontWeight: 500 }}>
+                <span>{label}</span>
+                <TaskTabBadge tabKey={k} value={n} />
               </button>
             ))}
           </div>
