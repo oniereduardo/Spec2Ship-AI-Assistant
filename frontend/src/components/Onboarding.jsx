@@ -286,7 +286,7 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
   const [sel, setSel] = useState({});
   const [analyzers, setAnalyzers] = useState({});
   const [registering, setRegistering] = useState(false);
-  const [registeredCount, setRegisteredCount] = useState(0);
+  const [registeredProjectIds, setRegisteredProjectIds] = useState([]);
 
   const [agentsCfg, setAgentsCfg] = useState([]);
   const [agentModal, setAgentModal] = useState(null);
@@ -429,7 +429,9 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
             analyzer: analyzers[c.path] || "auto",
           })),
         });
-        setRegisteredCount((n) => n + r.created.length);
+        setRegisteredProjectIds((ids) => [
+          ...new Set([...ids, ...r.created.map((project) => project.id)]),
+        ]);
         toast(
           L(
             `${r.created.length} proyecto${r.created.length === 1 ? "" : "s"} registrado${r.created.length === 1 ? "" : "s"}`,
@@ -527,7 +529,10 @@ export default function Onboarding({ onClose, projects, go, initialStep = 0 }) {
 
   const curPack = packs.find((p) => p.id === selectedPack);
   const previewFile = curPack?.files?.[0];
-  const totalProjects = projects.length + registeredCount;
+  const totalProjects = new Set([
+    ...projects.map((project) => project.id),
+    ...registeredProjectIds,
+  ]).size;
   const configuredIntegrations = integrations.filter((i) => i.configured);
 
   return (
