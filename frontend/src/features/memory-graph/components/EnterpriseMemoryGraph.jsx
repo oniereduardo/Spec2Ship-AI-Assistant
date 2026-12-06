@@ -523,22 +523,31 @@ export function EnterpriseMemoryGraph({
       ctx.fill()
     }
 
-    // Etiqueta pill oscura legible al enfocar o acercar
+    // Etiqueta pill oscura: escala inversamente al zoom para reducirse al acercar y evitar solapamientos.
     const showLabel = isProj || isSel || isHov || node.shared || (focusSets && inD1 && globalScale >= 0.85) || globalScale >= 1.75
     if (showLabel) {
-      const fontSize = Math.max(8.5, Math.min(12.5, (isProj ? 11.5 : 9.8) / Math.pow(globalScale, 0.35)))
+      const effScale = Math.max(0.75, globalScale)
+      const screenPx = isProj
+        ? Math.max(9, Math.min(12, 11.8 / Math.pow(Math.max(1, globalScale), 0.18)))
+        : Math.max(7.8, Math.min(10.5, 10.4 / Math.pow(Math.max(1, globalScale), 0.24)))
+      const fontSize = screenPx / effScale
+      const padX = 5.5 / effScale
+      const padY = 2.4 / effScale
+      const gap = 4.5 / effScale
+
       ctx.font = `${isProj || isSel ? '600 ' : '500 '}${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`
-      const text = node.label.length > 32 ? `${node.label.slice(0, 30)}…` : node.label
+      const maxChars = isProj || isSel || isHov ? 30 : 22
+      const text = node.label.length > maxChars ? `${node.label.slice(0, maxChars - 2)}…` : node.label
       const tw = ctx.measureText(text).width
-      const pw = tw + 12
-      const ph = fontSize + 6
+      const pw = tw + padX * 2
+      const ph = fontSize + padY * 2
       const px = x - pw / 2
-      const py = y + r + 5
+      const py = y + r + gap
 
       drawRoundedRect(ctx, px, py, pw, ph, ph / 2)
       ctx.fillStyle = isSel || isHov ? 'rgba(13, 18, 30, 0.96)' : 'rgba(9, 11, 16, 0.84)'
       ctx.fill()
-      ctx.lineWidth = isSel || isHov ? 1.15 : 0.75
+      ctx.lineWidth = (isSel || isHov ? 1.15 : 0.75) / effScale
       ctx.strokeStyle = isSel || isHov ? color : 'rgba(148, 163, 184, 0.24)'
       ctx.stroke()
 
