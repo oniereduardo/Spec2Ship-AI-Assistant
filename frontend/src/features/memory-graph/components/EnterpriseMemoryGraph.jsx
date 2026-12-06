@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api } from '@/core/api'
+import { api, baseUrl } from '@/core/api'
 import { useData, useLive, useToast } from '@/core/live'
 import { useSettings } from '@/core/settings'
 import { useT } from '@/core/i18n'
 import Icon from '@/shared/components/Icons'
 import { Btn } from '@/shared/components/Form'
+import { ProjectIcon } from '@/shared/components/Shared'
 import {
   ECOSYSTEM_EDGES,
   EDGE_COLORS,
@@ -67,6 +68,39 @@ function hashSeed(id) {
 
 function linkEndId(end) {
   return typeof end === 'object' && end !== null ? end.id : end
+}
+
+const SPEC2SHIP_ISOTYPE_URI =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32">' +
+      '<defs><linearGradient id="g" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0" stop-color="#9393F8"/><stop offset="1" stop-color="#5656D3"/></linearGradient></defs>' +
+      '<rect width="32" height="32" rx="16" fill="url(#g)"/>' +
+      '<path d="M7.4 18.2L4.6 13.2M7.4 18.2L4.6 23.2M24.6 18.2L27.4 13.2M24.6 18.2L27.4 23.2M16 9.6V6.4" stroke="#fff" stroke-width="1.4" stroke-linecap="round" opacity=".85"/>' +
+      '<circle cx="4.6" cy="13.2" r="1.5" fill="#fff"/><circle cx="4.6" cy="23.2" r="1.5" fill="#fff"/>' +
+      '<circle cx="27.4" cy="13.2" r="1.5" fill="#fff"/><circle cx="27.4" cy="23.2" r="1.5" fill="#fff"/>' +
+      '<circle cx="16" cy="5.6" r="1.8" fill="#fff"/>' +
+      '<rect x="8.6" y="10" width="14.8" height="16" rx="4.4" fill="#fff"/>' +
+      '<rect x="12" y="15.2" width="2.5" height="4.2" rx="1.25" fill="url(#g)"/>' +
+      '<rect x="17.5" y="15.2" width="2.5" height="4.2" rx="1.25" fill="url(#g)"/>' +
+      '<circle cx="7.4" cy="18.2" r="1.9" fill="#fff"/><circle cx="24.6" cy="18.2" r="1.9" fill="#fff"/>' +
+      '</svg>',
+  )
+
+function drawCoverImageInCircle(ctx, img, cx, cy, radius) {
+  const iw = img.naturalWidth || img.width || 1
+  const ih = img.naturalHeight || img.height || 1
+  const diameter = radius * 2
+  const scale = Math.max(diameter / iw, diameter / ih)
+  const dw = iw * scale
+  const dh = ih * scale
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2)
+  ctx.clip()
+  ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh)
+  ctx.restore()
 }
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
@@ -132,6 +166,39 @@ export function EnterpriseMemoryGraph({
   const didAutoFitRef = useRef(false)
   const lastBgClickRef = useRef(0)
   const focusCacheRef = useRef({ key: null, sets: null })
+  const iconImagesRef = useRef(new Map())
+
+  const projectById = useMemo(
+    () => Object.fromEntries((projects ?? []).map((p) => [p.id, p])),
+    [projects],
+  )
+
+  // Precarga en caché las imágenes/isotipos de los proyectos para dibujarlas dentro de cada nodo principal.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof Image === 'undefined') return
+    const cache = iconImagesRef.current
+    ;(projects ?? []).forEach((p) => {
+      const ver = p.icon_version ? `?v=${encodeURIComponent(p.icon_version)}` : ''
+      const src = p.has_icon
+        ? `${baseUrl()}/api/projects/${encodeURIComponent(p.id)}/icon${ver}`
+        : p.id === 'spec2ship'
+          ? SPEC2SHIP_ISOTYPE_URI
+          : null
+      if (!src) {
+        cache.delete(p.id)
+        return
+      }
+      const prev = cache.get(p.id)
+      if (prev && prev.src === src) return
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      const entry = { src, img, ready: false, failed: false }
+      img.onload = () => { entry.ready = true }
+      img.onerror = () => { entry.failed = true }
+      img.src = src
+      cache.set(p.id, entry)
+    })
+  }, [projects])
 
   // Carga perezosa client-only de react-force-graph-2d + d3-force (segura para SSR y bundle < 500 KB).
   useEffect(() => {
@@ -274,7 +341,7 @@ export function EnterpriseMemoryGraph({
           return 95
         })
       }
-      fg.d3Force('collide', d3.forceCollide((n) => (n.node_kind === 'project' ? 32 : 13)))
+      fg.d3Force('collide', d3.forceCollide((n) => (n.node_kind === 'project' ? 38 : 13)))
       fg.d3ReheatSimulation()
     } catch { /* */ }
   }, [ForceGraph2D, graphData])
@@ -370,8 +437,8 @@ export function EnterpriseMemoryGraph({
 
     const color = nodeColorOf(node)
     const rgb = hexToRgb(color)
-    const baseR = isProj ? 13.5 : node.shared ? 6.8 : kind === 'contract' ? 4.4 : 5.2
-    const r = isSel || isHov ? baseR * 1.18 : baseR
+    const baseR = isProj ? 17 : node.shared ? 6.8 : kind === 'contract' ? 4.4 : 5.2
+    const r = isSel || isHov ? baseR * 1.15 : baseR
 
     ctx.save()
     ctx.globalAlpha = alpha
@@ -404,14 +471,46 @@ export function EnterpriseMemoryGraph({
       ctx.stroke()
     }
 
-    // Núcleo
+    // Núcleo (para proyectos: imagen/isotipo recortado en círculo con aro luminoso)
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
-    ctx.fillStyle = isProj ? color : '#0c1019'
+    ctx.fillStyle = '#0c1019'
     ctx.fill()
-    ctx.lineWidth = isProj ? 2 : 1.9
-    ctx.strokeStyle = isSel ? '#FFFFFF' : color
-    ctx.stroke()
+
+    if (isProj) {
+      const iconEntry = iconImagesRef.current.get(node.project_id)
+      if (iconEntry?.ready && !iconEntry.failed) {
+        drawCoverImageInCircle(ctx, iconEntry.img, x, y, Math.max(2, r - 1.2))
+      } else {
+        // Fallback elegante: fondo translúcido del color del proyecto + iniciales
+        ctx.beginPath()
+        ctx.arc(x, y, Math.max(2, r - 1.2), 0, Math.PI * 2)
+        ctx.fillStyle = `rgba(${rgb}, 0.28)`
+        ctx.fill()
+        const initials = (node.label || node.project_id || '?')
+          .replace(/[^a-zA-Z0-9\s]/g, ' ')
+          .trim()
+          .split(/\s+/)
+          .map((w) => w[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase()
+        ctx.font = `700 ${Math.round(r * 0.72)}px ui-sans-serif, system-ui, sans-serif`
+        ctx.fillStyle = '#FFFFFF'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(initials, x, y + 0.5)
+      }
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.lineWidth = isSel ? 2.6 : 2.1
+      ctx.strokeStyle = isSel ? '#FFFFFF' : color
+      ctx.stroke()
+    } else {
+      ctx.lineWidth = 1.9
+      ctx.strokeStyle = isSel ? '#FFFFFF' : color
+      ctx.stroke()
+    }
 
     if (node.breaking_count > 0) {
       ctx.beginPath()
@@ -655,7 +754,7 @@ export function EnterpriseMemoryGraph({
           nodeVal={(n) => n.val || 6}
           nodeCanvasObject={drawNode}
           nodePointerAreaPaint={(node, color, ctx) => {
-            const r = node.node_kind === 'project' ? 22 : 12
+            const r = node.node_kind === 'project' ? 26 : 12
             ctx.fillStyle = color
             ctx.beginPath()
             ctx.arc(node.x, node.y, r, 0, Math.PI * 2)
@@ -885,20 +984,25 @@ export function EnterpriseMemoryGraph({
         >
           {activeProjectNodes.map((pn) => {
             const active = selectedId === pn.id
+            const pObj = projectById[pn.project_id]
             return (
               <button
                 key={pn.id}
                 type="button"
                 onClick={() => flyToNode(pn, true)}
                 style={{
-                  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999,
+                  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px 4px 6px', borderRadius: 999,
                   whiteSpace: 'nowrap', fontSize: 11.5,
                   border: `1px solid ${active ? pn.project_color : 'rgba(148,163,184,0.16)'}`,
                   background: active ? `${pn.project_color}26` : 'rgba(9,11,16,0.5)',
                   color: active ? '#FFFFFF' : '#CBD5E1',
                 }}
               >
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: pn.project_color }} />
+                {pObj ? (
+                  <ProjectIcon project={pObj} size={17} circle />
+                ) : (
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: pn.project_color }} />
+                )}
                 {pn.label}
               </button>
             )
