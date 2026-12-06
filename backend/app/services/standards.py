@@ -425,6 +425,7 @@ def render_qa_report_markdown(
     commits: list[dict] | None = None,
     auto_findings: list[dict[str, Any]] | None = None,
     discovered_screenshots: list[str] | None = None,
+    media_root: Path | None = None,
 ) -> str:
     """Renderiza el reporte QA siguiendo estrictamente las 5 secciones y tablas de GLOBAL_QA_REPORT_STANDARD."""
     qa = qa or {}
@@ -504,6 +505,10 @@ def render_qa_report_markdown(
             p = p[2:]
         if not p or not _is_image_ref(p) or p in seen_shots:
             return
+        if media_root is not None and not re.match(r"^(?:https?:|data:|/)", p):
+            rel = p[len("media/"):] if p.startswith("media/") else p
+            if not (media_root / rel).is_file():
+                return
         seen_shots.add(p)
         shots.append((p, _caption_for_shot(p, label)))
 

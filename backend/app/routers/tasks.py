@@ -641,7 +641,7 @@ def _discover_task_media(project_id: str, code: str | None, task_id: int) -> lis
 
 
 def _qa_artifact(conn, t: dict, agent: str) -> None:
-    from .artifacts import upsert
+    from .artifacts import media_dir, upsert
     runs = rows(conn.execute(
         "SELECT * FROM test_runs WHERE task_id=? OR task_id IN (SELECT id FROM tasks WHERE parent_id=?) ORDER BY created_at DESC",
         (t["id"], t["id"])))
@@ -660,7 +660,8 @@ def _qa_artifact(conn, t: dict, agent: str) -> None:
         pass
     discovered = _discover_task_media(t["project_id"], t.get("code"), t["id"])
     body_md = standards.render_qa_report_markdown(
-        t, qa, runs, commits=commits, auto_findings=auto_findings, discovered_screenshots=discovered
+        t, qa, runs, commits=commits, auto_findings=auto_findings,
+        discovered_screenshots=discovered, media_root=media_dir(t["project_id"]),
     )
     author = (qa or {}).get("agent") or (runs[0]["agent"] if runs else "") or agent or ""
     upsert(t["project_id"], _art_name("qa", t), f"Reporte QA · {t['title']}", "qa", body_md,
