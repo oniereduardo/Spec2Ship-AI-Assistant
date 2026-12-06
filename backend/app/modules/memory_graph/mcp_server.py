@@ -76,6 +76,18 @@ def _pid_from_node(node_id: str) -> str | None:
     return node_id[8:] if node_id.startswith("project:") else None
 
 
+def _project_ids(edges: list[dict[str, Any]], edge_type: str) -> list[str]:
+    """Proyectos origen de las aristas del tipo indicado, sin duplicados y ordenados."""
+    pids: set[str] = set()
+    for edge in edges:
+        if edge["type"] != edge_type:
+            continue
+        pid = _pid_from_node(edge["source"])
+        if pid:
+            pids.add(pid)
+    return sorted(pids)
+
+
 def get_ecosystem_neighbors(
     project_id: str,
     depth: int = 2,
@@ -249,8 +261,8 @@ def inspect_contract(
         raise HTTPException(404, f"Contrato '{canonical_key}' no encontrado en el entorno '{env}'")
 
     meta = node.get("meta") if isinstance(node.get("meta"), dict) else {}
-    providers = sorted({_pid_from_node(e["source"]) for e in edges if e["type"] == "EXPOSES" and _pid_from_node(e["source"])})
-    consumers = sorted({_pid_from_node(e["source"]) for e in edges if e["type"] == "CONSUMES" and _pid_from_node(e["source"])})
+    providers = _project_ids(edges, "EXPOSES")
+    consumers = _project_ids(edges, "CONSUMES")
 
     rules = list(meta.get("business_rules") or [])
     for rn in rule_nodes:
