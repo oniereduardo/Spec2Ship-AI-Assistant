@@ -979,9 +979,9 @@ export function EnterpriseMemoryGraph({
             style={{
               position: 'absolute',
               left: 14,
-              top: 74,
+              top: '50%',
               width: 156,
-              maxHeight: 'calc(100% - 144px)',
+              maxHeight: 'calc(100% - 210px)',
               display: 'flex',
               flexDirection: 'column',
               gap: 3,
@@ -995,7 +995,7 @@ export function EnterpriseMemoryGraph({
               zIndex: 4,
               cursor: 'default',
               overflowY: 'auto',
-              transform: dockOpen ? 'translateX(0)' : 'translateX(calc(-100% - 22px))',
+              transform: dockOpen ? 'translate(0, -50%)' : 'translate(calc(-100% - 22px), -50%)',
               opacity: dockOpen ? 1 : 0,
               pointerEvents: dockOpen ? 'auto' : 'none',
               transition: 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 210ms ease',
@@ -1057,7 +1057,7 @@ export function EnterpriseMemoryGraph({
             style={{
               position: 'absolute',
               left: 0,
-              top: 78,
+              top: '50%',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 4,
@@ -1072,7 +1072,7 @@ export function EnterpriseMemoryGraph({
               fontSize: 11,
               boxShadow: '0 6px 18px rgba(0,0,0,0.35)',
               zIndex: 4,
-              transform: dockOpen ? 'translateX(-110%)' : 'translateX(0)',
+              transform: dockOpen ? 'translate(-110%, -50%)' : 'translate(0, -50%)',
               opacity: dockOpen ? 0 : 1,
               pointerEvents: dockOpen ? 'none' : 'auto',
               transition: 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease',
@@ -1181,8 +1181,8 @@ export function EnterpriseMemoryGraph({
 
                 <div style={{ fontSize: 11.5, color: '#94A3B8', lineHeight: 1.5, padding: '9px 10px', borderRadius: 8, background: 'rgba(56,189,248,0.06)', border: '1px solid rgba(56,189,248,0.16)' }}>
                   {L(
-                    'Haz clic en cualquier nodo o proyecto del dock inferior para acercar la cámara. Pulsa Esc o doble clic en el fondo para volver a la vista completa.',
-                    'Click any node or project in the bottom dock to zoom in. Press Esc or double-click the background to return to the overview.',
+                    'Haz clic en cualquier nodo o proyecto del dock izquierdo para acercar la cámara. Pulsa Esc o doble clic en el fondo para volver a la vista completa.',
+                    'Click any node or project in the left dock to zoom in. Press Esc or double-click the background to return to the overview.',
                   )}
                 </div>
               </>
