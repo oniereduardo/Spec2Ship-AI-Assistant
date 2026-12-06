@@ -549,7 +549,7 @@ export function Shell() {
             onClick={(e) => e.stopPropagation()}
             style={{ width: '100%', maxWidth: 460, borderRadius: 16, padding: '26px 26px 22px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, textAlign: 'center' }}
           >
-            <Logo size={40} />
+            <Isotype size={40} />
             <div>
               <h2 style={{ margin: 0, fontSize: 20, fontWeight: 600, letterSpacing: '-.015em' }}>
                 {L('¡Te damos la bienvenida a Spec2Ship!', 'Welcome to Spec2Ship!')}
