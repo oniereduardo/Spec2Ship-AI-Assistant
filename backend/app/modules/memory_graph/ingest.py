@@ -25,7 +25,11 @@ JS_FETCH_RE = re.compile(
     r"""\bfetch\(\s*['"`](/api/[^'"`?${}\s]+)['"`]""",
     re.IGNORECASE,
 )
-SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".pytest_cache"}
+SKIP_DIRS = {
+    ".git", "node_modules", ".venv", "venv", "dist", "build",
+    "__pycache__", ".pytest_cache", "tests", "test", "__tests__", "fixtures",
+}
+_FASTAPI_RECEIVERS = {"router", "app", "application", "api_router"}
 
 
 class ContractDTO(BaseModel):
@@ -132,6 +136,9 @@ def extract_ast_contracts(repo_path: Path) -> list[ContractDTO]:
         if any(part in SKIP_DIRS for part in path.parts) or not path.is_file():
             continue
         suf = path.suffix.lower()
+        name_l = path.name.lower()
+        if name_l.startswith("test_") or ".test." in name_l or ".spec." in name_l:
+            continue
         rel = path.relative_to(root).as_posix()
         if suf == ".py":
             try:
@@ -150,6 +157,9 @@ def extract_ast_contracts(repo_path: Path) -> list[ContractDTO]:
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                     attr = node.func.attr.lower()
+                    recv = node.func.value.id.lower() if isinstance(node.func.value, ast.Name) else ""
+                    if recv not in _FASTAPI_RECEIVERS:
+                        continue
                     if attr in HTTP_METHODS and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                         raw_route = node.args[0].value
                         if raw_route.startswith("/api/") or prefix.startswith("/api"):
@@ -194,6 +204,7 @@ def ingest_contracts(body: IngestIn) -> dict[str, Any]:
 
         nodes_upserted = 0
         edges_upserted = 0
+        live_edges: set[tuple[str, str]] = set()
         for c in contracts:
             # Resolver si ya existe un nodo con la misma canonical_key en este workspace (cross-project!)
             existing = repository.row(
@@ -221,7 +232,25 @@ def ingest_contracts(body: IngestIn) -> dict[str, Any]:
                 "ON CONFLICT(workspace_id,source,target,type) DO UPDATE SET updated_at=excluded.updated_at",
                 (ws, pnode, nid, c.edge_type, c.label, json.dumps({"env": body.env, "branch": body.branch}), ts),
             )
+            live_edges.add((nid, c.edge_type))
             edges_upserted += 1
+
+        if body.scan_repo and not body.openapi_spec:
+            old_edges = repository.rows(
+                conn.execute(
+                    "SELECT id, target, type FROM graph_edges WHERE workspace_id=? AND source=? AND origin='sync' AND type IN ('EXPOSES','CONSUMES')",
+                    (ws, pnode),
+                )
+            )
+            stale_ids = [e["id"] for e in old_edges if (e["target"], e["type"]) not in live_edges]
+            for eid in stale_ids:
+                conn.execute("DELETE FROM graph_edges WHERE id=?", (eid,))
+            if stale_ids:
+                conn.execute(
+                    "DELETE FROM graph_nodes WHERE workspace_id=? AND source='sync' AND node_kind='contract' "
+                    "AND NOT EXISTS (SELECT 1 FROM graph_edges WHERE source=graph_nodes.id OR target=graph_nodes.id)",
+                    (ws,),
+                )
 
     publish("graph.updated", {"project_id": body.project_id, "ingested": len(contracts)})
     return {

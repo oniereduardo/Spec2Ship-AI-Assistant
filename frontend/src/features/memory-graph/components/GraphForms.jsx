@@ -27,7 +27,7 @@ export function NodeForm({ node, projects, defaultProject, onClose, onSaved }) {
     } catch (e2) { toast(L('No se pudo guardar', 'Could not save'), e2.message, true) } finally { setBusy(false) }
   }
   return (
-    <Modal title={editing ? L(`Editar ${node.label}`, `Edit ${node.label}`) : L('Nuevo caso de uso', 'New use case')} kicker={L('Red de casos de uso', 'Use-case network')} onClose={onClose} width={560}
+    <Modal title={editing ? L(`Editar ${node.label}`, `Edit ${node.label}`) : L('Nuevo nodo', 'New node')} kicker={L('Grafo de memoria', 'Memory graph')} onClose={onClose} width={560}
       footer={<><span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{L('queda marcado como manual: la sincronización no lo pisa', 'marked as manual: sync will not overwrite it')}</span><span style={{ marginLeft: 'auto' }} /><Btn type="button" onClick={onClose}>{L('Cancelar', 'Cancel')}</Btn><Btn primary type="submit" form="node-form" loading={busy}>{L('Guardar', 'Save')}</Btn></>}>
       <form id="node-form" onSubmit={save} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {!editing && (
@@ -74,7 +74,7 @@ export function EdgeForm({ source, edge, nodes, pOf, onClose, onSaved }) {
     } catch (e2) { toast(L('No se pudo guardar', 'Could not save'), e2.message, true) } finally { setBusy(false) }
   }
   return (
-    <Modal title={edge ? L('Editar conexión', 'Edit connection') : L(`Conectar «${src?.label}»`, `Connect “${src?.label}”`)} kicker={L('Red de casos de uso', 'Use-case network')} onClose={onClose} width={560}
+    <Modal title={edge ? L('Editar conexión', 'Edit connection') : L(`Conectar «${src?.label}»`, `Connect “${src?.label}”`)} kicker={L('Grafo de memoria', 'Memory graph')} onClose={onClose} width={560}
       footer={<><span style={{ marginLeft: 'auto' }} /><Btn type="button" onClick={onClose}>{L('Cancelar', 'Cancel')}</Btn><Btn primary type="submit" form="edge-form" loading={busy}>{L('Guardar', 'Save')}</Btn></>}>
       <form id="edge-form" onSubmit={save} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Field label={L('Destino', 'Target')}>

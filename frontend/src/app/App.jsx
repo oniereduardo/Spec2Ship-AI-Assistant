@@ -40,7 +40,7 @@ const VIEWS = {
   artifacts: { label: 'Artefactos', title: 'Artefactos', icon: 'archive', C: Artifacts, fill: true },
   skills: { label: 'Habilidades', title: 'Habilidades globales', icon: 'spark', C: Skills },
   mcp: { label: 'MCPs y conectores', title: 'MCPs y conectores', icon: 'plug', C: Mcps, fill: true },
-  network: { label: 'Red de casos de uso', title: 'Red de casos de uso', icon: 'network', C: Network, fill: true },
+  network: { label: 'Grafo de memoria', title: 'Grafo de memoria', icon: 'network', C: Network, fill: true },
   actions: { label: 'Acciones', title: 'Acciones', icon: 'bolt', C: Actions },
   settings: { label: 'Ajustes', title: 'Ajustes', icon: 'gear', C: Settings, bottom: true },
 }

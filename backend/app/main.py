@@ -57,7 +57,12 @@ async def lifespan(_: FastAPI):
     backup.maybe_daily_backup()
     from .modules.system import updater
     updater.schedule_startup_check()
-    yield
+    from .modules.memory_graph import watcher as git_watcher
+    git_watcher.start()
+    try:
+        yield
+    finally:
+        await git_watcher.stop()
 
 
 def create_app() -> FastAPI:

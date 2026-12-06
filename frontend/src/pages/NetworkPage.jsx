@@ -3,7 +3,7 @@ import { useAnalyzers } from '@/features/projects/utils/analyzers'
 import { api } from '@/core/api'
 import { useData, useToast } from '@/core/live'
 import { usePresence } from '@/shared/utils/motion'
-import { STATUS, UCST, home, tint } from '@/shared/utils/util'
+import { STATUS, UCST, tint } from '@/shared/utils/util'
 import { ucStatusLabel, useT } from '@/core/i18n'
 import Icon from '@/shared/components/Icons'
 import OverlayPortal from '@/shared/components/OverlayPortal'
@@ -12,48 +12,124 @@ import { ErrorLine, ProjectIcon, StackBadges } from '@/shared/components/Shared'
 import { ResizeHandle, usePanelWidth } from '@/shared/components/Resizable'
 import { useConfirm } from '@/shared/components/Confirm'
 import { EdgeForm, NodeForm } from '@/features/memory-graph/components/GraphForms'
+import { ContextPreviewModal } from '@/features/memory-graph/components/ContextPreviewModal'
+import {
+  ECOSYSTEM_EDGES,
+  EDGE_COLORS,
+  NODE_KINDS,
+  directionBadge,
+  nodeKindLabel,
+  nodeKindOf,
+} from '@/features/memory-graph/utils/kinds'
 
-const CELL_W = 820
-const CELL_H = 600
+const CELL_W = 920
+const CELL_H = 680
 
-function layout(nodes, projects) {
+function layout(nodes, edges, projects) {
   const projs = projects.filter((p) => nodes.some((n) => n.id === `project:${p.id}`))
   const cols = Math.max(1, Math.ceil(Math.sqrt(projs.length)))
   const rows = Math.max(1, Math.ceil(projs.length / cols))
   const W = cols * CELL_W
   const H = rows * CELL_H
   const pos = {}
+
+  const projPos = {}
   projs.forEach((p, i) => {
     const cx = (i % cols) * CELL_W + CELL_W / 2
     const cy = Math.floor(i / cols) * CELL_H + CELL_H / 2
     pos[`project:${p.id}`] = { x: cx, y: cy }
-    const ucs = nodes.filter((n) => n.type === 'use_case' && n.project_id === p.id).sort((a, b) => a.label.localeCompare(b.label))
-    const r0 = Math.max(150, ucs.length * 14)
-    ucs.forEach((u, j) => {
-      const a = (-90 + (j * 360) / Math.max(1, ucs.length)) * (Math.PI / 180)
-      const r = r0 + (j % 2) * 26
+    projPos[p.id] = { x: cx, y: cy }
+  })
+
+  // Detecta nodos compartidos entre 2+ proyectos mediante aristas EXPOSES/CONSUMES.
+  const sharedLinks = new Map()
+  edges.forEach((e) => {
+    if (e.type !== 'EXPOSES' && e.type !== 'CONSUMES') return
+    if (e.source.startsWith('project:')) {
+      const pid = e.source.slice(8)
+      if (!sharedLinks.has(e.target)) sharedLinks.set(e.target, new Set())
+      sharedLinks.get(e.target).add(pid)
+    }
+  })
+
+  const sharedPlaced = new Set()
+  const pairBuckets = new Map()
+  sharedLinks.forEach((pids, nid) => {
+    const valid = [...pids].filter((pid) => projPos[pid])
+    if (valid.length >= 2) {
+      const key = valid.slice().sort().join('|')
+      if (!pairBuckets.has(key)) pairBuckets.set(key, { pids: valid, nids: [] })
+      pairBuckets.get(key).nids.push(nid)
+      sharedPlaced.add(nid)
+    }
+  })
+  pairBuckets.forEach(({ pids, nids }) => {
+    const mx = pids.reduce((s, pid) => s + projPos[pid].x, 0) / pids.length
+    const my = pids.reduce((s, pid) => s + projPos[pid].y, 0) / pids.length
+    nids.forEach((nid, idx) => {
+      const offset = (idx - (nids.length - 1) / 2) * 34
+      pos[nid] = { x: Math.round(mx), y: Math.round(my + offset) }
+    })
+  })
+
+  projs.forEach((p) => {
+    const { x: cx, y: cy } = projPos[p.id]
+    const inner = nodes
+      .filter((n) => n.type !== 'project' && n.project_id === p.id && !sharedPlaced.has(n.id) && nodeKindOf(n) !== 'contract' && nodeKindOf(n) !== 'event')
+      .sort((a, b) => a.label.localeCompare(b.label))
+    const outer = nodes
+      .filter((n) => n.type !== 'project' && n.project_id === p.id && !sharedPlaced.has(n.id) && (nodeKindOf(n) === 'contract' || nodeKindOf(n) === 'event'))
+      .sort((a, b) => a.label.localeCompare(b.label))
+
+    const rInner = Math.max(148, inner.length * 13)
+    inner.forEach((u, j) => {
+      const a = (-90 + (j * 360) / Math.max(1, inner.length)) * (Math.PI / 180)
+      const r = rInner + (j % 2) * 24
       pos[u.id] = { x: Math.round(cx + Math.cos(a) * r), y: Math.round(cy + Math.sin(a) * r) }
+    })
+
+    const rOuter = Math.max(rInner + 96, Math.min(310, outer.length * 10 + 180))
+    outer.forEach((c, j) => {
+      const a = (-75 + (j * 360) / Math.max(1, outer.length)) * (Math.PI / 180)
+      const r = rOuter + (j % 2) * 28
+      pos[c.id] = { x: Math.round(cx + Math.cos(a) * r), y: Math.round(cy + Math.sin(a) * r) }
     })
   })
   return { pos, W, H }
 }
 
+const DEFAULT_KIND_FILTER = {
+  use_case: true,
+  contract: true,
+  event: true,
+  package: true,
+  business_rule: true,
+  capability: true,
+}
+
 export default function Network({ project, projects, byId, arg, go, setCrumb }) {
   const { lang, en, L } = useT()
   const [form, setForm] = useState(null)
+  const [showCtx, setShowCtx] = useState(false)
   const confirmDel = useConfirm()
   const toast = useToast()
+
   const removeSel = async (what) => {
     const isEdge = what.startsWith('e:')
     const ok = await confirmDel({
       always: true, danger: true, ok: L('Eliminar', 'Delete'),
-      title: isEdge ? L('¿Eliminar esta conexión?', 'Delete this connection?') : L('¿Eliminar este caso de uso y sus conexiones?', 'Delete this use case and its connections?'),
+      title: isEdge ? L('¿Eliminar esta conexión?', 'Delete this connection?') : L('¿Eliminar este nodo y sus conexiones?', 'Delete this node and its connections?'),
       detail: L('Si viene del código, volverá a aparecer al sincronizar.', 'If it comes from code, it will reappear on the next sync.'),
       prefix: '✕', command: what,
     })
     if (!ok) return
-    try { await api.del(isEdge ? `/api/graph/edges/${what.slice(2)}` : `/api/graph/nodes/${encodeURIComponent(what)}`); toast(L('Eliminado de la red', 'Removed from network'), what); setSel(null) } catch (e) { toast(L('No se pudo eliminar', 'Could not delete'), e.message, true) }
+    try {
+      await api.del(isEdge ? `/api/graph/edges/${what.slice(2)}` : `/api/graph/nodes/${encodeURIComponent(what)}`)
+      toast(L('Eliminado del grafo', 'Removed from graph'), what)
+      setSel(null)
+    } catch (e) { toast(L('No se pudo eliminar', 'Could not delete'), e.message, true) }
   }
+
   const { data, error, reload } = useData('/api/graph', ['graph'])
   const { data: tasks } = useData('/api/tasks?limit=2000', ['task'])
   const [view, setView] = useState({ z: 0.6, px: 40, py: 10 })
@@ -61,15 +137,16 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const [sel, setSel] = useState(arg || null)
   const [crossOnly, setCrossOnly] = useState(false)
   const [stF, setStF] = useState({ planned: true, implemented: true, tested: true })
+  const [kindF, setKindF] = useState(DEFAULT_KIND_FILTER)
   const [syncing, setSyncing] = useState(false)
-  const panel = usePanelWidth('network-inspector', { initial: 320, min: 280, max: () => window.innerWidth - 240 - 320 })
+  const [ingesting, setIngesting] = useState(false)
+  const panel = usePanelWidth('network-inspector', { initial: 340, min: 280, max: () => window.innerWidth - 240 - 320 })
   const netRef = useRef(null)
   const drag = useRef(null)
   const [dragging, setDragging] = useState(false)
 
-  useEffect(() => { setCrumb(`${L('ecosistema', 'ecosystem')} / ${project === 'all' ? L('todos', 'all') : project}`) }, [project, setCrumb, en]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setCrumb(`${L('grafo de memoria', 'memory graph')} / ${project === 'all' ? L('todos', 'all') : project}`) }, [project, setCrumb, en]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (arg) setSel(arg) }, [arg])
-  // Conserva la selección durante la animación de salida del inspector.
   const lastSelRef = useRef(null)
   useEffect(() => { if (sel) lastSelRef.current = sel }, [sel])
   const paneSel = sel ?? lastSelRef.current
@@ -82,15 +159,25 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   }, [sel])
 
   const nodes = data?.nodes ?? []
-  const { pos, W, H } = useMemo(() => layout(nodes, projects), [nodes, projects])
+  const rawEdges = data?.edges ?? []
+  const { pos, W, H } = useMemo(() => layout(nodes, rawEdges, projects), [nodes, rawEdges, projects])
   const nodeById = useMemo(() => Object.fromEntries(nodes.map((n) => [n.id, n])), [nodes])
-  const edges = useMemo(() => (data?.edges ?? []).filter((e) => pos[e.source] && pos[e.target]), [data, pos])
+  const edges = useMemo(() => rawEdges.filter((e) => pos[e.source] && pos[e.target]), [rawEdges, pos])
   const pOf = (n) => byId[n?.project_id] ?? { color: '#8B93A1', short: n?.project_id, name: n?.project_id }
+
+  const kindCounts = useMemo(() => {
+    const c = {}
+    nodes.forEach((n) => {
+      const k = nodeKindOf(n)
+      c[k] = (c[k] || 0) + 1
+    })
+    return c
+  }, [nodes])
 
   const size = () => ({ w: netRef.current?.clientWidth ?? 1100, h: netRef.current?.clientHeight ?? 800 })
   const fit = useCallback(() => {
     const { w, h } = size()
-    const left = w > 900 ? 276 : 0
+    const left = w > 900 ? 286 : 0
     const z = Math.min((w - left) / W, h / H) * 0.94
     setView({ z, px: left + (w - left - W * z) / 2, py: (h - H * z) / 2 })
   }, [W, H])
@@ -98,7 +185,7 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const zoomBy = (f, cx, cy) => setView((v) => {
     const { w, h } = size()
     const mx = cx ?? w / 2, my = cy ?? h / 2
-    const z2 = Math.max(0.2, Math.min(2.4, v.z * f))
+    const z2 = Math.max(0.18, Math.min(2.4, v.z * f))
     return { z: z2, px: mx - (mx - v.px) * (z2 / v.z), py: my - (my - v.py) * (z2 / v.z) }
   })
 
@@ -106,7 +193,7 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
     const set = new Set([id])
     if (id?.startsWith('e:')) {
       const e = edges.find((x) => `e:${x.id}` === id)
-      if (e) [e.source, e.target].forEach((k) => { set.add(k); set.add(`project:${nodeById[k]?.project_id}`) })
+      if (e) [e.source, e.target].forEach((k) => { set.add(k); if (nodeById[k]?.project_id) set.add(`project:${nodeById[k].project_id}`) })
       return set
     }
     const n = nodeById[id]
@@ -115,22 +202,24 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
     ucs.forEach((k) => set.add(k))
     edges.forEach((e) => {
       if (e.type === 'belongs_to') return
-      const touch = n.type === 'project' ? ucs.includes(e.source) || ucs.includes(e.target) : e.source === n.id || e.target === n.id
-      if (touch) [e.source, e.target].forEach((k) => { set.add(k); set.add(`project:${nodeById[k]?.project_id}`) })
+      const touch = n.type === 'project' ? ucs.includes(e.source) || ucs.includes(e.target) || e.source === n.id || e.target === n.id : e.source === n.id || e.target === n.id
+      if (touch) [e.source, e.target].forEach((k) => { set.add(k); if (nodeById[k]?.project_id) set.add(`project:${nodeById[k].project_id}`) })
     })
     return set
   }, [edges, nodes, nodeById])
 
   const focus = hover ? focusSet(hover) : sel ? focusSet(sel) : null
   const projSet = project !== 'all' ? focusSet(`project:${project}`) : null
-  const crossIds = new Set(edges.filter((e) => e.type === 'cross_project_link').flatMap((e) => [e.source, e.target]))
+  const ecoIds = new Set(edges.filter((e) => ECOSYSTEM_EDGES.has(e.type)).flatMap((e) => [e.source, e.target]))
   const ops = {}
   nodes.forEach((n) => {
+    const kind = nodeKindOf(n)
     let op = 1
-    if (n.type === 'use_case' && !stF[n.status]) op = 0
+    if (kind !== 'project' && kindF[kind] === false) op = 0
+    else if (kind === 'use_case' && !stF[n.status]) op = 0
     else if (projSet && !projSet.has(n.id)) op = 0.12
     else if (focus) op = focus.has(n.id) ? 1 : 0.14
-    else if (crossOnly && n.type === 'use_case' && !crossIds.has(n.id)) op = 0.25
+    else if (crossOnly && kind !== 'project' && !ecoIds.has(n.id)) op = 0.2
     ops[n.id] = op
   })
 
@@ -141,14 +230,19 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
     const vis = Math.min(ops[e.source] ?? 0, ops[e.target] ?? 0)
     if (vis === 0) return
     const lit = focus ? focus.has(e.source) && focus.has(e.target) : true
-    if (e.type !== 'cross_project_link') {
+    const isEco = ECOSYSTEM_EDGES.has(e.type)
+    if (!isEco) {
       if (crossOnly) return
-      const base = e.type === 'belongs_to' ? 0.3 : 0.18
+      const base = e.type === 'belongs_to' ? 0.28 : 0.18
       intEdges.push({ id: e.id, x1: a.x, y1: a.y, x2: b.x, y2: b.y, c: pOf(nodeById[e.source]).color, w: focus && lit ? 1.6 : 1, dash: e.type === 'triggers' ? '3 4' : undefined, op: focus ? (lit ? 0.7 : 0.05) : projSet ? vis * 0.4 : base })
-    } else {
+    } else if (e.type === 'cross_project_link') {
       const hot = sel === `e:${e.id}` || hover === `e:${e.id}`
       const c1 = pOf(nodeById[e.source]).color, c2 = pOf(nodeById[e.target]).color
-      xEdges.push({ e, x1: a.x, y1: a.y, x2: b.x, y2: b.y, mx: Math.round((a.x + b.x) / 2), my: Math.round((a.y + b.y) / 2), c1, c2, hot, w: hot ? 3 : 2, op: focus ? (lit ? 1 : 0.08) : projSet && vis < 1 ? 0.15 : 1 })
+      xEdges.push({ e, x1: a.x, y1: a.y, x2: b.x, y2: b.y, mx: Math.round((a.x + b.x) / 2), my: Math.round((a.y + b.y) / 2), c1, c2, hot, showPill: true, w: hot ? 3 : 2, op: focus ? (lit ? 1 : 0.08) : projSet && vis < 1 ? 0.15 : 1 })
+    } else {
+      const hot = sel === `e:${e.id}` || hover === `e:${e.id}`
+      const col = EDGE_COLORS[e.type] || '#38BDF8'
+      intEdges.push({ id: e.id, x1: a.x, y1: a.y, x2: b.x, y2: b.y, c: col, w: hot || (focus && lit) ? 2 : 1.25, dash: e.type === 'CONSUMES' ? '5 4' : undefined, op: focus ? (lit ? 0.88 : 0.06) : projSet && vis < 1 ? 0.12 : 0.48 })
     }
   })
 
@@ -157,9 +251,30 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
     try {
       const r = await api.post('/api/graph/sync', {})
       const total = Object.values(r.synced).reduce((n, x) => n + x.features, 0)
-      toast(L('Red sincronizada desde el código', 'Network synced from code'), `${total} ${L('módulos', 'modules')}`)
+      toast(L('Grafo sincronizado desde el código', 'Graph synced from code'), `${total} ${L('módulos', 'modules')}`)
       reload()
     } catch (e) { toast(L('No se pudo sincronizar', 'Sync failed'), e.message, true) } finally { setSyncing(false) }
+  }
+
+  const ingest = async () => {
+    setIngesting(true)
+    try {
+      const targets = project !== 'all' ? projects.filter((p) => p.id === project) : projects
+      let detected = 0
+      let created = 0
+      for (const p of targets) {
+        try {
+          const r = await api.post('/api/graph/ingest', { project_id: p.id, scan_repo: true })
+          detected += r.contracts_detected ?? 0
+          created += r.nodes_created ?? 0
+        } catch { /* proyecto sin ruta legible */ }
+      }
+      toast(
+        L('Contratos ingestados', 'Contracts ingested'),
+        L(`${detected} detectados · ${created} nodos nuevos`, `${detected} detected · ${created} new nodes`),
+      )
+      reload()
+    } catch (e) { toast(L('No se pudo ingestar', 'Ingest failed'), e.message, true) } finally { setIngesting(false) }
   }
 
   const onDown = (e) => {
@@ -200,11 +315,16 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
           const p = pOf(n), at = pos[n.id], op = ops[n.id]
           if (!at || op === 0) return null
           const hot = sel === n.id || hover === n.id
-          const isProj = n.type === 'project'
+          const kind = nodeKindOf(n)
+          const isProj = kind === 'project'
+          const km = NODE_KINDS[kind] || NODE_KINDS.use_case
           const st = UCST[n.status] ?? UCST.planned
-          const ucCount = nodes.filter((m) => m.type === 'use_case' && m.project_id === n.project_id).length
+          const ucCount = nodes.filter((m) => nodeKindOf(m) === 'use_case' && m.project_id === n.project_id).length
+          const contractCount = edges.filter((e) => (e.type === 'EXPOSES' || e.type === 'CONSUMES') && e.source === n.id).length
+          const dir = directionBadge(n.direction, en)
+          const badgeColor = dir?.color || km.color
           return (
-            <button key={n.id} className="nnode" onClick={() => setSel(n.id)} onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)} aria-label={`${isProj ? L('Proyecto', 'Project') : L('Caso de uso', 'Use case')} ${n.label}`}
+            <button key={n.id} className="nnode" onClick={() => setSel(n.id)} onMouseEnter={() => setHover(n.id)} onMouseLeave={() => setHover(null)} aria-label={`${nodeKindLabel(kind, en)} ${n.label}`}
               style={{ position: 'absolute', left: at.x, top: at.y, transform: 'translate(-50%, -50%)', opacity: op, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
               {isProj ? <>
                 <span className="ncore" style={{ width: 78, height: 78, borderRadius: '50%', overflow: 'hidden', display: 'grid', placeItems: 'center', background: `radial-gradient(circle at 50% 40%, ${tint(p.color, 0.22)}, var(--card) 70%)`, border: `1.5px solid ${p.color}`, boxShadow: `0 0 0 ${hot ? 8 : 5}px ${tint(p.color, hot ? 0.28 : 0.12)}, 0 0 42px ${tint(p.color, hot ? 0.55 : 0.3)}`, color: p.color }}>
@@ -212,11 +332,20 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
                 </span>
                 <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, padding: '3px 8px', borderRadius: 6, background: 'var(--card)', border: '1px solid var(--line)' }}>
                   <span style={{ fontWeight: 600, fontSize: 12.5, whiteSpace: 'nowrap' }}>{n.label}</span>
-                  <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>{ucCount} {L('casos de uso', 'use cases')}</span>
+                  <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                    {ucCount} {L('módulos', 'modules')}{contractCount > 0 ? ` · ${contractCount} API` : ''}
+                  </span>
                 </span>
-              </> : <>
+              </> : kind === 'use_case' ? <>
                 <span className="ncore" style={{ width: 16, height: 16, borderRadius: '50%', background: 'var(--card)', border: `2.5px solid ${st.color}`, boxShadow: `0 0 0 ${hot ? 8 : 5}px ${tint(p.color, hot ? 0.28 : 0.12)}` }} />
                 <span className="mono" style={{ position: 'absolute', top: 26, fontSize: 10.5, whiteSpace: 'nowrap', padding: '1px 6px', borderRadius: 4, background: hot ? tint(p.color, 0.3) : 'var(--card)', color: 'var(--fg)' }}>{n.label}</span>
+              </> : <>
+                <span className="ncore mono" style={{ padding: '2px 6px', borderRadius: 5, fontSize: 9, fontWeight: 700, background: 'var(--card)', border: `1.5px solid ${badgeColor}`, color: badgeColor, boxShadow: `0 0 0 ${hot ? 6 : 3}px ${tint(badgeColor, hot ? 0.28 : 0.12)}` }}>
+                  {km.short}
+                </span>
+                <span className="mono" style={{ position: 'absolute', top: 24, fontSize: 10, whiteSpace: 'nowrap', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', padding: '1px 6px', borderRadius: 4, background: hot ? tint(badgeColor, 0.25) : 'var(--card)', border: hot ? `1px solid ${badgeColor}` : '1px solid transparent', color: 'var(--fg)' }}>
+                  {n.label}
+                </span>
               </>}
             </button>
           )
@@ -229,38 +358,72 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
         ))}
       </div>
 
-      {/* Filtros */}
-      <div data-panel style={{ position: 'absolute', left: 14, top: 14, width: 248, background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: '0 10px 30px rgba(0,0,0,.25)' }}>
-        <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase' }}>{L('Filtros', 'Filters')}</span>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+      {/* Filtros y acciones del Grafo de Memoria */}
+      <div data-panel style={{ position: 'absolute', left: 14, top: 14, width: 262, maxHeight: 'calc(100% - 92px)', overflowY: 'auto', background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, boxShadow: '0 10px 30px rgba(0,0,0,.25)' }}>
+        <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase' }}>{L('Grafo de memoria', 'Memory graph')}</span>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12 }}>
           <input type="checkbox" checked={crossOnly} onChange={() => setCrossOnly((c) => !c)} style={{ accentColor: 'var(--acc)', width: 14, height: 14 }} />
-          <span>{L('Solo conexiones entre proyectos', 'Cross-project links only')}</span>
+          <span>{L('Solo conexiones ecosistémicas', 'Ecosystem links only')}</span>
         </label>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+
+        {/* Filtro por tipo de nodo (node_kind) */}
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+          {Object.keys(DEFAULT_KIND_FILTER).filter((k) => k === 'use_case' || k === 'contract' || (kindCounts[k] ?? 0) > 0).map((k) => {
+            const km = NODE_KINDS[k]
+            const cnt = kindCounts[k] ?? 0
+            return (
+              <button key={k} onClick={() => setKindF((s) => ({ ...s, [k]: !s[k] }))} aria-pressed={kindF[k]}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 7px', borderRadius: 999, border: '1px solid var(--line)', fontSize: 11, opacity: kindF[k] ? 1 : 0.4, background: 'var(--bg)' }}>
+                <span style={{ width: 7, height: 7, borderRadius: k === 'use_case' ? '50%' : 2, background: km.color }} />
+                {nodeKindLabel(k, en, true)}
+                <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>{cnt}</span>
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Filtro por estado de casos de uso */}
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
           {Object.entries(UCST).map(([k, v]) => (
-            <button key={k} onClick={() => setStF((s) => ({ ...s, [k]: !s[k] }))} aria-pressed={stF[k]} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--line)', fontSize: 11.5, opacity: stF[k] ? 1 : 0.4, background: 'var(--bg)' }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', border: `2px solid ${v.color}` }} />{ucStatusLabel(k, lang)}
+            <button key={k} onClick={() => setStF((s) => ({ ...s, [k]: !s[k] }))} aria-pressed={stF[k]} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 7px', borderRadius: 999, border: '1px solid var(--line)', fontSize: 11, opacity: stF[k] ? 1 : 0.4, background: 'var(--bg)' }}>
+              <span style={{ width: 7, height: 7, borderRadius: '50%', border: `2px solid ${v.color}` }} />{ucStatusLabel(k, lang)}
             </button>
           ))}
         </div>
-        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11.5, color: 'var(--muted)' }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 22, height: 1, background: 'var(--subtle)' }} />{L('Relación interna (imports)', 'Internal relation (imports)')}</span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 22, height: 2, background: 'linear-gradient(90deg, #7C7CF0, #2FB67C)' }} />{L('Integración entre proyectos', 'Cross-project integration')}</span>
+
+        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 9, display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 20, height: 2, background: '#2FB67C' }} />{L('EXPOSES (expone contrato)', 'EXPOSES (exposes contract)')}</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 20, height: 0, borderTop: '2px dashed #F59E0B' }} />{L('CONSUMES (consume contrato)', 'CONSUMES (consumes contract)')}</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 20, height: 2, background: 'linear-gradient(90deg, #7C7CF0, #2FB67C)' }} />{L('Integración entre proyectos', 'Cross-project integration')}</span>
         </div>
-        <Btn type="button" onClick={sync} loading={syncing} style={{ padding: '6px 10px', background: 'var(--elev)', fontSize: 12 }}>
-          <Icon name="refresh" size={13} stroke={2} />{L('Sincronizar desde el código', 'Sync from code')}
-        </Btn>
-        <button className="hv" onClick={() => setForm({ kind: 'node' })} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}>
-          <Icon name="plus" size={13} stroke={2} />{L('Nuevo caso de uso', 'New use case')}
-        </button>
-        <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{data ? L(`${data.stats.nodes} nodos · ${data.stats.edges} aristas`, `${data.stats.nodes} nodes · ${data.stats.edges} edges`) : L('cargando…', 'loading…')}</span>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <Btn type="button" onClick={sync} loading={syncing} style={{ padding: '6px 10px', background: 'var(--elev)', fontSize: 12 }}>
+            <Icon name="refresh" size={13} stroke={2} />{L('Sincronizar módulos', 'Sync modules')}
+          </Btn>
+          <Btn type="button" onClick={ingest} loading={ingesting} style={{ padding: '6px 10px', background: 'var(--elev)', fontSize: 12 }}>
+            <Icon name="plug" size={13} stroke={2} />{L('Ingestar contratos', 'Ingest contracts')}
+          </Btn>
+          <button className="hv" onClick={() => setShowCtx(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid rgba(124,124,240,.45)', background: 'rgba(124,124,240,.08)', color: 'var(--acc)', fontSize: 12, fontWeight: 500 }}>
+            <Icon name="spark" size={13} stroke={2} />{L('Contexto IA (ContextBuilder)', 'AI Context (ContextBuilder)')}
+          </button>
+          <button className="hv" onClick={() => setForm({ kind: 'node' })} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}>
+            <Icon name="plus" size={13} stroke={2} />{L('Nuevo nodo', 'New node')}
+          </button>
+        </div>
+
+        <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+          {data ? L(`${data.stats.nodes} nodos · ${data.stats.edges} aristas`, `${data.stats.nodes} nodes · ${data.stats.edges} edges`) : L('cargando…', 'loading…')}
+        </span>
       </div>
-      {error && <div style={{ position: 'absolute', left: 280, top: 14, right: 14 }}><ErrorLine text={error} /></div>}
+
+      {error && <div style={{ position: 'absolute', left: 290, top: 14, right: 14 }}><ErrorLine text={error} /></div>}
       {data && nodes.length === 0 && (
-        <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', pointerEvents: 'none', color: 'var(--muted)' }}>{L('La red está vacía: pulsa «Sincronizar desde el código».', 'The network is empty: click “Sync from code”.')}</div>
+        <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', pointerEvents: 'none', color: 'var(--muted)' }}>{L('El grafo está vacío: pulsa «Sincronizar módulos» o «Ingestar contratos».', 'The graph is empty: click “Sync modules” or “Ingest contracts”.')}</div>
       )}
 
-      <div className="mono" style={{ position: 'absolute', left: sel ? `calc(50% - ${Math.round(panel.width / 2)}px)` : '50%', top: 14, transform: 'translateX(-50%)', fontSize: 11, color: 'var(--muted)', padding: '5px 10px', borderRadius: 999, background: 'var(--card)', border: '1px solid var(--line)', whiteSpace: 'nowrap', pointerEvents: 'none', maxWidth: 'calc(100% - 300px)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+      <div className="mono" style={{ position: 'absolute', left: sel ? `calc(50% - ${Math.round(panel.width / 2)}px)` : '50%', top: 14, transform: 'translateX(-50%)', fontSize: 11, color: 'var(--muted)', padding: '5px 10px', borderRadius: 999, background: 'var(--card)', border: '1px solid var(--line)', whiteSpace: 'nowrap', pointerEvents: 'none', maxWidth: 'calc(100% - 310px)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
         {L('hover = modo foco · clic = inspeccionar · arrastra para mover · rueda = zoom', 'hover = focus · click = inspect · drag = pan · wheel = zoom')}
       </div>
 
@@ -275,14 +438,17 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
         style={{ position: 'absolute', bottom: 14, right: 14, width: MW + 2, height: MH + 2, background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 9, overflow: 'hidden', cursor: 'crosshair' }}>
         <span style={{ position: 'absolute', left: 1, top: 1, width: MW, height: MH, display: 'block' }}>
           {nodes.filter((n) => ops[n.id] > 0 && pos[n.id]).map((n) => {
-            const s = n.type === 'project' ? 8 : 4
-            return <span key={n.id} style={{ position: 'absolute', left: pos[n.id].x * f, top: pos[n.id].y * f, width: s, height: s, margin: `-${s / 2}px 0 0 -${s / 2}px`, borderRadius: '50%', background: pOf(n).color, opacity: ops[n.id] < 0.5 ? 0.35 : 1 }} />
+            const kind = nodeKindOf(n)
+            const s = kind === 'project' ? 8 : 4
+            const col = kind === 'contract' ? '#38BDF8' : pOf(n).color
+            return <span key={n.id} style={{ position: 'absolute', left: pos[n.id].x * f, top: pos[n.id].y * f, width: s, height: s, margin: `-${s / 2}px 0 0 -${s / 2}px`, borderRadius: kind === 'contract' ? 1 : '50%', background: col, opacity: ops[n.id] < 0.5 ? 0.35 : 1 }} />
           })}
           <span style={{ position: 'absolute', left: (-view.px / view.z) * f, top: (-view.py / view.z) * f, width: (vw / view.z) * f, height: (vh / view.z) * f, border: '1.5px solid var(--acc)', borderRadius: 3, background: 'rgba(124,124,240,.08)' }} />
         </span>
       </button>
 
       {inspMounted && paneSel && <Inspector panel={panel} sel={paneSel} state={inspState} nodes={nodes} nodeById={nodeById} edges={edges} tasks={tasks ?? []} pOf={pOf} onSelect={setSel} onClose={() => setSel(null)} openTask={(id) => go('tasks', String(id))}
+        onOpenContext={() => setShowCtx(true)}
         onEdit={(x) => setForm(x)} onDelete={removeSel} onSyncProject={async (pid) => {
           setSyncing(true)
           try {
@@ -294,12 +460,13 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
         }} syncing={syncing} />}
       {form?.kind === 'node' && <NodeForm node={form.node} projects={projects} defaultProject={project !== 'all' ? project : undefined} onClose={() => setForm(null)} onSaved={(n) => setSel(n.id)} />}
       {form?.kind === 'edge' && <EdgeForm source={form.source} edge={form.edge} nodes={nodes} pOf={pOf} onClose={() => setForm(null)} onSaved={(e) => setSel(`e:${e.id}`)} />}
+      {showCtx && <ContextPreviewModal projects={projects} initialProject={sel?.startsWith('project:') ? sel.slice(8) : project} onClose={() => setShowCtx(false)} onSelectNode={(nid) => setSel(nid)} />}
     </section>
   )
 }
 
-function Inspector({ panel, sel, state = 'open', nodes, nodeById, edges, tasks, pOf, onSelect, onClose, openTask, onEdit, onDelete, onSyncProject, syncing }) {
-  const { lang, L } = useT()
+function Inspector({ panel, sel, state = 'open', nodes, nodeById, edges, tasks, pOf, onSelect, onClose, openTask, onOpenContext, onEdit, onDelete, onSyncProject, syncing }) {
+  const { lang, en, L } = useT()
   const toast = useToast()
   const [changedAnalyzer, setChangedAnalyzer] = useState(null)
   const [savingAnalyzer, setSavingAnalyzer] = useState(false)
@@ -311,7 +478,7 @@ function Inspector({ panel, sel, state = 'open', nodes, nodeById, edges, tasks, 
   let insp
   let projMeta = null
   const other = (e, from) => nodeById[e.source === from ? e.target : e.source]
-  const xItem = (e, from) => { const o = other(e, from); return { key: e.id, label: o?.label, meta: e.relation_label || 'link', c: pOf(o).color, go: () => onSelect(`e:${e.id}`) } }
+  const xItem = (e, from) => { const o = other(e, from); return { key: e.id, label: o?.label, meta: e.relation_label || e.type, c: EDGE_COLORS[e.type] || pOf(o).color, go: () => onSelect(o?.id || `e:${e.id}`) } }
   const taskItem = (t) => ({ key: `t${t.id}`, label: t.title, meta: t.code || `#${t.id}`, c: STATUS[t.status].color, go: () => openTask(t.id) })
 
   if (sel.startsWith('e:')) {
@@ -320,42 +487,59 @@ function Inspector({ panel, sel, state = 'open', nodes, nodeById, edges, tasks, 
     const a = nodeById[e.source], b = nodeById[e.target]
     insp = {
       actions: [[L('Editar', 'Edit'), 'edit', () => onEdit({ kind: 'edge', edge: e })], [L('Eliminar', 'Delete'), 'trash', () => onDelete(sel), true]],
-      kind: `${L('Integración', 'Integration')} · ${e.relation_label || 'link'}`, title: `${a.label} → ${b.label}`, sub: `${pOf(a).short} → ${pOf(b).short}`, color: pOf(a).color,
+      kind: `${L('Integración', 'Integration')} · ${e.type}`, title: `${a?.label ?? e.source} → ${b?.label ?? e.target}`, sub: `${pOf(a).short} → ${pOf(b).short}`, color: EDGE_COLORS[e.type] || pOf(a).color,
       desc: e.description, contract: e.relation_label,
-      sections: [{ title: L('Extremos', 'Endpoints'), items: [a, b].map((m) => ({ key: m.id, label: m.label, meta: pOf(m).short, c: pOf(m).color, go: () => onSelect(m.id) })) }],
+      sections: [{ title: L('Extremos', 'Endpoints'), items: [a, b].filter(Boolean).map((m) => ({ key: m.id, label: m.label, meta: pOf(m).short, c: pOf(m).color, go: () => onSelect(m.id) })) }],
     }
   } else {
     const n = nodeById[sel]
     if (!n) return null
     const p = pOf(n)
-    if (n.type === 'project') {
+    const kind = nodeKindOf(n)
+    const km = NODE_KINDS[kind] || NODE_KINDS.use_case
+    if (kind === 'project') {
       projMeta = p
-      const ucs = nodes.filter((m) => m.project_id === n.project_id && m.type === 'use_case')
+      const ucs = nodes.filter((m) => m.project_id === n.project_id && nodeKindOf(m) === 'use_case')
+      const contractEdges = edges.filter((e) => (e.type === 'EXPOSES' || e.type === 'CONSUMES') && e.source === n.id)
       const xs = edges.filter((e) => e.type === 'cross_project_link' && (nodeById[e.source]?.project_id === n.project_id || nodeById[e.target]?.project_id === n.project_id))
       const act = tasks.filter((t) => t.project_id === n.project_id && t.status !== 'done')
       insp = {
-        actions: [[L('Editar', 'Edit'), 'edit', () => onEdit({ kind: 'node', node: n })], [L('Conectar', 'Connect'), 'network', () => onEdit({ kind: 'edge', source: n.id })]],
+        actions: [
+          [L('Contexto IA', 'AI Context'), 'spark', onOpenContext],
+          [L('Editar', 'Edit'), 'edit', () => onEdit({ kind: 'node', node: n })],
+          [L('Conectar', 'Connect'), 'network', () => onEdit({ kind: 'edge', source: n.id })],
+        ],
         kind: L('Proyecto', 'Project'), title: p.name, sub: p.stack ? <StackBadges stack={p.stack} size={16} /> : 'general', color: p.color,
-        stats: Object.entries(UCST).map(([k, v]) => ({ v: ucs.filter((u) => u.status === k).length, l: ucStatusLabel(k, lang), c: v.color })),
+        canonicalKey: n.canonical_key,
+        stats: [
+          { v: ucs.length, l: L('módulos', 'modules'), c: '#2FB67C' },
+          { v: contractEdges.filter((e) => e.type === 'EXPOSES').length, l: 'EXPOSES', c: '#2FB67C' },
+          { v: contractEdges.filter((e) => e.type === 'CONSUMES').length, l: 'CONSUMES', c: '#F59E0B' },
+        ],
         sections: [
-          { title: L('Casos de uso', 'Use cases'), items: ucs.map((u) => ({ key: u.id, label: u.label, meta: ucStatusLabel(u.status, lang), c: UCST[u.status]?.color, go: () => onSelect(u.id) })) },
-          { title: L('Conexiones con otros proyectos', 'Cross-project connections'), items: xs.map((e) => xItem(e, nodeById[e.source]?.project_id === n.project_id ? e.source : e.target)) },
-          { title: L('Tareas activas', 'Active tasks'), items: act.slice(0, 30).map(taskItem) },
+          { title: L('Contratos (EXPOSES / CONSUMES)', 'Contracts (EXPOSES / CONSUMES)'), items: contractEdges.slice(0, 40).map((e) => { const o = nodeById[e.target]; return { key: e.id, label: o?.label || e.target, meta: e.type, c: EDGE_COLORS[e.type] || '#38BDF8', go: () => onSelect(e.target) } }) },
+          { title: L('Casos de uso / módulos', 'Use cases / modules'), items: ucs.map((u) => ({ key: u.id, label: u.label, meta: ucStatusLabel(u.status, lang), c: UCST[u.status]?.color, go: () => onSelect(u.id) })) },
+          { title: L('Conexiones entre proyectos', 'Cross-project connections'), items: xs.map((e) => xItem(e, nodeById[e.source]?.project_id === n.project_id ? e.source : e.target)) },
+          { title: L('Tareas activas', 'Active tasks'), items: act.slice(0, 20).map(taskItem) },
         ],
       }
     } else {
-      const xs = edges.filter((e) => e.type === 'cross_project_link' && (e.source === n.id || e.target === n.id))
+      const eco = edges.filter((e) => ECOSYSTEM_EDGES.has(e.type) && (e.source === n.id || e.target === n.id))
       const ints = edges.filter((e) => (e.type === 'depends_on' || e.type === 'triggers') && (e.source === n.id || e.target === n.id))
       const key = n.label.toLowerCase()
       const folder = (n.meta?.path || '').split('/').pop()
       const related = tasks.filter((t) => t.project_id === n.project_id && (n.meta?.task === t.code || [key, folder].filter(Boolean).some((k) => `${t.title} ${t.description}`.toLowerCase().includes(k)))).slice(0, 8)
       const st = UCST[n.status] ?? UCST.planned
+      const dir = directionBadge(n.direction, en)
       insp = {
         actions: [[L('Editar', 'Edit'), 'edit', () => onEdit({ kind: 'node', node: n })], [L('Conectar', 'Connect'), 'network', () => onEdit({ kind: 'edge', source: n.id })], [L('Eliminar', 'Delete'), 'trash', () => onDelete(n.id), true]],
-        kind: `${L('Caso de uso', 'Use case')} · ${ucStatusLabel(n.status, lang)}`, title: n.label, sub: p.name, color: st.color, desc: n.description,
+        kind: `${nodeKindLabel(kind, en)}${dir ? ` · ${dir.label}` : kind === 'use_case' ? ` · ${ucStatusLabel(n.status, lang)}` : ''}`,
+        title: n.label, sub: p.name, color: kind === 'use_case' ? st.color : (dir?.color || km.color), desc: n.description,
+        canonicalKey: n.canonical_key,
+        envBranch: [n.env, n.branch].filter(Boolean).join(' · '),
         stats: n.meta?.files != null ? [{ v: n.meta.files, l: L('archivos', 'files'), c: p.color }, { v: n.meta.usecases ?? 0, l: 'use cases', c: p.color }, { v: n.meta.blocs ?? 0, l: 'blocs', c: p.color }] : null,
         sections: [
-          { title: L('Integraciones externas', 'External integrations'), items: xs.map((e) => xItem(e, n.id)) },
+          { title: L('Relaciones ecosistémicas', 'Ecosystem relations'), items: eco.map((e) => xItem(e, n.id)) },
           { title: L('Relaciones internas', 'Internal relations'), items: ints.map((e) => { const o = other(e, n.id); return { key: e.id, label: `${e.source === n.id ? '→' : '←'} ${o?.label}`, meta: ucStatusLabel(o?.status, lang), c: UCST[o?.status]?.color, go: () => onSelect(o.id) } }) },
           { title: L('Tareas relacionadas', 'Related tasks'), items: related.map(taskItem) },
         ],
@@ -395,6 +579,13 @@ function Inspector({ panel, sel, state = 'open', nodes, nodeById, edges, tasks, 
         ))}
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {insp.canonicalKey && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: 10, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase' }}>canonical_key</span>
+            <span className="mono" style={{ fontSize: 11.5, padding: '6px 9px', borderRadius: 7, background: 'var(--bg)', border: '1px solid var(--line)', overflowWrap: 'anywhere' }}>{insp.canonicalKey}</span>
+            {insp.envBranch && <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>{insp.envBranch}</span>}
+          </div>
+        )}
         {insp.desc && <p style={{ margin: 0, color: 'var(--muted)', lineHeight: 1.55 }}>{insp.desc}</p>}
         {insp.stats && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
@@ -417,8 +608,8 @@ function Inspector({ panel, sel, state = 'open', nodes, nodeById, edges, tasks, 
           ]
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase' }}>{L('Analizador de casos de uso', 'Use-case analyzer')}</span>
-              <div role="radiogroup" aria-label={L('Analizador de casos de uso', 'Use-case analyzer')} style={{ border: '1px solid var(--line)', borderRadius: 9, overflow: 'hidden', background: 'var(--bg)' }}>
+              <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase' }}>{L('Analizador de módulos', 'Module analyzer')}</span>
+              <div role="radiogroup" aria-label={L('Analizador de módulos', 'Module analyzer')} style={{ border: '1px solid var(--line)', borderRadius: 9, overflow: 'hidden', background: 'var(--bg)' }}>
                 {opts.map(([val, label], i) => {
                   const on = curAn === val
                   return (
@@ -450,10 +641,10 @@ function Inspector({ panel, sel, state = 'open', nodes, nodeById, edges, tasks, 
                 </div>
               ) : noAn && (
                 <div style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid rgba(210,153,34,.45)', background: 'rgba(210,153,34,.08)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
-                  <span style={{ color: '#D29922' }}>{L('Este proyecto no tiene analizador: añade los casos de uso a mano.', 'This project has no analyzer: add use cases manually.')}</span>
+                  <span style={{ color: '#D29922' }}>{L('Este proyecto no tiene analizador: añade los nodos a mano.', 'This project has no analyzer: add nodes manually.')}</span>
                   <button type="button" className="hv" onClick={() => onEdit({ kind: 'node' })}
                     style={{ alignSelf: 'flex-start', padding: '5px 10px', borderRadius: 6, border: '1px solid var(--line)', background: 'var(--card)', fontSize: 12 }}>
-                    {L('Añadir caso de uso', 'Add use case')}
+                    {L('Añadir nodo', 'Add node')}
                   </button>
                 </div>
               )}

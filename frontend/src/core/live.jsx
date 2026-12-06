@@ -19,7 +19,8 @@ function describe(msg) {
     case 'log.created': return p.message || 'log'
     case 'handoff': return p.message || (en ? 'handoff' : 'relevo')
     case 'test.created': return `tests ${p.status} · ${p.passed ?? 0}✓ ${p.failed ?? 0}✗`
-    case 'graph.synced': return en ? 'network synced from code' : 'red sincronizada desde el código'
+    case 'graph.synced': return en ? 'memory graph synced from code' : 'grafo de memoria sincronizado desde el código'
+    case 'graph.updated': return en ? 'memory graph contracts updated' : 'contratos del grafo de memoria actualizados'
     case 'doc.updated': case 'doc.created': return `doc · ${p.path}`
     case 'mcp.run': return `${p.id} · ${p.ok ? 'ok' : (en ? 'failed' : 'falló')}`
     case 'artifact.created': return `${en ? 'artifact' : 'artefacto'} · ${p.title}`

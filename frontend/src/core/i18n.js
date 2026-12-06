@@ -101,6 +101,7 @@ const DICT_EN = {
   'Habilidades globales': 'Global skills',
   'MCPs y conectores': 'MCPs & connectors',
   'Red de casos de uso': 'Use-case network',
+  'Grafo de memoria': 'Memory graph',
   'Acciones': 'Actions',
   'Ajustes': 'Settings',
   'Buscar o saltar a…': 'Search or jump to…',
