@@ -159,6 +159,93 @@ def test_reply_reaches_user(client, live_server):
     assert any(x["body"] == "Sí, Isar 3" and x["reply_to"] == m["id"] for x in mine)
 
 
+def test_reply_inherits_task_and_exposes_quoted_context(client, live_server, root):
+    """Responder desde el chat de una tarea hereda tarea/proyecto y guarda la cita."""
+    t = client.post("/api/tasks", json={"project_id": "alpha", "title": "Aclarar almacenamiento"}).json()
+    q = client.post("/api/messages", json={
+        "body": "¿Usamos Isar o Hive?", "sender": "OpenCode", "recipient": "Usuario",
+        "task_id": t["id"], "kind": "question",
+    }).json()
+    r = client.post("/api/messages", json={
+        "body": "Usa Isar 3", "recipient": "Antigravity", "reply_to": q["id"],
+    }).json()
+    # La respuesta aparece en la misma conversación aunque el destinatario sea otro agente.
+    assert r["task_id"] == t["id"] and r["project_id"] == "alpha"
+    assert r["reply_to"] == q["id"]
+
+    messages = {m["id"]: m for m in client.get(f"/api/tasks/{t['id']}").json()["messages"]}
+    assert messages[r["id"]]["reply_sender"] == "OpenCode"
+    assert messages[r["id"]]["reply_body"] == "¿Usamos Isar o Hive?"
+    assert messages[r["id"]]["reply_kind"] == "question"
+
+    # El buzón del agente nuevo incluye la cita, sin depender de que la escribiera él.
+    inbox = {m["id"]: m for m in client.get("/api/inbox", params={"agent": "Antigravity"}).json()}
+    assert inbox[r["id"]]["reply_sender"] == "OpenCode"
+    assert inbox[r["id"]]["reply_body"] == "¿Usamos Isar o Hive?"
+
+    # Y también llega citada al hook de entrega (texto plano de OpenCode/Antigravity).
+    assert client.post("/api/inbox/read", json={"reader": "Antigravity", "ids": [r["id"]]}).status_code == 200
+    client.post("/api/messages", json={
+        "body": "Usa Isar 3", "recipient": "Antigravity", "reply_to": q["id"],
+    })
+    out = _orch(live_server, "inbox", "--hook=plain",
+                stdin=json.dumps({"cwd": str(root / "repos" / "alpha")}), agent="Antigravity")
+    assert out.returncode == 0, out.stderr
+    assert "En respuesta a OpenCode" in out.stdout
+    assert "¿Usamos Isar o Hive?" in out.stdout
+    assert "Usa Isar 3" in out.stdout
+
+
+def test_reply_to_missing_message_is_rejected(client):
+    r = client.post("/api/messages", json={"body": "Respuesta huérfana", "reply_to": 999999999})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "El mensaje al que respondes no existe"
+
+
+def test_edit_and_retarget_reply_preserves_quote_and_delete_parent_sets_null(client, live_server, root):
+    """Editar/reasignar una respuesta conserva su cita al nuevo agente y borrar el mensaje padre no rompe el hilo."""
+    t = client.post("/api/tasks", json={"project_id": "alpha", "title": "Revisar cita editada", "agent": "Antigravity"}).json()
+    q = client.post("/api/messages", json={
+        "body": "[Artefacto adjunto: Plan técnico | alpha/plan.md | /tmp/plan.md]",
+        "sender": "OpenCode",
+        "recipient": "Usuario",
+        "task_id": t["id"],
+        "kind": "question",
+    }).json()
+    r = client.post("/api/messages", json={
+        "body": "Revisado",
+        "recipient": "Antigravity",
+        "reply_to": q["id"],
+        "kind": "answer",
+    }).json()
+    assert r["task_id"] == t["id"] and r["reply_to"] == q["id"]
+
+    # Marcar leído por Antigravity, luego editar y reasignar a GitHub Copilot
+    client.post("/api/inbox/read", json={"reader": "Antigravity", "ids": [r["id"]]})
+    edited = client.patch(f"/api/messages/{r['id']}", json={
+        "body": "Revisado con cambios",
+        "recipient": "GitHub Copilot",
+    })
+    assert edited.status_code == 200
+    ev = edited.json()
+    assert ev["body"] == "Revisado con cambios"
+    assert ev["recipient"] == "GitHub Copilot"
+    assert ev["reply_to"] == q["id"]
+    assert ev["read_at"] is None and ev["read_by"] is None
+    assert client.get(f"/api/tasks/{t['id']}").json()["agent"] == "GitHub Copilot"
+
+    # El buzón del nuevo agente recibe la cita con el adjunto original
+    inbox = {m["id"]: m for m in client.get("/api/inbox", params={"agent": "GitHub Copilot"}).json()}
+    assert inbox[r["id"]]["reply_sender"] == "OpenCode"
+    assert "Artefacto adjunto: Plan técnico" in inbox[r["id"]]["reply_body"]
+
+    # Borrar el mensaje padre deja reply_to=None (ON DELETE SET NULL) sin romper el hilo
+    assert client.delete(f"/api/messages/{q['id']}").status_code == 200
+    thread = {m["id"]: m for m in client.get(f"/api/tasks/{t['id']}").json()["messages"]}
+    assert r["id"] in thread and thread[r["id"]]["reply_to"] is None
+    client.post("/api/inbox/read", json={"reader": "GitHub Copilot", "ids": [r["id"]]})
+
+
 def test_monthly_draft_request_reaches_claude_inbox(client):
     body = "Redacta el reporte mensual (📅 Resumen de Tareas Realizadas — Noviembre 2026) y guarda con orch artifact save --type monthly."
     r = client.post("/api/messages", json={"sender": "Usuario", "recipient": "Claude Code", "project_id": None, "body": body})

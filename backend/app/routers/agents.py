@@ -422,6 +422,18 @@ class MessageIn(BaseModel):
 
 
 def create_message(conn, *, body: str, sender: str, recipient: str, task_id=None, project_id=None, reply_to=None, kind="comment") -> dict:
+    # Al responder, la cita da contexto al destinatario (aunque sea un agente
+    # distinto del que escribió el mensaje original). Si el cliente no indica
+    # tarea/proyecto, se heredan del mensaje citado para que la respuesta
+    # aparezca también en esa conversación.
+    if reply_to is not None:
+        parent = conn.execute("SELECT project_id, task_id FROM messages WHERE id=?", (reply_to,)).fetchone()
+        if not parent:
+            raise HTTPException(400, "El mensaje al que respondes no existe")
+        if task_id is None and parent["task_id"] is not None:
+            task_id = parent["task_id"]
+        if project_id is None and parent["project_id"] is not None:
+            project_id = parent["project_id"]
     if task_id and not project_id:
         t = conn.execute("SELECT project_id FROM tasks WHERE id=? AND deleted_at IS NULL", (task_id,)).fetchone()
         if not t:
@@ -521,7 +533,9 @@ def inbox(agent: str = USER, unread: bool = True, project_id: Optional[str] = No
     if task_id:
         where.append("m.task_id=?")
         args.append(task_id)
-    sql = ("SELECT m.*, t.code task_code, t.title task_title FROM messages m LEFT JOIN tasks t ON t.id=m.task_id WHERE "
+    sql = ("SELECT m.*, rp.sender reply_sender, rp.body reply_body, rp.kind reply_kind, "
+           "t.code task_code, t.title task_title FROM messages m "
+           "LEFT JOIN messages rp ON rp.id=m.reply_to LEFT JOIN tasks t ON t.id=m.task_id WHERE "
            + " AND ".join(where) + " ORDER BY m.created_at DESC, m.id DESC LIMIT ?")
     with get_conn() as conn:
         return rows(conn.execute(sql, (*args, limit)))
@@ -534,7 +548,9 @@ def conversation(agent: str, limit: int = 50, include_tasks: bool = True):
     where = "(m.sender=? AND m.recipient=?) OR (m.sender=? AND m.recipient IN (?, '*'))"
     with get_conn() as conn:
         return list(reversed(rows(conn.execute(
-            "SELECT m.*, t.code task_code, t.title task_title FROM messages m LEFT JOIN tasks t ON t.id=m.task_id "
+            "SELECT m.*, rp.sender reply_sender, rp.body reply_body, rp.kind reply_kind, "
+            "t.code task_code, t.title task_title FROM messages m "
+            "LEFT JOIN messages rp ON rp.id=m.reply_to LEFT JOIN tasks t ON t.id=m.task_id "
             f"WHERE ({where})" + ("" if include_tasks else " AND m.task_id IS NULL") +
             " ORDER BY m.created_at DESC, m.id DESC LIMIT ?", (agent, USER, USER, agent, limit)))))
 

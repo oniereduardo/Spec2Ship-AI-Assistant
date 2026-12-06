@@ -194,7 +194,12 @@ function AgentChatPane({ agent: a, project = 'all', go, onClose, onInstallHook }
   const isNoInbox = a.delivery === 'none'
   const needsHookInstall = AUTO_DELIVERY_TYPES.has(a.delivery) && !a.auto_delivery
 
-  const send = (body) => api.post('/api/messages', { body, recipient: a.name }).then(() =>
+  const send = (body, recipient, extra = {}) => api.post('/api/messages', {
+    body,
+    ...extra,
+    recipient: recipient || a.name,
+    ...(extra?.reply_to ? { kind: 'answer' } : {}),
+  }).then(() =>
     toast(
       isNoInbox ? L('Nota guardada', 'Note saved') : L('Mensaje enviado', 'Message sent'),
       isNoInbox ? L('guardada en el historial local', 'saved in local history')

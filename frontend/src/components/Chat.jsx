@@ -27,6 +27,13 @@ function parseMessageBody(body = "") {
 const attachmentLine = (a) =>
   `[Artefacto adjunto: ${a.title} | ${a.ref}${a.path ? ` | ${a.path}` : ""}]`;
 
+function quotePreview(rawBody = "") {
+  const parsed = parseMessageBody(rawBody);
+  const clean = parsed.text.replace(/\s+/g, " ").trim();
+  if (clean) return clean;
+  return parsed.attachments.map((a) => `📎 ${a.title}`).join(" · ");
+}
+
 export const KIND = {
   changes: { label: "Cambios pedidos", en: "Changes requested", c: "#D29922" },
   approval: { label: "Plan aprobado", en: "Plan approved", c: "#2FB67C" },
@@ -361,6 +368,7 @@ export default function Chat({
     }
   });
   const [to, setTo] = useState(defaultRecipient);
+  const [replyTo, setReplyTo] = useState(null);
   const [busy, setBusy] = useState(false);
   const draftLoadedRef = useRef(false);
   // Si la clave cambia (otra tarea/destinatario) recarga su borrador guardado.
@@ -396,6 +404,10 @@ export default function Chat({
   const composerRef = useRef(null);
   useEffect(() => {
     setTo(defaultRecipient);
+    // Cambiar de conversación (tarea o agente del panel) descarta la cita;
+    // cambiar solo el destinatario del selector la conserva para que el nuevo
+    // agente reciba el contexto de la respuesta anterior.
+    setReplyTo(null);
     const draft = composerBeforeEdit.current;
     if (draft) {
       composerBeforeEdit.current = null;
@@ -493,10 +505,20 @@ export default function Chat({
     return () => ro.disconnect();
   }, [messages?.length, fill, defaultRecipient]);
 
+  const beginReply = (m) => {
+    if (messageBusy || busy || editingId !== null) return;
+    setReplyTo(m);
+    setPickerOpen(false);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+
+  const cancelReply = () => setReplyTo(null);
+
   const beginEdit = (m) => {
     const parsed = parseMessageBody(m.body);
-    composerBeforeEdit.current = { text, attachments, to, key: draftKey };
+    composerBeforeEdit.current = { text, attachments, to, replyTo, key: draftKey };
     setEditingId(m.id);
+    setReplyTo(null);
     setTo(m.recipient || defaultRecipient);
     setText(parsed.text);
     setAttachments(parsed.attachments.map((att) => ({
@@ -515,6 +537,7 @@ export default function Chat({
       setText(draft.text);
       setAttachments(draft.attachments);
       setTo(draft.to);
+      setReplyTo(draft.replyTo ?? null);
     }
   };
 
@@ -566,6 +589,7 @@ export default function Chat({
     try {
       await onDelete(m.id);
       if (editingId === m.id) setEditingId(null);
+      if (replyTo?.id === m.id) setReplyTo(null);
       toast(L("Mensaje eliminado", "Message deleted"));
     } catch (e) {
       toast(L("No se pudo eliminar el mensaje", "Could not delete message"), e.message, true);
@@ -585,9 +609,10 @@ export default function Chat({
     try {
       const attLines = attachments.map(attachmentLine);
       const body = [text.trim(), ...attLines].filter(Boolean).join("\n");
-      await onSend(body, to);
+      await onSend(body, to, replyTo ? { reply_to: replyTo.id } : undefined);
       setText("");
       setAttachments([]);
+      setReplyTo(null);
       setPickerOpen(false);
     } finally {
       setBusy(false);
@@ -601,7 +626,12 @@ export default function Chat({
       !m.read_at &&
       (to === "*" || m.recipient === to),
   ).length;
-  const effectiveSubmit = editingId !== null ? L("Actualizar", "Update") : submitLabel ?? L("Enviar", "Send");
+  const effectiveSubmit = editingId !== null
+    ? L("Actualizar", "Update")
+    : submitLabel ?? (replyTo ? L("Responder", "Reply") : L("Enviar", "Send"));
+  const replyExcerpt = replyTo
+    ? quotePreview(replyTo.body).slice(0, 180)
+    : "";
   const effectivePlaceholder =
     placeholder ??
     L(
@@ -649,9 +679,17 @@ export default function Chat({
         const mine = m.sender === "Usuario";
         const k = KIND[m.kind] ?? KIND.comment;
         const parsed = parseMessageBody(m.body);
+        const replyParent = m.reply_to
+          ? (messages ?? []).find((x) => x.id === m.reply_to) ?? null
+          : null;
+        const replyBody = m.reply_to
+          ? quotePreview(replyParent?.body ?? m.reply_body ?? "")
+          : "";
+        const replySender = replyParent?.sender ?? m.reply_sender ?? "";
         return (
           <div
             key={m.id}
+            id={`chat-msg-${m.id}`}
             style={{
               display: "flex",
               gap: 8,
@@ -756,8 +794,21 @@ export default function Chat({
                     {L("● nuevo", "● new")}
                   </span>
                 )}
-                {((mine && onEdit) || onDelete) && (
+                {(onSend || (mine && onEdit) || onDelete) && (
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 2, marginLeft: 2 }}>
+                    {onSend && (
+                      <button
+                        type="button"
+                        className="hv"
+                        onClick={() => beginReply(m)}
+                        disabled={!!messageBusy || busy || editingId !== null}
+                        aria-label={L("Responder mensaje", "Reply to message")}
+                        title={L("Responder mensaje", "Reply to message")}
+                        style={{ width: 22, height: 22, padding: 0, display: "grid", placeItems: "center", color: replyTo?.id === m.id ? "var(--acc)" : "var(--muted)" }}
+                      >
+                        <Icon name="reply" size={12} stroke={2} />
+                      </button>
+                    )}
                     {mine && onEdit && (
                       <button
                         type="button"
@@ -804,6 +855,54 @@ export default function Chat({
                   gap: parsed.attachments.length ? 8 : 0,
                 }}
               >
+                {m.reply_to && (replySender || replyBody) && (
+                  <button
+                    type="button"
+                    className={replyParent ? "hv" : undefined}
+                    onClick={replyParent ? () => {
+                      const el = document.getElementById(`chat-msg-${replyParent.id}`);
+                      el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                    } : undefined}
+                    title={replyParent ? L("Ir al mensaje original", "Go to original message") : ""}
+                    style={{
+                      textAlign: "left",
+                      padding: "4px 8px",
+                      borderRadius: 6,
+                      border: 0,
+                      borderLeft: "2px solid var(--acc)",
+                      background: "rgba(124,124,240,.10)",
+                      color: "var(--muted)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 2,
+                      cursor: replyParent ? "pointer" : "default",
+                      maxWidth: "100%",
+                      minWidth: 0,
+                      whiteSpace: "normal",
+                    }}
+                  >
+                    <span className="mono" style={{ fontSize: 10 }}>
+                      <Icon name="reply" size={10} stroke={2.2} style={{ verticalAlign: "-1px", marginRight: 4 }} />
+                      {L("En respuesta a", "In reply to")}{" "}
+                      <b style={{ color: "var(--fg)", fontWeight: 600 }}>
+                        {replySender === "Usuario" ? L("tu mensaje", "your message") : replySender}
+                      </b>
+                    </span>
+                    {replyBody && (
+                      <span style={{
+                        fontSize: 11.5,
+                        lineHeight: 1.4,
+                        overflow: "hidden",
+                        display: "-webkit-box",
+                        WebkitLineClamp: 3,
+                        WebkitBoxOrient: "vertical",
+                      }}
+                      >
+                        {replyBody}
+                      </span>
+                    )}
+                  </button>
+                )}
                 {parsed.text && <span>{parsed.text}</span>}
                 {parsed.attachments.length > 0 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0, maxWidth: "100%" }}>
@@ -871,6 +970,50 @@ export default function Chat({
           position: "relative",
         }}
       >
+        {replyTo && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: 8,
+              padding: "7px 10px",
+              borderBottom: "1px solid var(--line)",
+              background: "var(--elev)",
+              borderTopLeftRadius: 8,
+              borderTopRightRadius: 8,
+            }}
+          >
+            <Icon name="reply" size={13} stroke={2} style={{ color: "var(--acc)", flex: "none", marginTop: 1 }} />
+            <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
+              <span className="mono" style={{ fontSize: 10.5, color: "var(--muted)" }}>
+                {L("Respondiendo a", "Replying to")}{" "}
+                <b style={{ color: "var(--fg)", fontWeight: 600 }}>
+                  {replyTo.sender === "Usuario" ? L("tu mensaje", "your message") : replyTo.sender}
+                </b>
+              </span>
+              {replyExcerpt && (
+                <span className="trunc" style={{ fontSize: 11.5, color: "var(--muted)" }} title={replyExcerpt}>
+                  {replyExcerpt}
+                </span>
+              )}
+              <span style={{ fontSize: 10.5, color: "var(--muted)", lineHeight: 1.4 }}>
+                {L(
+                  "Se enviará con este contexto al agente que elijas.",
+                  "It will be sent with this context to the agent you choose.",
+                )}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={cancelReply}
+              aria-label={L("Cancelar respuesta", "Cancel reply")}
+              title={L("Cancelar respuesta", "Cancel reply")}
+              style={{ display: "grid", placeItems: "center", color: "var(--muted)", flex: "none", padding: 2 }}
+            >
+              <Icon name="close" size={12} stroke={2.2} />
+            </button>
+          </div>
+        )}
         {attachments.length > 0 && (
           <div
             style={{
