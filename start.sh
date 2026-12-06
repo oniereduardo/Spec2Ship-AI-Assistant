@@ -27,6 +27,11 @@ if [[ ! -x .venv/bin/uvicorn ]]; then
   echo "→ Creando entorno Python con ${PY}…"
   "$PY" -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q -r requirements.txt
 fi
+if [[ -z "${ORCH_USE_SQLITE:-}" && -z "${ORCH_DATABASE_URL:-}" ]] && command -v pg_isready >/dev/null 2>&1 && pg_isready -q 2>/dev/null; then
+  if command -v psql >/dev/null 2>&1 && psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>/dev/null | grep -q 1; then
+    export ORCH_DATABASE_URL="postgresql+psycopg://localhost:5432/spec2ship"
+  fi
+fi
 if port_in_use "$ORCH_PORT"; then
   echo "• Backend ya escuchando en :$ORCH_PORT"
 else

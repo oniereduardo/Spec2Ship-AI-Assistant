@@ -84,7 +84,8 @@ for r in (projects, tasks, docs, skills, mcps, actions, graph, settings_router, 
 
 @app.get("/api/health", tags=["meta"])
 def health():
-    return {"status": "ok", "version": app_version(), "pid": os.getpid(), "at": now(), "root": str(ORCH_ROOT), "app": str(APP_ROOT), "db": str(DB_PATH)}
+    from .db import is_postgresql
+    return {"status": "ok", "version": app_version(), "pid": os.getpid(), "at": now(), "root": str(ORCH_ROOT), "app": str(APP_ROOT), "db": str(DB_PATH), "db_engine": "postgresql" if is_postgresql() else "sqlite"}
 
 
 @app.get("/api/events", tags=["meta"])

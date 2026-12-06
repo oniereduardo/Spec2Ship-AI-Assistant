@@ -54,30 +54,36 @@ def _slug(text: str) -> str:
 def upsert_node(body: NodeIn):
     if body.type == "use_case" and not body.project_id:
         raise HTTPException(400, "Un use_case necesita project_id")
-    nid = body.id or (graph_sync.node_id_project(body.project_id) if body.type == "project"
-                      else f"{body.project_id}:uc:{_slug(body.label)}")
+    project_id = body.project_id
+    nid = body.id or (
+        graph_sync.node_id_project(project_id or _slug(body.label))
+        if body.type == "project"
+        else f"{project_id}:uc:{_slug(body.label)}"
+    )
     with session() as conn:
-        if body.project_id and not conn.execute("SELECT 1 FROM projects WHERE id=?", (body.project_id,)).fetchone():
-            raise HTTPException(404, f"Proyecto '{body.project_id}' no existe")
+        if project_id and not conn.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+            raise HTTPException(404, f"Proyecto '{project_id}' no existe")
         conn.execute(
             "INSERT INTO graph_nodes(id,type,project_id,label,description,status,tags,meta,source,updated_at)"
             " VALUES(?,?,?,?,?,?,?,?,'manual',?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,"
             " description=excluded.description, status=excluded.status, tags=excluded.tags, meta=excluded.meta,"
             " source='manual', updated_at=excluded.updated_at",
-            (nid, body.type, body.project_id, body.label, body.description, body.status,
+            (nid, body.type, project_id, body.label, body.description, body.status,
              json.dumps(body.tags, ensure_ascii=False), json.dumps(body.meta, ensure_ascii=False), now()))
-        if body.type == "use_case":
+        if body.type == "use_case" and project_id is not None:
             # El proyecto puede no tener nodo todavía (registrado y sin sincronizar): se crea para la arista.
-            p = row(conn.execute("SELECT * FROM projects WHERE id=?", (body.project_id,)).fetchone())
-            conn.execute(
-                "INSERT INTO graph_nodes(id,type,project_id,label,description,status,tags,meta,source,updated_at)"
-                " VALUES(?,'project',?,?,?,'implemented',?,?,'sync',?) ON CONFLICT(id) DO NOTHING",
-                (graph_sync.node_id_project(body.project_id), body.project_id, p["name"], p.get("description") or "",
-                 json.dumps([p.get("stack") or "general"]), json.dumps({"path": p["path"]}), now()))
+            p = row(conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone())
+            pnode = graph_sync.node_id_project(project_id)
+            if p is not None:
+                conn.execute(
+                    "INSERT INTO graph_nodes(id,type,project_id,label,description,status,tags,meta,source,updated_at)"
+                    " VALUES(?,'project',?,?,?,'implemented',?,?,'sync',?) ON CONFLICT(id) DO NOTHING",
+                    (pnode, project_id, p["name"], p.get("description") or "",
+                     json.dumps([p.get("stack") or "general"]), json.dumps({"path": p["path"]}), now()))
             conn.execute(
                 "INSERT INTO graph_edges(source,target,type,origin,updated_at) VALUES(?,?,'belongs_to','manual',?)"
                 " ON CONFLICT(workspace_id,source,target,type) DO NOTHING",
-                (nid, graph_sync.node_id_project(body.project_id), now()))
+                (nid, pnode, now()))
         node = row(conn.execute("SELECT * FROM graph_nodes WHERE id=?", (nid,)).fetchone())
     publish("graph.node", node)
     return node

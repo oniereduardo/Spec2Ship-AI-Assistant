@@ -10,7 +10,9 @@ Los nodos/aristas creados por el orquestador (origin/source = manual) no se toca
 """
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, TypedDict
 
 from app.db import now
 
@@ -187,8 +189,16 @@ def _analyze_python(root: Path) -> dict:
     return {"features": features, "deps": deps}
 
 
+class _BuiltinAnalyzer(TypedDict):
+    name: str
+    priority: int
+    fn: Callable[[Path], dict[str, Any]]
+    detect: Callable[[Path], bool]
+    description: str
+
+
 # Analizadores escritos en código (con su prioridad de detección) + declarativos (services/analyzers.py).
-BUILTIN = {
+BUILTIN: dict[str, _BuiltinAnalyzer] = {
     "flutter": {"name": "Flutter", "priority": 100, "fn": _analyze_flutter,
                 "detect": lambda r: (r / "pubspec.yaml").exists() and (r / "lib" / "features").is_dir(),
                 "description": "Módulos de lib/features con capas domain/data/presentation y BLoC."},
@@ -201,11 +211,13 @@ BUILTIN = {
 }
 
 
-def registry() -> dict[str, dict]:
+def registry() -> dict[str, dict[str, Any]]:
     """Todos los analizadores disponibles: {id: {name, priority, source, description, spec?}}."""
     from app.modules.projects import analyzers
-    out = {k: {"id": k, "name": v["name"], "priority": v["priority"], "source": "builtin", "description": v["description"]}
-           for k, v in BUILTIN.items()}
+    out: dict[str, dict[str, Any]] = {
+        k: {"id": k, "name": v["name"], "priority": v["priority"], "source": "builtin", "description": v["description"]}
+        for k, v in BUILTIN.items()
+    }
     for k, spec in analyzers.load_all().items():
         if k in BUILTIN:
             continue
