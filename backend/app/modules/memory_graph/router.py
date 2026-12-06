@@ -1,6 +1,7 @@
 """Capa HTTP (memory_graph): define endpoints FastAPI y delega en `service`."""
 from fastapi import APIRouter
 
+from . import ingest as _ingest
 from . import service as _service
 
 router = APIRouter(prefix="/api/graph", tags=["graph"])
@@ -8,6 +9,8 @@ router = APIRouter(prefix="/api/graph", tags=["graph"])
 router.get("")(_service.get_graph)
 router.get("/context")(_service.get_context)
 router.post("/sync")(_service.sync_graph)
+router.post("/ingest")(_ingest.ingest_contracts)
+router.post("/webhooks/push")(_ingest.webhook_push)
 router.post("/nodes", status_code=201)(_service.upsert_node)
 router.patch("/nodes/{node_id:path}")(_service.patch_node)
 router.delete("/nodes/{node_id:path}")(_service.delete_node)

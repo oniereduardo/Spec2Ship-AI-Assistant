@@ -35,6 +35,7 @@ class RegisterItem(BaseModel):
     path: str
     stack: str = ""
     analyzer: str = "auto"
+    methodology_key: str = "spec_driven"
 
 
 class RegisterIn(BaseModel):
@@ -146,10 +147,12 @@ def register(body: RegisterIn):
             color = next((c for c in PALETTE if c not in used), PALETTE[len(used) % len(PALETTE)])
             used.append(color)
             ts = now()
+            from app.core.config import DEFAULT_METHODOLOGY_KEY, METHODOLOGY_CATALOG
             from app.modules.memory_graph.sync import registry as _reg
             analyzer = item.analyzer if item.analyzer in ("auto", "manual", *_reg()) else "auto"
-            conn.execute("INSERT INTO projects(id,name,path,description,stack,color,analyzer,created_at,updated_at)"
-                         " VALUES(?,?,?,?,?,?,?,?,?)", (pid, item.name, path, "", item.stack, color, analyzer, ts, ts))
+            mkey = item.methodology_key if item.methodology_key in METHODOLOGY_CATALOG else DEFAULT_METHODOLOGY_KEY
+            conn.execute("INSERT INTO projects(id,name,path,description,stack,color,analyzer,methodology_key,created_at,updated_at)"
+                         " VALUES(?,?,?,?,?,?,?,?,?,?)", (pid, item.name, path, "", item.stack, color, analyzer, mkey, ts, ts))
             d = PROJECTS_DIR / pid
             (d / "context").mkdir(parents=True, exist_ok=True)
             (d / "project.json").write_text(json.dumps({"id": pid, "name": item.name, "path": path, "description": "",

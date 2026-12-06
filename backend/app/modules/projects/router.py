@@ -1,6 +1,7 @@
 """Capa HTTP (projects): define endpoints FastAPI y delega en `service`."""
 from fastapi import APIRouter
 
+from . import members_service as _members
 from . import service as _service
 from .service import (
     BootstrapIn,
@@ -14,6 +15,10 @@ from .service import (
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 router.get("")(_service.list_projects)
+router.get("/methodologies")(_service.list_methodologies)
+router.get("/roles")(_members.list_role_profiles)
+router.get("/users")(_members.list_users)
+router.post("/users", status_code=201)(_members.create_user)
 router.post("", status_code=201)(_service.create_project)
 router.get("/{project_id}/icon")(_service.get_project_icon)
 router.get("/{project_id}/report-icon")(_service.get_project_report_icon)
@@ -23,6 +28,9 @@ router.put("/{project_id}/icon")(_service.set_project_icon)
 router.delete("/{project_id}/icon")(_service.reset_project_icon)
 router.put("/{project_id}/report-icon")(_service.set_project_report_icon)
 router.delete("/{project_id}/report-icon")(_service.reset_project_report_icon)
+router.get("/{project_id}/members")(_members.list_project_members)
+router.put("/{project_id}/members")(_members.upsert_project_member)
+router.get("/{project_id}/profile")(_members.get_active_project_profile)
 router.get("/{project_id}")(_service.get_project)
 router.patch("/{project_id}")(_service.update_project)
 router.delete("/{project_id}")(_service.delete_project)

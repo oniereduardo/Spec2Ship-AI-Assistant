@@ -27,6 +27,7 @@ export default function AddProjectModal({ projects = [], onClose, onAdded }) {
   const [found, setFound] = useState([]);
   const [sel, setSel] = useState({});
   const [analyzers, setAnalyzers] = useState({});
+  const [methodologyKey, setMethodologyKey] = useState("spec_driven");
   const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
@@ -81,6 +82,7 @@ export default function AddProjectModal({ projects = [], onClose, onAdded }) {
           path: c.path,
           stack: c.stack,
           analyzer: analyzers[c.path] || "auto",
+          methodology_key: methodologyKey,
         })),
       });
       const created = reg.created ?? [];
@@ -208,6 +210,26 @@ export default function AddProjectModal({ projects = [], onClose, onAdded }) {
               "Adding each project generates its PROJECT_MAP.md, syncs the use-case network, and ensures instructions and hooks are active for your agents.",
             )}
           </span>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <label
+            htmlFor="add-proj-methodology"
+            style={{ fontSize: 12, fontWeight: 500 }}
+          >
+            {L("Metodología de trabajo", "Workflow methodology")}
+          </label>
+          <select
+            id="add-proj-methodology"
+            value={methodologyKey}
+            onChange={(e) => setMethodologyKey(e.target.value)}
+            style={{ ...inputStyle, fontSize: 12.5 }}
+          >
+            <option value="spec_driven">Spec-Driven (Spec2Ship)</option>
+            <option value="scrum">Scrum</option>
+            <option value="kanban">{L("Kanban continuo", "Continuous Kanban")}</option>
+            <option value="enterprise_hybrid">Enterprise Hybrid</option>
+          </select>
         </div>
 
         {error && (

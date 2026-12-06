@@ -270,6 +270,9 @@ TEMPLATES = [
     ("No se puede borrar el role builtin «{}»", "The built-in role “{0}” cannot be deleted"),
     ("Rol no válido: {}", "Invalid role: {0}"),
     ("Rol duplicado: {}", "Duplicate role: {0}"),
+    ("Metodología desconocida: {}", "Unknown methodology: {0}"),
+    ("Usuario '{}' no existe", "User '{0}' does not exist"),
+    ("No se pudo resolver el proyecto para este webhook", "Could not resolve project for this webhook"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]

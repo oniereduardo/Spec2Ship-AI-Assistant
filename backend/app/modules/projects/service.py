@@ -343,17 +343,33 @@ def list_projects():
         return projects
 
 
+def list_methodologies():
+    """Catálogo de metodologías soportadas para alta y autoconfiguración de proyectos."""
+    from app.core.config import DEFAULT_METHODOLOGY_KEY, METHODOLOGY_CATALOG
+    return {"default": DEFAULT_METHODOLOGY_KEY, "methodologies": list(METHODOLOGY_CATALOG.values())}
+
+
+def _validate_methodology(key: str | None) -> str:
+    from app.core.config import DEFAULT_METHODOLOGY_KEY, METHODOLOGY_CATALOG
+    mkey = (key or DEFAULT_METHODOLOGY_KEY).strip()
+    if mkey not in METHODOLOGY_CATALOG:
+        raise HTTPException(400, f"Metodología desconocida: {mkey}")
+    return mkey
+
+
 def create_project(body: ProjectIn):
     _check_connection(body.repo_connection)
+    mkey = _validate_methodology(body.methodology_key)
+    mcfg = json.dumps(body.methodology_config or {}, ensure_ascii=False)
     pid = body.id or slugify(body.name)
     ts = now()
     with session() as conn:
         if conn.execute("SELECT 1 FROM projects WHERE id=? OR path=?", (pid, body.path)).fetchone():
             raise HTTPException(409, "Ya existe un proyecto con ese id o ruta")
         conn.execute(
-            "INSERT INTO projects(id,name,path,description,stack,color,analyzer,repo_connection,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (pid, body.name, body.path, body.description, body.stack, body.color, body.analyzer, body.repo_connection, ts, ts))
+            "INSERT INTO projects(id,name,path,description,stack,color,analyzer,repo_connection,methodology_key,methodology_config,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (pid, body.name, body.path, body.description, body.stack, body.color, body.analyzer, body.repo_connection, mkey, mcfg, ts, ts))
         p = get_project_or_404(conn, pid)
     _write_meta(p)
     publish("project.created", p)
@@ -458,6 +474,10 @@ def get_project(project_id: str):
 def update_project(project_id: str, body: ProjectPatch):
     changes = body.model_dump(exclude_none=True)
     _check_connection(changes.get("repo_connection"))
+    if "methodology_key" in changes:
+        changes["methodology_key"] = _validate_methodology(changes["methodology_key"])
+    if "methodology_config" in changes:
+        changes["methodology_config"] = json.dumps(changes["methodology_config"], ensure_ascii=False)
     with session() as conn:
         get_project_or_404(conn, project_id)
         if changes:
@@ -543,12 +563,30 @@ def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
     mcfg = p.get("methodology_config") if isinstance(p.get("methodology_config"), dict) else {}
     methodology = {**mbase, "config": mcfg}
 
+    # Autoconfiguración de regla operativa por metodología sin sobrescribir cambios manuales
+    meth_rule_file = PROJECTS_DIR / project_id / "rules" / "00-methodology.md"
+    meth_rule_created = False
+    if not meth_rule_file.exists():
+        meth_rule_file.parent.mkdir(parents=True, exist_ok=True)
+        stages_md = " -> ".join(methodology["stages"])
+        arts_md = ", ".join(f"`{a}`" for a in methodology["required_artifacts"])
+        meth_rule_file.write_text(
+            f"# Metodología del proyecto: {methodology['name']} (`{mkey}`)\n\n"
+            f"- **Etapas activas:** {stages_md}\n"
+            f"- **Artefactos requeridos:** {arts_md}\n"
+            f"- **Revisión de plan obligatoria:** {'Sí' if methodology.get('require_plan_review') else 'No'}\n"
+            f"- **Reporte QA obligatorio:** {'Sí' if methodology.get('require_qa_report') else 'No'}\n",
+            encoding="utf-8",
+        )
+        meth_rule_created = True
+
     publish("project.updated", {"id": project_id, "bootstrapped": True})
     return {
         "project_id": project_id,
         "project_map": map_ok,
         "graph_synced": graph_ok,
         "methodology": methodology,
+        "methodology_rule_created": meth_rule_created,
         "agents_configured": agents_configured,
         "warnings": warnings,
     }

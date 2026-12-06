@@ -17,6 +17,20 @@ if (-not (Test-Path $Uvicorn)) {
 }
 if (-not (Test-Path $Uvicorn)) { throw "No se encontró $Uvicorn. Vuelve a ejecutar el instalador." }
 
+if (-not $env:ORCH_USE_SQLITE -and -not $env:ORCH_DATABASE_URL) {
+  $pgReady = Get-Command pg_isready -ErrorAction SilentlyContinue
+  $psqlBin = Get-Command psql -ErrorAction SilentlyContinue
+  if ($pgReady -and $psqlBin) {
+    & pg_isready -q 2>$null
+    if ($LASTEXITCODE -eq 0) {
+      $hasDb = (& psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>$null)
+      if ($hasDb -match '1') {
+        $env:ORCH_DATABASE_URL = 'postgresql+psycopg://localhost:5432/spec2ship'
+      }
+    }
+  }
+}
+
 if (Test-OrchHealth) {
   Write-Host "• Backend ya escuchando en :$($env:ORCH_PORT)"
 } else {

@@ -83,6 +83,8 @@ class ProjectIn(BaseModel):
     analyzer: str = Field("auto", pattern=r"^[a-z0-9][a-z0-9-]{0,39}$", description="auto, manual o el id de un analizador")
     repo_connection: str = Field("", pattern=r"^([a-z0-9][a-z0-9-]{0,59})?$",
                                  description="'' = automática; o el id de una conexión de GitLab/GitHub")
+    methodology_key: str = Field("spec_driven", pattern=r"^[a-z0-9_]{2,40}$")
+    methodology_config: dict[str, Any] = Field(default_factory=dict)
 
 
 class ProjectPatch(BaseModel):
@@ -93,6 +95,8 @@ class ProjectPatch(BaseModel):
     color: Optional[str] = None
     analyzer: Optional[str] = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
     repo_connection: Optional[str] = Field(None, pattern=r"^([a-z0-9][a-z0-9-]{0,59})?$")
+    methodology_key: Optional[str] = Field(None, pattern=r"^[a-z0-9_]{2,40}$")
+    methodology_config: Optional[dict[str, Any]] = None
 
 
 class TaskIn(BaseModel):
