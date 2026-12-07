@@ -85,6 +85,16 @@ def test_enterprise_gate_sso_retention_and_multitenant_export(client, monkeypatc
         )
         assert bad_q.status_code == 400
 
+        # Regresión auditoría QA (Hallazgo 4): se rechazan sentencias de escritura, no palabras sueltas
+        for stmt in ("MATCH (n) DETACH DELETE n", "CREATE (n:Contract)", "DROP TABLE users",
+                     "update tasks set status='done'", "INSERT INTO users VALUES (1)", "CALL db.labels()"):
+            r_stmt = ec.post("/api/enterprise/federation/query", json={"operation": "hybrid_search", "query": stmt})
+            assert r_stmt.status_code == 400, stmt
+        for natural in ("update user profile", "create order", "delete account", "set budget limit", "drop shipping"):
+            r_nat = ec.post("/api/enterprise/federation/query", json={"operation": "hybrid_search", "query": natural})
+            assert r_nat.status_code == 200, (natural, r_nat.text)
+        assert "ms búsqueda híbrida" in gdata["decision"]["verdict"] or gdata["decision"]["activate_pgvector"]
+
         # 2. CA-03: SSO/OIDC + sesión JWT HS256
         sso_put = ec.put(
             "/api/enterprise/auth/sso",
