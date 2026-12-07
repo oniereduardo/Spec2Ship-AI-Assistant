@@ -1,4 +1,5 @@
 """Copias de seguridad locales de orchestrator.db (SQLite backup API) y config.json (600)."""
+import logging
 import os
 import re
 import shutil
@@ -7,7 +8,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from app.core.config import DB_PATH, ORCH_ROOT
 from app.db import active_database_url, is_postgresql
@@ -17,6 +18,42 @@ from app.core.settings import CONFIG_FILE
 router = APIRouter(prefix="/api/backup", tags=["backup"])
 MAX_BACKUPS = 14
 STAMP_RE = re.compile(r"^(\d{8})-(\d{6})(?:-\d+)*$")
+log = logging.getLogger("spec2ship.backup")
+PG_DUMP_MISSING = ("No se pudo copiar PostgreSQL: falta pg_dump (instala las herramientas cliente de PostgreSQL 16 "
+                   "o añade su carpeta bin al PATH)")
+
+
+class BackupError(RuntimeError):
+    """La copia no incluye la base de datos: no se guarda, para que no desplace a las buenas en la retención."""
+
+
+def _pg_dump(dst: Path) -> None:
+    """Vuelca PostgreSQL con pg_dump. La contraseña va por PGPASSWORD, no en los argumentos (visibles con `ps`)."""
+    from sqlalchemy.engine import make_url
+
+    pg_dump_bin = shutil.which("pg_dump")
+    if not pg_dump_bin:
+        raise BackupError(PG_DUMP_MISSING)
+    url = make_url(active_database_url())
+    env = os.environ.copy()
+    if url.password:
+        env["PGPASSWORD"] = str(url.password)
+    # URL.set(password=None) no borra la contraseña (None = «sin cambios»): se usa _replace de la namedtuple
+    dsn = url.set(drivername="postgresql")._replace(password=None).render_as_string(hide_password=False)
+    try:
+        proc = subprocess.run(
+            [pg_dump_bin, "--no-owner", "--no-privileges", "--file", str(dst), dsn],
+            capture_output=True, text=True, timeout=120, env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise BackupError(f"No se pudo copiar PostgreSQL con pg_dump: {exc}") from exc
+    if proc.returncode != 0 or not dst.is_file() or dst.stat().st_size == 0:
+        detail = (proc.stderr or "").strip().splitlines()[:1] or [f"código {proc.returncode}"]
+        raise BackupError(f"No se pudo copiar PostgreSQL con pg_dump: {detail[0]}")
+    try:
+        os.chmod(dst, 0o600)
+    except OSError:
+        pass
 
 
 def _backups_dir() -> Path:
@@ -72,23 +109,14 @@ def create_backup(max_keep: int = MAX_BACKUPS) -> dict:
     except OSError:
         pass
 
-    # Respaldo de base de datos: pg_dump en PostgreSQL 16 o copia atómica sqlite3 en rollback
+    # Respaldo de base de datos: pg_dump en PostgreSQL 16 o copia atómica sqlite3 en rollback.
+    # Si la base no se puede copiar, no se guarda una copia solo con config.json (S2S-081).
     if is_postgresql():
-        pg_url = active_database_url().replace("postgresql+psycopg://", "postgresql://")
-        pg_dump_bin = shutil.which("pg_dump")
-        if pg_dump_bin:
-            dst_sql = dest / "orchestrator.pg.sql"
-            proc = subprocess.run(
-                [pg_dump_bin, "--no-owner", "--no-privileges", "--file", str(dst_sql), pg_url],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            if proc.returncode == 0 and dst_sql.exists():
-                try:
-                    os.chmod(dst_sql, 0o600)
-                except OSError:
-                    pass
+        try:
+            _pg_dump(dest / "orchestrator.pg.sql")
+        except BackupError:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise
     elif DB_PATH.exists():
         src = sqlite3.connect(DB_PATH, timeout=10)
         dst_path = dest / "orchestrator.db"
@@ -125,7 +153,11 @@ def maybe_daily_backup() -> dict | None:
     today = datetime.now(timezone.utc).strftime("%Y%m%d-")
     if any(p.name.startswith(today) for p in _list_dirs()):
         return None
-    return create_backup()
+    try:
+        return create_backup()
+    except BackupError as exc:  # el arranque no se bloquea: se avisa en el log y se reintenta al próximo arranque
+        log.warning("Copia diaria omitida: %s", exc)
+        return None
 
 
 @router.get("")
@@ -136,6 +168,9 @@ def list_backups():
 
 @router.post("", status_code=201)
 def run_backup():
-    res = create_backup()
+    try:
+        res = create_backup()
+    except BackupError as exc:
+        raise HTTPException(500, str(exc)) from exc
     publish("backup.created", {"name": res["name"], "created_at": res["created_at"], "size": res["size"]})
     return res

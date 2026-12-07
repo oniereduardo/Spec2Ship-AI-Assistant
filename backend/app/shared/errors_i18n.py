@@ -10,6 +10,8 @@ import re
 from ..core import settings
 
 EXACT = {
+    "No se pudo copiar PostgreSQL: falta pg_dump (instala las herramientas cliente de PostgreSQL 16 o añade su carpeta bin al PATH)":
+        "Could not back up PostgreSQL: pg_dump is missing (install the PostgreSQL 16 client tools or add its bin folder to PATH)",
     "Las pruebas que modifican datos (POST, PUT, PATCH, DELETE) solo se lanzan desde un navegador emparejado con el panel; un agente solo puede usar GET, HEAD u OPTIONS":
         "Probes that modify data (POST, PUT, PATCH, DELETE) can only be launched from a browser paired with the panel; an agent can only use GET, HEAD or OPTIONS",
     "No se pudo conectar con Basecamp. Revisa tu conexión a internet.":
@@ -299,6 +301,7 @@ TEMPLATES = [
      "The probe can only call the integration base URL ({0}); credentials are never sent to other domains"),
     ("El proyecto '{}' no tiene ningún API Manager o Swagger configurado", "Project '{0}' has no API Manager or Swagger configured"),
     ("Nodo '{}' no encontrado en la memoria", "Node '{0}' not found in memory"),
+    ("No se pudo copiar PostgreSQL con pg_dump: {}", "Could not back up PostgreSQL with pg_dump: {0}"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]
