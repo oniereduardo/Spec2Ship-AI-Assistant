@@ -1,0 +1,603 @@
+"""Tests reales de regresión para instaladores y scripts de arranque multiplataforma (S2S-020).
+
+Valida ejecutando los scripts reales (bash y pwsh cuando está disponible):
+- CA-01: Escáner previo de versiones (Python, Node.js, Git, PostgreSQL, WSL).
+- CA-02: Mensajes educativos con impacto en rendimiento y URLs antes de instalar.
+- CA-03: Creación y registro global del comando 'org' (org / org.cmd) en PATH.
+- CA-04: Persistencia de install_state.json, flujo --resume y tarea temporal de reinicio WSL.
+- CA-05: Assets oficiales de iconos (.ico, .icns, .png) y lanzadores visuales.
+- CA-06: Pre-flight check de start.sh, start.ps1 y start.bat (bloqueo WSL, limpieza one-shot, herramientas faltantes).
+"""
+
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.core.config import APP_ROOT
+
+INSTALL_SH = APP_ROOT / "install.sh"
+INSTALL_PS1 = APP_ROOT / "install.ps1"
+START_SH = APP_ROOT / "start.sh"
+START_PS1 = APP_ROOT / "start.ps1"
+START_BAT = APP_ROOT / "start.bat"
+BRAND_DIR = APP_ROOT / "docs" / "brand"
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _find_pwsh() -> str | None:
+    return shutil.which("pwsh") or (
+        "/opt/homebrew/bin/pwsh" if Path("/opt/homebrew/bin/pwsh").is_file() else None
+    )
+
+
+def _pwsh_env(tmp_path: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    pwsh_home = tmp_path / "pwsh-home"
+    pwsh_home.mkdir(parents=True, exist_ok=True)
+    env = {
+        **os.environ,
+        "HOME": str(pwsh_home),
+        "XDG_CONFIG_HOME": str(pwsh_home / ".config"),
+        "XDG_DATA_HOME": str(pwsh_home / ".local" / "share"),
+        "XDG_CACHE_HOME": str(pwsh_home / ".cache"),
+        "CI": "1",
+    }
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _make_controlled_path(
+    tmp_path: Path,
+    *,
+    include: list[str],
+    overrides: dict[str, str] | None = None,
+) -> Path:
+    """Construye un directorio bin aislado enlazando comandos reales y stubs opcionales."""
+    bin_dir = tmp_path / "controlled-bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for cmd in include:
+        if overrides and cmd in overrides:
+            continue
+        src = shutil.which(cmd)
+        if src:
+            target = bin_dir / cmd
+            if not target.exists():
+                os.symlink(src, target)
+    if overrides:
+        for cmd, script_body in overrides.items():
+            stub = bin_dir / cmd
+            stub.write_text(script_body, encoding="utf-8")
+            stub.chmod(0o755)
+    return bin_dir
+
+
+def _write_state(state_dir: Path, payload: dict) -> Path:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    path = state_dir / "install_state.json"
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return path
+
+
+# ============================================================================
+# CA-05: Integridad binaria de los iconos oficiales (.ico, .icns, .png)
+# ============================================================================
+
+class TestBrandIconAssets:
+    def test_ico_contains_valid_multiresolution_png_entries(self):
+        ico_path = BRAND_DIR / "spec2ship.ico"
+        assert ico_path.is_file(), "Falta docs/brand/spec2ship.ico para Windows"
+        data = ico_path.read_bytes()
+        reserved, icon_type, count = struct.unpack_from("<HHH", data, 0)
+        assert reserved == 0
+        assert icon_type == 1
+        assert count >= 6
+        widths = []
+        for idx in range(count):
+            w, h, _cc, _res, _planes, bpp, size, offset = struct.unpack_from("<BBBBHHII", data, 6 + idx * 16)
+            actual_w = 256 if w == 0 else w
+            actual_h = 256 if h == 0 else h
+            assert actual_w == actual_h
+            assert bpp == 32
+            assert data[offset : offset + 8] == PNG_MAGIC
+            assert size > 0
+            widths.append(actual_w)
+        assert {16, 32, 48, 64, 128, 256}.issubset(set(widths))
+
+    def test_icns_has_valid_apple_header_and_retina_chunks(self):
+        icns_path = BRAND_DIR / "spec2ship.icns"
+        assert icns_path.is_file(), "Falta docs/brand/spec2ship.icns para macOS"
+        data = icns_path.read_bytes()
+        assert data[:4] == b"icns"
+        declared_len = struct.unpack_from(">I", data, 4)[0]
+        assert declared_len == len(data)
+        pos = 8
+        tags = set()
+        while pos < len(data):
+            tag = data[pos : pos + 4]
+            chunk_len = struct.unpack_from(">I", data, pos + 4)[0]
+            assert chunk_len > 8
+            assert data[pos + 8 : pos + 16] == PNG_MAGIC
+            tags.add(tag)
+            pos += chunk_len
+        assert {b"icp4", b"ic09", b"ic10"}.issubset(tags)
+
+    def test_linux_png_isotipo_exists_and_is_valid_png(self):
+        png_path = BRAND_DIR / "spec2ship-isotipo-512.png"
+        assert png_path.is_file()
+        assert png_path.read_bytes()[:8] == PNG_MAGIC
+
+
+# ============================================================================
+# CA-01 / CA-02 / CA-03 / CA-04 / CA-05: Scripts Unix reales (install.sh)
+# ============================================================================
+
+class TestUnixInstallerRealFlows:
+    def test_shell_scripts_pass_bash_syntax_check(self):
+        bash = shutil.which("bash")
+        if not bash:
+            pytest.skip("bash no disponible")
+        for script in (INSTALL_SH, START_SH):
+            res = subprocess.run([bash, "-n", str(script)], capture_output=True, text=True, timeout=10)
+            assert res.returncode == 0, f"Error de sintaxis en {script.name}: {res.stderr}"
+
+    def test_install_sh_what_if_scans_without_disk_mutations(self, tmp_path):
+        bash = shutil.which("bash")
+        if not bash:
+            pytest.skip("bash no disponible")
+        orch_root = tmp_path / "orch-root"
+        state_dir = tmp_path / "state-dir"
+        env = {
+            **os.environ,
+            "ORCH_ROOT": str(orch_root),
+            "ORCH_STATE_DIR": str(state_dir),
+            "CI": "1",
+        }
+        res = subprocess.run(
+            [bash, str(INSTALL_SH), "--what-if", "--no-start", "--no-pause", "--no-path"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "Diagnóstico de requisitos del sistema" in res.stdout
+        for tool_label in ("Python", "Node.js", "Git", "PostgreSQL"):
+            assert tool_label in res.stdout
+        assert "org, orch" in res.stdout
+        assert not orch_root.exists(), "--what-if no debe crear ORCH_ROOT"
+        assert not state_dir.exists(), "--what-if no debe crear ORCH_STATE_DIR"
+
+    def test_install_sh_detects_outdated_node_and_prints_education(self, tmp_path):
+        bash = shutil.which("bash")
+        if not bash:
+            pytest.skip("bash no disponible")
+        fake_bin = _make_controlled_path(
+            tmp_path,
+            include=["git", "python3", "python3.14", "python3.13", "python3.12", "python3.11", "uname", "mkdir"],
+            overrides={
+                "node": "#!/bin/sh\necho v14.21.0\n",
+                "npm": "#!/bin/sh\necho 6.14.18\n",
+            },
+        )
+        orch_root = tmp_path / "orch-outdated-node"
+        state_dir = tmp_path / "state-outdated-node"
+        env = {
+            **os.environ,
+            "PATH": str(fake_bin),
+            "ORCH_ROOT": str(orch_root),
+            "ORCH_STATE_DIR": str(state_dir),
+            "CI": "1",
+        }
+        res = subprocess.run(
+            [bash, str(INSTALL_SH), "--no-start", "--no-pause", "--no-path"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        combined = res.stdout + res.stderr
+        assert res.returncode == 1
+        assert "DESACTUALIZADO" in combined
+        assert "¿Para qué sirve?:" in combined
+        assert "Rendimiento:" in combined
+        assert "https://nodejs.org" in combined
+        assert not orch_root.exists()
+
+    def test_install_sh_detects_missing_git_with_controlled_path(self, tmp_path):
+        bash = shutil.which("bash")
+        if not bash:
+            pytest.skip("bash no disponible")
+        fake_bin = _make_controlled_path(
+            tmp_path,
+            include=["node", "npm", "python3", "python3.14", "python3.13", "python3.12", "python3.11", "uname"],
+        )
+        orch_root = tmp_path / "orch-no-git"
+        env = {
+            **os.environ,
+            "PATH": str(fake_bin),
+            "ORCH_ROOT": str(orch_root),
+            "ORCH_STATE_DIR": str(tmp_path / "state-no-git"),
+            "CI": "1",
+        }
+        res = subprocess.run(
+            [bash, str(INSTALL_SH), "--no-start", "--no-pause", "--no-path"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert res.returncode == 1
+        assert "Falta git." in res.stderr
+        assert "https://git-scm.com" in res.stderr
+        assert "¿Para qué sirve?:" in res.stdout
+        assert not orch_root.exists()
+
+    def test_install_sh_resume_flag_recognized_in_what_if(self, tmp_path):
+        bash = shutil.which("bash")
+        if not bash:
+            pytest.skip("bash no disponible")
+        state_dir = tmp_path / "resume-state"
+        _write_state(
+            state_dir,
+            {
+                "schema_version": 1,
+                "selected_tools": {"python": True, "node": True, "git": True, "postgresql": False, "wsl": True},
+                "installed_tools": {"python": True, "node": True, "git": True, "postgresql": False, "wsl": True},
+                "wsl_pending_reboot": True,
+                "resume_after_reboot": True,
+                "auto_start_pending_cleanup": False,
+                "org_in_path": False,
+                "launcher_created": False,
+            },
+        )
+        env = {
+            **os.environ,
+            "ORCH_ROOT": str(tmp_path / "orch-resume"),
+            "ORCH_STATE_DIR": str(state_dir),
+            "CI": "1",
+        }
+        res = subprocess.run(
+            [bash, str(INSTALL_SH), "--resume", "--what-if", "--no-start", "--no-pause", "--no-path"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "Reanudando instalación (--resume)" in res.stdout
+        assert "Estado de reanudación limpiado" in res.stdout
+
+    def test_install_sh_has_org_launcher_and_no_external_packaging_dependency(self):
+        content = INSTALL_SH.read_text(encoding="utf-8")
+        assert "import packaging" not in content, "install.sh no debe depender de packaging"
+        assert 'cat > "$ORCH_ROOT/bin/org"' in content
+        assert "/usr/local/bin/org" in content
+        assert "Spec2Ship AI Assistant.app" in content
+        assert "Spec2Ship.command" in content
+        assert "spec2ship.desktop" in content
+
+
+# ============================================================================
+# CA-06: Pre-flight check real en start.sh
+# ============================================================================
+
+class TestStartShPreflightReal:
+    def test_blocks_when_wsl_pending_reboot_is_true(self, tmp_path):
+        bash = shutil.which("bash")
+        if not bash:
+            pytest.skip("bash no disponible")
+        state_dir = tmp_path / "state-wsl-block"
+        _write_state(
+            state_dir,
+            {
+                "schema_version": 1,
+                "selected_tools": {"python": True, "node": True, "git": True, "postgresql": False, "wsl": True},
+                "wsl_pending_reboot": True,
+                "resume_after_reboot": False,
+                "auto_start_pending_cleanup": False,
+            },
+        )
+        res = subprocess.run(
+            [bash, str(START_SH), "--preflight-only"],
+            env={**os.environ, "ORCH_STATE_DIR": str(state_dir), "CI": "1"},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert res.returncode == 1
+        assert "ARRANQUE BLOQUEADO" in (res.stdout + res.stderr)
+        assert "wsl_pending_reboot" in (res.stdout + res.stderr)
+
+    def test_blocks_when_selected_tool_missing_or_outdated(self, tmp_path):
+        bash = shutil.which("bash")
+        if not bash:
+            pytest.skip("bash no disponible")
+        state_dir = tmp_path / "state-missing-git"
+        _write_state(
+            state_dir,
+            {
+                "schema_version": 1,
+                "selected_tools": {"python": True, "node": True, "git": True, "postgresql": False},
+                "wsl_pending_reboot": False,
+                "auto_start_pending_cleanup": False,
+            },
+        )
+        # PATH sin git y con node desactualizado
+        fake_bin = _make_controlled_path(
+            tmp_path,
+            include=["python3", "python3.14", "python3.13", "python3.12", "python3.11", "dirname", "pwd"],
+            overrides={
+                "node": "#!/bin/sh\necho v16.20.0\n",
+                "npm": "#!/bin/sh\necho 8.19.4\n",
+            },
+        )
+        res = subprocess.run(
+            [bash, str(START_SH), "--preflight-only"],
+            env={**os.environ, "PATH": str(fake_bin), "ORCH_STATE_DIR": str(state_dir), "CI": "1"},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        combined = res.stdout + res.stderr
+        assert res.returncode == 1
+        assert "Node.js >= 18" in combined
+        assert "Git" in combined
+
+    def test_passes_and_cleans_oneshot_autostart_flag_after_reboot(self, tmp_path):
+        bash = shutil.which("bash")
+        if not bash:
+            pytest.skip("bash no disponible")
+        state_dir = tmp_path / "state-cleanup"
+        state_file = _write_state(
+            state_dir,
+            {
+                "schema_version": 1,
+                "selected_tools": {"python": True, "node": True, "git": True, "postgresql": False},
+                "wsl_pending_reboot": False,
+                "auto_start_pending_cleanup": True,
+            },
+        )
+        fake_home = tmp_path / "fake-home"
+        fake_home.mkdir()
+        res = subprocess.run(
+            [bash, str(START_SH), "--preflight-only"],
+            env={**os.environ, "HOME": str(fake_home), "ORCH_STATE_DIR": str(state_dir), "CI": "1"},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "Pre-flight check completado sin bloqueos" in res.stdout
+        updated = json.loads(state_file.read_text(encoding="utf-8"))
+        assert updated["auto_start_pending_cleanup"] is False
+
+    def test_legacy_mode_passes_without_install_state_file(self, tmp_path):
+        bash = shutil.which("bash")
+        if not bash:
+            pytest.skip("bash no disponible")
+        empty_state_dir = tmp_path / "no-state-yet"
+        res = subprocess.run(
+            [bash, str(START_SH), "--preflight-only"],
+            env={**os.environ, "ORCH_STATE_DIR": str(empty_state_dir), "CI": "1"},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "Pre-flight check completado sin bloqueos" in res.stdout
+
+
+# ============================================================================
+# CA-01..CA-06: Scripts Windows reales (install.ps1, start.ps1, start.bat)
+# ============================================================================
+
+class TestWindowsScriptsRealAndAst:
+    def test_powershell_scripts_parse_without_ast_errors(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        cmd = (
+            "foreach ($p in @('"
+            + str(INSTALL_PS1)
+            + "', '"
+            + str(START_PS1)
+            + "')) { "
+            "$t=$null; $e=$null; "
+            "[System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$t, [ref]$e) | Out-Null; "
+            "if ($e.Count -gt 0) { $e | ForEach-Object { Write-Error ($p + ': ' + $_.Message) }; exit 1 } "
+            "}; Write-Host 'AST_OK'"
+        )
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-Command", cmd],
+            env=_pwsh_env(tmp_path),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "AST_OK" in res.stdout
+
+    def test_install_ps1_what_if_scans_without_disk_mutations(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        orch_root = tmp_path / "ps-root"
+        state_dir = tmp_path / "ps-state"
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(INSTALL_PS1), "--what-if", "--no-start", "--no-pause", "--no-path"],
+            env=_pwsh_env(tmp_path, {"ORCH_ROOT": str(orch_root), "ORCH_STATE_DIR": str(state_dir)}),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "Diagnóstico de requisitos del sistema" in res.stdout
+        for label in ("Python", "Node.js", "Git", "PostgreSQL", "WSL 2"):
+            assert label in res.stdout
+        assert "org.cmd" in res.stdout
+        assert not orch_root.exists()
+        assert not state_dir.exists()
+
+    def test_install_ps1_functions_state_semver_prompts_and_org_cmd(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        orch_root = tmp_path / "ps-unit-root"
+        state_dir = tmp_path / "ps-unit-state"
+        ps_code = f"""
+        . '{INSTALL_PS1}'
+        if ((Compare-SemVer '3.14.8' '3.11.0') -lt 0) {{ throw '3.14.8 debe ser >= 3.11.0' }}
+        if ((Compare-SemVer '3.10.9' '3.11.0') -ge 0) {{ throw '3.10.9 debe ser < 3.11.0' }}
+        if ((Compare-SemVer '16.15' '16.0.0') -lt 0)  {{ throw '16.15 debe ser >= 16.0.0' }}
+        if ((Compare-SemVer '15.9' '16.0.0') -ge 0)   {{ throw '15.9 debe ser < 16.0.0' }}
+        if (-not (Test-YesResponse '' $true))         {{ throw 'Enter vacío con DefaultYes debe ser true' }}
+        if (Test-YesResponse '' $false)               {{ throw 'Enter vacío con DefaultNo debe ser false' }}
+        if (-not (Test-YesResponse 'sí' $false))      {{ throw 'sí debe ser true' }}
+        if (Test-YesResponse 'n' $true)               {{ throw 'n debe ser false' }}
+
+        # Round-trip de estado compatible con PowerShell 5.1 (hashtable real, sin BOM)
+        $st = Get-DefaultInstallState
+        $st.selected_tools.wsl = $true
+        $st.wsl_pending_reboot = $true
+        $st.resume_after_reboot = $true
+        Save-InstallState -State $st -ForceWrite | Out-Null
+        $loaded = Load-InstallState
+        if (-not ($loaded -is [hashtable])) {{ throw 'Load-InstallState debe devolver hashtable' }}
+        if (-not $loaded.wsl_pending_reboot) {{ throw 'wsl_pending_reboot perdido' }}
+        if (-not $loaded.resume_after_reboot) {{ throw 'resume_after_reboot perdido' }}
+        $loaded.wsl_pending_reboot = $false
+        $loaded.resume_after_reboot = $false
+        Save-InstallState -State $loaded -ForceWrite | Out-Null
+
+        # Creación real de lanzadores CLI incluyendo org.cmd (CA-03)
+        Create-CliLaunchers
+        Write-Host 'UNIT_PS1_OK'
+        """
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-Command", ps_code],
+            env=_pwsh_env(tmp_path, {"ORCH_ROOT": str(orch_root), "ORCH_STATE_DIR": str(state_dir)}),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert res.returncode == 0, res.stderr + res.stdout
+        assert "UNIT_PS1_OK" in res.stdout
+
+        # Verificar UTF-8 sin BOM y flags limpiados en install_state.json
+        raw_bytes = (state_dir / "install_state.json").read_bytes()
+        assert not raw_bytes.startswith(b"\xef\xbb\xbf"), "install_state.json no debe incluir BOM UTF-8"
+        saved = json.loads(raw_bytes.decode("utf-8"))
+        assert saved["schema_version"] == 1
+        assert saved["wsl_pending_reboot"] is False
+        assert saved["resume_after_reboot"] is False
+
+        # Verificar existencia de org.cmd y alias compatibles
+        for cmd_name in ("org.cmd", "orch.cmd", "orch-open.cmd", "orch-test.cmd", "orch-update.cmd"):
+            assert (orch_root / "bin" / cmd_name).is_file(), f"Falta {cmd_name}"
+        assert (orch_root / "start.bat").is_file()
+        assert (orch_root / "start.ps1").is_file()
+
+    def test_start_ps1_preflight_blocks_wsl_reboot_pending(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        state_dir = tmp_path / "ps-start-wsl"
+        _write_state(
+            state_dir,
+            {
+                "schema_version": 1,
+                "selected_tools": {"python": True, "node": True, "git": True, "postgresql": False, "wsl": True},
+                "wsl_pending_reboot": True,
+                "auto_start_pending_cleanup": False,
+            },
+        )
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(START_PS1), "--preflight-only"],
+            env=_pwsh_env(tmp_path, {"ORCH_STATE_DIR": str(state_dir)}),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert res.returncode == 1
+        assert "ARRANQUE BLOQUEADO" in (res.stdout + res.stderr)
+
+    def test_start_ps1_preflight_passes_and_cleans_autostart_flag(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        state_dir = tmp_path / "ps-start-ok"
+        state_file = _write_state(
+            state_dir,
+            {
+                "schema_version": 1,
+                "selected_tools": {"python": True, "node": True, "git": True, "postgresql": False},
+                "wsl_pending_reboot": False,
+                "auto_start_pending_cleanup": True,
+            },
+        )
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(START_PS1), "-PreflightOnly"],
+            env=_pwsh_env(tmp_path, {"ORCH_STATE_DIR": str(state_dir)}),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert res.returncode == 0, res.stderr + res.stdout
+        assert "Pre-flight check completado sin bloqueos" in res.stdout
+        updated = json.loads(state_file.read_text(encoding="utf-8"))
+        assert updated["auto_start_pending_cleanup"] is False
+
+    def test_start_ps1_preflight_blocks_missing_selected_git(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        state_dir = tmp_path / "ps-start-no-git"
+        _write_state(
+            state_dir,
+            {
+                "schema_version": 1,
+                "selected_tools": {"python": True, "node": True, "git": True, "postgresql": False},
+                "wsl_pending_reboot": False,
+                "auto_start_pending_cleanup": False,
+            },
+        )
+        fake_bin = _make_controlled_path(
+            tmp_path,
+            include=["python3", "node", "npm"],
+        )
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(START_PS1), "-PreflightOnly"],
+            env=_pwsh_env(tmp_path, {"PATH": str(fake_bin), "ORCH_STATE_DIR": str(state_dir)}),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert res.returncode == 1
+        assert "Git" in (res.stdout + res.stderr)
+
+    def test_windows_compatibility_guards_and_start_bat_structure(self):
+        install_ps1 = INSTALL_PS1.read_text(encoding="utf-8")
+        start_ps1 = START_PS1.read_text(encoding="utf-8")
+        start_bat = START_BAT.read_text(encoding="utf-8")
+
+        # Compatibilidad estricta con Windows PowerShell 5.1 (sin ConvertFrom-Json -Depth)
+        assert not re.search(r"ConvertFrom-Json\s+-Depth", install_ps1)
+        assert not re.search(r"ConvertFrom-Json\s+-Depth", start_ps1)
+        # Sin overflow de [byte]256 en generador ICO
+        assert "[byte]256" not in install_ps1
+        # Registro y auto-eliminación de tareas temporales de Windows
+        assert "OrchestratorInstallResume" in install_ps1
+        assert "Unregister-ScheduledTask" in install_ps1
+        assert "OrchestratorAutoStart" in start_ps1
+        assert "Unregister-ScheduledTask" in start_ps1
+        # start.bat delega a start.ps1 y no tiene condiciones batch imposibles encadenadas
+        assert 'start.ps1" %*' in start_bat
+        assert "wsl_pending_reboot" in start_bat
+        assert not re.search(r'if /i "%CHOICE%"=="S"\s+if /i "%CHOICE%"=="SI"', start_bat)
