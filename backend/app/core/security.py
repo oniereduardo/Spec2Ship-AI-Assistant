@@ -30,6 +30,14 @@ def _deny(status: int, detail: str, request=None) -> JSONResponse:
 
 class LocalOnlyMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
+        from .events import reset_caller, set_caller
+        caller = set_caller(request.headers.get("x-orchestrator-client"), request.headers.get("x-orchestrator-agent"))
+        try:
+            return await self._dispatch(request, call_next)
+        finally:
+            reset_caller(caller)
+
+    async def _dispatch(self, request, call_next):
         host = request.headers.get("host", "")
         if host and not LOCAL.match(host):
             return _deny(403, f"Host no local rechazado: {host}", request)

@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 
 from .repository import session, now, row, rows
-from app.core.events import publish
+from app.core.events import publish, publish_agent_activity
 from app.shared.schemas import EdgeIn, GraphSyncIn, NodeIn, NodePatch
 from app.modules.memory_graph import sync as graph_sync
 
@@ -172,9 +172,7 @@ def get_context(
     )
     res = build_context_from_db(req).model_dump()
     node_ids = [it["node"]["id"] for it in res.get("items", [])[:16]]
-    publish(
-        "graph.activity",
-        {"action": "context", "project_id": project_id, "node_id": f"project:{project_id}", "node_ids": node_ids},
+    publish_agent_activity({"action": "context", "project_id": project_id, "node_id": f"project:{project_id}", "node_ids": node_ids},
     )
     return res
 
@@ -191,9 +189,7 @@ def get_hybrid_search(
     if not q or len(q.strip()) < 2:
         raise HTTPException(400, "La consulta debe tener al menos 2 caracteres")
     res = hybrid_search_graph(q.strip(), workspace_id=workspace_id, project_id=project_id, role=role, limit=limit)
-    publish(
-        "graph.activity",
-        {
+    publish_agent_activity({
             "action": "hybrid_search",
             "query": q.strip(),
             "project_id": project_id,

@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from app.core.config import HOME, ORCH_ROOT, PROJECTS_DIR, SKILLS_DIR, SYSTEM_SKILL_DIRS
 from .repository import session, rows
-from app.core.events import publish
+from app.core.events import publish, publish_agent_activity
 
 
 FRONTMATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.S)
@@ -512,6 +512,6 @@ def skill_detail(id: str):
             slug = re.sub(r"[^a-z0-9]+", "-", Path(s["path"]).name.lower()).strip("-") or "item"
             pid = s.get("project_id") or None
             nid = f"cap:skill:{pid}:{slug}" if pid else f"cap:skill:{slug}"
-            publish("graph.activity", {"action": "read_skill", "node_id": nid, "project_id": pid, "skill_id": id})
+            publish_agent_activity({"action": "read_skill", "node_id": nid, "project_id": pid, "skill_id": id})
             return {**s, "frontmatter": parsed["meta"], "content": parsed["body"]}
     raise HTTPException(404, "Skill no encontrada")

@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from app.core.context import current_workspace_id
-from app.core.events import publish
+from app.core.events import publish, publish_agent_activity
 from app.db.models import normalize_canonical_key
 from app.modules.memory_graph import canonical_resolver, repository
 from app.modules.memory_graph.sync import node_id_project
@@ -304,9 +304,7 @@ def get_ecosystem_neighbors(
     active_ids.extend(f"project:{p['project_id']}" for p in res["upstream"][:8])
     active_ids.extend(f"project:{p['project_id']}" for p in res["downstream"][:8])
     active_ids.extend(c["node_id"] for c in res["shared_contracts"][:16])
-    publish(
-        "graph.activity",
-        {
+    publish_agent_activity({
             "action": "get_ecosystem_neighbors",
             "project_id": project_id,
             "node_id": f"project:{project_id}",
@@ -423,7 +421,7 @@ def inspect_contract(
         "business_rules": rules,
         "breaking_changes": meta.get("breaking_changes") or [],
     }
-    publish("graph.activity", {"action": "inspect_contract", "node_id": node["id"], "canonical_key": res["canonical_key"]})
+    publish_agent_activity({"action": "inspect_contract", "node_id": node["id"], "canonical_key": res["canonical_key"]})
     return res
 
 
@@ -531,9 +529,7 @@ def check_integration_compatibility(
         "details": details,
     }
     active_ids = [f"project:{project_id}", *target_ids[:20]]
-    publish(
-        "graph.activity",
-        {
+    publish_agent_activity({
             "action": "check_integration_compatibility",
             "project_id": project_id,
             "node_id": f"project:{project_id}",
@@ -703,9 +699,7 @@ def read_memory_node(
         if _pid_from_node(e["source"]) or _pid_from_node(e["target"])
     })
     active_ids = [node["id"], *(f"project:{pid}" for pid in connected_projects[:12])]
-    publish(
-        "graph.activity",
-        {
+    publish_agent_activity({
             "action": "read_memory_node",
             "project_id": node.get("project_id") or (connected_projects[0] if len(connected_projects) == 1 else ""),
             "node_id": node["id"],
@@ -868,9 +862,13 @@ def mcp_http_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
 
 def run_stdio() -> None:
     """Ejecuta el servidor MCP sobre stdin/stdout (para Cursor, Claude Desktop, Antigravity, VS Code)."""
+    import os
+
+    from app.core.events import set_caller
     from app.db import init_db
 
     init_db()
+    set_caller("mcp", os.environ.get("ORCH_AGENT", ""))
     for line in sys.stdin:
         raw = line.strip()
         if not raw:

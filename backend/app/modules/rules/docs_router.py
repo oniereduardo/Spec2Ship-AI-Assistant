@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 
 from app.core.config import ORCH_ROOT
-from app.core.events import publish
+from app.core.events import publish, publish_agent_activity
 from app.shared.schemas import DocWrite
 
 router = APIRouter(prefix="/api/docs", tags=["docs"])
@@ -85,7 +85,7 @@ def read_doc(path: str):
     import re as _re
     slug = _re.sub(r"[^a-z0-9]+", "-", p.stem.lower()).strip("-") or "item"
     nid = f"rule:{m['project_id']}:{slug}" if m.get("project_id") else f"rule:global:{slug}"
-    publish("graph.activity", {"action": "read_rule", "node_id": nid, "project_id": m.get("project_id"), "path": m["path"]})
+    publish_agent_activity({"action": "read_rule", "node_id": nid, "project_id": m.get("project_id"), "path": m["path"]})
     return {**m, "content": p.read_text(encoding="utf-8")}
 
 
