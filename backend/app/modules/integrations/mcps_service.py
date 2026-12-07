@@ -320,7 +320,7 @@ class ImportAgentMcpsIn(BaseModel):
 
 
 def import_mcps_from_agent(body: ImportAgentMcpsIn):
-    """Importa al registro del orquestador los MCPs seleccionados de un agente configurado (sin copiar secretos)."""
+    """Importa al registro de Spec2Ship los MCPs seleccionados de un agente configurado (sin copiar secretos)."""
     reg = _load_registry()
     agents = _scan_configured_agents_mcps(reg)
     target = next((a for a in agents if a["name"].lower() == body.agent.strip().lower()), None)

@@ -148,7 +148,7 @@ def start() -> dict:
         if not how:
             _pending.clear()
             raise PairingError(503, "No hay forma de mostrarte el código: sin escritorio ni terminal interactiva. "
-                                    "Arranca el orquestador desde una terminal (./start.sh) y vuelve a intentarlo")
+                                    "Arranca Spec2Ship desde una terminal (./start.sh) y vuelve a intentarlo")
         _last_start = now
         _pending.clear()
         _pending.update({"code": code, "expires": now + CODE_TTL, "attempts": 0})

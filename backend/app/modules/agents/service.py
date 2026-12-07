@@ -349,7 +349,7 @@ def apply_hook(name: str, body: HookIn):
 
 
 def preview_instructions(name: str, action: Literal["install", "uninstall"] = "install"):
-    """Vista previa del archivo global de instrucciones del agente con el bloque del orquestador (no toca nada)."""
+    """Vista previa del archivo global de instrucciones del agente con el bloque de Spec2Ship (no toca nada)."""
     from app.modules.agents import instructions
     a = _agent_or_404(name)
     try:

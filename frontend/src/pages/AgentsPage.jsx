@@ -126,7 +126,7 @@ export default function Agents({ project = 'all', byId, go, arg, setCrumb }) {
                   </div>
                 </div>
                 <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>
-                  {L('Se ha conectado al orquestador, pero no está en tus agentes. Añádelo para definir su rol, color y entrega de mensajes.', 'Connected to the orchestrator, but not in your configured agents yet. Add it to define its role, color, and message delivery.')}
+                  {L('Se ha conectado a Spec2Ship, pero no está en tus agentes. Añádelo para definir su rol, color y entrega de mensajes.', 'Connected to Spec2Ship, but not in your configured agents yet. Add it to define its role, color, and message delivery.')}
                 </p>
                 <div style={{ marginTop: 'auto', display: 'flex', gap: 8 }}>
                   <button type="button" className="btnp" onClick={() => setAgentModal({ agent: { ...d, configured: false } })}
@@ -145,7 +145,7 @@ export default function Agents({ project = 'all', byId, go, arg, setCrumb }) {
         <InfoNote
           title={L('Cómo leer esta pantalla', 'How to read this screen')}
           items={[
-            { color: '#2FB67C', label: L('En línea', 'Online'), text: L('el agente se ha comunicado con el orquestador en los últimos 2 minutos.', 'the agent has talked to the orchestrator in the last 2 minutes.') },
+            { color: '#2FB67C', label: L('En línea', 'Online'), text: L('el agente se ha comunicado con Spec2Ship en los últimos 2 minutos.', 'the agent has talked to Spec2Ship in the last 2 minutes.') },
             { color: 'var(--acc)', label: L('Entrega automática', 'Automatic delivery'), text: L('tus mensajes le llegan solos cuando empieza su siguiente turno.', 'your messages reach it on their own when its next turn starts.') },
           ]}
         />
@@ -319,7 +319,7 @@ function AgentCard({ a, go, chatOpen, onToggleChat, roleCatalog, onOpenHook, onO
       )}
       {needsInstructions && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 9px', borderRadius: 7, background: 'rgba(210,153,34,.08)', border: '1px solid rgba(210,153,34,.35)', fontSize: 11.5 }}>
-          <span style={{ flex: 1, color: '#D29922' }} title={L('El agente aún no sabe dónde están las reglas del orquestador', 'The agent does not know yet where the orchestrator rules are')}>{L('Faltan las indicaciones del orquestador', 'Orchestrator instructions missing')}</span>
+          <span style={{ flex: 1, color: '#D29922' }} title={L('El agente aún no sabe dónde están las reglas de Spec2Ship', 'The agent does not know yet where the Spec2Ship rules are')}>{L('Faltan las indicaciones de Spec2Ship', 'Spec2Ship instructions missing')}</span>
           <button type="button" className="hv" onClick={onOpenInstructions} style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid rgba(210,153,34,.45)', color: '#D29922', fontSize: 11 }}>
             {L('Añadir', 'Add')}
           </button>

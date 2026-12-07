@@ -332,7 +332,7 @@ function Invoke-PreflightCheck {
     try { if ([Console]::IsInputRedirected) { $interactive = $false } } catch { }
 
     if ($interactive) {
-      $ans = Read-Host '  ¿Deseas reiniciar ahora y programar el auto-arranque del orquestador al iniciar sesión? [S/n]'
+      $ans = Read-Host '  ¿Deseas reiniciar ahora y programar el auto-arranque de Spec2Ship al iniciar sesión? [S/n]'
       if (Test-YesResponse -InputText $ans -DefaultYes $true) {
         $state.wsl_pending_reboot = $false
         $state.auto_start_pending_cleanup = $true

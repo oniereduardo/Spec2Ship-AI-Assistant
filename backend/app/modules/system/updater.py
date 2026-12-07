@@ -266,7 +266,7 @@ def check_updates(auto: bool = False) -> dict[str, Any]:
 
 
 def schedule_startup_check() -> None:
-    """Lanza una verificación asíncrona al iniciar el orquestador sin bloquear el arranque."""
+    """Lanza una verificación asíncrona al iniciar Spec2Ship sin bloquear el arranque."""
     def _run() -> None:
         try:
             check_updates(auto=True)
@@ -371,7 +371,7 @@ def start_apply() -> dict[str, Any]:
         if st.get("status") != "ready_to_apply":
             raise ValueError("No hay una actualización descargada lista para aplicar")
         if _is_dirty():
-            raise ValueError("Hay cambios locales sin guardar en el repositorio del orquestador")
+            raise ValueError("Hay cambios locales sin guardar en el repositorio de Spec2Ship")
         tag = str(st.get("tag") or "").strip()
         if not tag:
             raise ValueError("Falta la etiqueta de la actualización a aplicar")

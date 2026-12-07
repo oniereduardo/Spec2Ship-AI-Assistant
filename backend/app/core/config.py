@@ -1,4 +1,4 @@
-"""Rutas y constantes del orquestador global."""
+"""Rutas y constantes globales de Spec2Ship."""
 import os
 from pathlib import Path
 
@@ -46,7 +46,7 @@ EDITIONS = ("community", "enterprise")
 
 
 def edition() -> str:
-    """Edición activa del orquestador: ORCH_EDITION ('community' por defecto | 'enterprise')."""
+    """Edición activa de Spec2Ship: ORCH_EDITION ('community' por defecto | 'enterprise')."""
     raw = os.environ.get("ORCH_EDITION", "community").strip().lower()
     return "enterprise" if raw == "enterprise" else "community"
 

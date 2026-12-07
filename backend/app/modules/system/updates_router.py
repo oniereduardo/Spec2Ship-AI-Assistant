@@ -1,4 +1,4 @@
-"""API de verificación, descarga y aplicación de actualizaciones del orquestador."""
+"""API de verificación, descarga y aplicación de actualizaciones de Spec2Ship."""
 from fastapi import APIRouter, HTTPException
 
 from app.modules.system import updater

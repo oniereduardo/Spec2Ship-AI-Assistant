@@ -38,7 +38,7 @@ UA = "Spec2Ship Project Assistant (local)"
 
 
 def basecamp_credentials() -> dict[str, str]:
-    """client_id, client_secret y refresh_token del almacén seguro del orquestador."""
+    """client_id, client_secret y refresh_token del almacén seguro de Spec2Ship."""
     return {k: secrets.get(v) for k, v in CATALOG["basecamp"]["secrets"].items()}
 
 

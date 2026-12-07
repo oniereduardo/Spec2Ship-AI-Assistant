@@ -341,7 +341,7 @@ preflight_check() {
     printf '\n%s⚠ ARRANQUE BLOQUEADO: hay un reinicio pendiente de WSL/sistema (wsl_pending_reboot=true).%s\n' "$C_YELLOW" "$C_NC" >&2
     printf '  Reinicia el equipo antes de iniciar Spec2Ship Project Assistant.\n' >&2
     if [[ "$PREFLIGHT_ONLY" == "0" && -t 0 && -z "${CI:-}" && "${ORCH_NON_INTERACTIVE:-0}" != "1" ]]; then
-      printf '  ¿Deseas reiniciar ahora y programar el auto-arranque temporal del orquestador? [S/n] '
+      printf '  ¿Deseas reiniciar ahora y programar el auto-arranque temporal de Spec2Ship? [S/n] '
       local ans=""
       read -r ans || ans=""
       if is_yes "$ans" "S"; then

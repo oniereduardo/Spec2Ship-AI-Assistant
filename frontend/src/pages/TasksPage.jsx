@@ -388,7 +388,7 @@ function EmptyBoard({ project, projects, go, onNew }) {
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
         <button className="btnp" onClick={onNew} disabled={!projects.length} style={{ padding: '7px 14px', borderRadius: 7, background: 'var(--acc)', color: 'var(--accfg)', fontWeight: 500 }}>{L('Crear una tarea', 'Create a task')}</button>
         <Btn type="button" onClick={seed} loading={busy}>{L('Cargar tareas de ejemplo', 'Load sample tasks')}</Btn>
-        <button className="hv" onClick={() => go('docs', 'core-rules/00-orchestrator-protocol.md')} style={{ padding: '7px 14px', borderRadius: 7, border: '1px solid var(--line)' }}>{L('Revisar reglas del orquestador', 'Review orchestrator rules')}</button>
+        <button className="hv" onClick={() => go('docs', 'core-rules/00-orchestrator-protocol.md')} style={{ padding: '7px 14px', borderRadius: 7, border: '1px solid var(--line)' }}>{L('Revisar reglas de Spec2Ship', 'Review Spec2Ship rules')}</button>
       </div>
       <div className="mono" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', justifyContent: 'center', fontSize: 11, color: 'var(--muted)', paddingTop: 6 }}>
         <span style={{ color: '#2FB67C' }}>✓ {L('backend conectado', 'backend connected')}</span>

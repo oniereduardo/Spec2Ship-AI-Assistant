@@ -46,7 +46,7 @@ export const DELIVERY_FILE_LABEL = {
   'copilot-hook': '~/.copilot/hooks/orch-inbox.sh',
 }
 
-/** Archivo global de instrucciones de cada tipo de agente (bloque «Indicaciones del orquestador»). */
+/** Archivo global de instrucciones de cada tipo de agente (bloque «Indicaciones de Spec2Ship»). */
 export const INSTRUCTIONS_FILE_LABEL = {
   'claude-hook': '~/.claude/CLAUDE.md',
   'antigravity-hook': '~/.gemini/GEMINI.md',

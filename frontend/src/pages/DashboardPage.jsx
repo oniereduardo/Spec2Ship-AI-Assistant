@@ -227,7 +227,7 @@ export default function Dashboard({ project, projects, byId, go, setCrumb }) {
         </div>
       </div>
       <InfoNote title={L('De dónde salen estos datos', 'Where this data comes from')}
-        items={[{ text: L('Las cifras y los históricos se calculan con las tareas, los cambios de fase y los resultados de tests registrados en el orquestador.', 'Figures and history are calculated from the tasks, phase changes and test results recorded in the orchestrator.') }]} />
+        items={[{ text: L('Las cifras y los históricos se calculan con las tareas, los cambios de fase y los resultados de tests registrados en Spec2Ship.', 'Figures and history are calculated from the tasks, phase changes and test results recorded in Spec2Ship.') }]} />
     </section>
   )
 }

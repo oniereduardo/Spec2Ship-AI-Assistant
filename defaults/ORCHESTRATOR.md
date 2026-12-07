@@ -17,7 +17,7 @@ Punto de entrada único para los agentes de IA (Claude Code, Antigravity, OpenCo
 ## Dónde vive cada cosa (carpeta de datos, por defecto `~/.ai-orchestrator`)
 | Carpeta | Contenido |
 | :--- | :--- |
-| `core-rules/` | Reglas globales y el protocolo del orquestador. |
+| `core-rules/` | Reglas globales y el protocolo de Spec2Ship. |
 | `skills/` | Habilidades compartidas por todos los proyectos. |
 | `mcps/mcps.json` | Registro de MCPs (sin secretos). |
 | `actions/actions.json` | Acciones propias del usuario (`orch action list` / `orch action run <id>`). Los repositorios también pueden declarar `.spec2ship/actions.json`, que no puede usar `secret:`. Las acciones externas y las de repositorio solo las confirma el usuario desde un navegador emparejado: un agente no puede ejecutarlas con `orch action run`; pídeselo al usuario. |

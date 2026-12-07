@@ -741,7 +741,7 @@ EOF
 [Desktop Entry]
 Type=Application
 Name=Spec2Ship Project Assistant
-Comment=Plano de control arquitectónico y orquestador de agentes IA
+Comment=Asistente de proyectos gestionado con IA
 Exec=bash -lc 'export ORCH_ROOT="$ORCH_ROOT"; "$ORCH_ROOT/start.sh" && source "$APP/bin/_env.sh" && open_url "\$ORCH_API/"'
 Icon=$icon_target
 Terminal=false

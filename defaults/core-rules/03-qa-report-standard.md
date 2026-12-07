@@ -1,6 +1,6 @@
 # 🧪 Estándar Global de Reportes QA (`GLOBAL_QA_REPORT_STANDARD`)
 
-> Regla global permanente y obligatoria para **todos los proyectos registrados o futuros** en el orquestador, independientemente del stack tecnológico.
+> Regla global permanente y obligatoria para **todos los proyectos registrados o futuros** en Spec2Ship, independientemente del stack tecnológico.
 
 Al finalizar la implementación de una funcionalidad, una modificación o un ciclo de pruebas en cualquier proyecto, todo informe QA (en Markdown y sus exportaciones a PDF y DOCX) debe respetar estrictamente las 5 secciones siguientes:
 

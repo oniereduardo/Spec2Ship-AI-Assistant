@@ -220,8 +220,8 @@ function DeliveryHint({ to, pending }) {
           `last seen ${ago(a.last_seen, Date.now(), lang)}`,
         );
   const phrase = L(
-    "Revisa tu buzón del orquestador y responde a los mensajes pendientes.",
-    "Check your orchestrator inbox and reply to pending messages.",
+    "Revisa tu buzón de Spec2Ship y responde a los mensajes pendientes.",
+    "Check your Spec2Ship inbox and reply to pending messages.",
   );
   const cmd = `ORCH_AGENT="${to}" ~/.ai-orchestrator/bin/orch inbox`;
   const btn = {

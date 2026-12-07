@@ -181,8 +181,8 @@ export default function Mcps({
         : L(`Probar conexión con ${s.name}`, `Test connection to ${s.name}`),
       detail: isScript(s)
         ? L(
-            "Se ejecutará este comando en tu equipo desde el espacio local del orquestador.",
-            "This command will run on your machine from the local orchestrator workspace.",
+            "Se ejecutará este comando en tu equipo desde el espacio local de Spec2Ship.",
+            "This command will run on your machine from the local Spec2Ship workspace.",
           )
         : L(
             "Se abre una sesión MCP y se piden sus herramientas; no se ejecuta ninguna.",

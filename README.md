@@ -2,9 +2,9 @@
 
 > [Read in English](README.en.md) · [Guía Enterprise y Licenciamiento](docs/ENTERPRISE.md) · [Guía de inicio (ES)](docs/getting-started.es.md) · [Getting Started (EN)](docs/getting-started.en.md) · [Changelog](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) · [Licencia Community](LICENSE) · [Licencia Comercial](LICENSE-COMMERCIAL.md)
 
-**Spec2Ship Project Assistant** es un **Plano de Control Arquitectónico y Orquestador Multi-Agente de IA** diseñado para coordinar agentes de desarrollo (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot o agentes propios) sobre uno o varios repositorios interconectados.
+**Spec2Ship Project Assistant** es un **asistente de proyectos de software gestionado con inteligencia artificial**: convierte las especificaciones en tareas planificadas, las reparte entre agentes de IA (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot o agentes propios) y sigue cada una hasta la entrega, con aprobación de planes, QA y trazabilidad sobre uno o varios repositorios interconectados.
 
-Resuelve la fragmentación entre agentes mediante:
+Para ello combina:
 - **Grafo de Memoria Relacional Cross-Project (PostgreSQL 16 + SQLAlchemy 2 + Alembic):** conecta proyectos, módulos, reglas operativas, habilidades y contratos API bajo identidades canónicas (`canonical_key`) y relaciones tipadas (`EXPOSES`, `CONSUMES`, `IMPLEMENTS`, `GOVERNED_BY`, `DEPENDS_ON`).
 - **Interoperabilidad políglota y API Managers / Swaggers:** ingesta AST con Tree-sitter y especificaciones OpenAPI/Swagger/WSO2 (con autenticación multi-IdP en el llavero del sistema), detección de *breaking changes* y generación de tareas por endpoints pendientes.
 - **Protocolo *Memory-First* vía MCP local (`/api/mcp`):** servidor MCP (HTTP JSON-RPC 2.0 y stdio) con 9 herramientas para consultar contexto priorizado (`ContextBuilder` de 1 a 3 saltos con reglas obligatorias garantizadas), búsqueda híbrida RRF, inspección de contratos y pruebas en vivo de endpoints.

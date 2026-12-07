@@ -2,7 +2,7 @@
 
 > [Leer en español](README.md) · [Enterprise Architecture & Licensing](docs/ENTERPRISE.md) · [Getting Started (EN)](docs/getting-started.en.md) · [Guía de inicio (ES)](docs/getting-started.es.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Community License](LICENSE) · [Commercial License](LICENSE-COMMERCIAL.md)
 
-**Spec2Ship Project Assistant** is an **Architectural Control Plane and Multi-Agent AI Orchestrator** built to coordinate coding agents (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot, or custom agents) across interconnected repositories.
+**Spec2Ship Project Assistant** is an **AI-managed software project assistant**: it turns specifications into planned tasks, assigns them to AI agents (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot, or custom agents) and follows each one through to delivery, with plan approval, QA, and traceability across one or more interconnected repositories.
 
 Key capabilities implemented today:
 - **Cross-Project Relational Memory Graph (PostgreSQL 16 + SQLAlchemy 2 + Alembic):** connects projects, modules, operational rules, skills, and API contracts via canonical identities (`canonical_key`) and typed edges (`EXPOSES`, `CONSUMES`, `IMPLEMENTS`, `GOVERNED_BY`, `DEPENDS_ON`).

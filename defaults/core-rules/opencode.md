@@ -1,4 +1,4 @@
-# OpenCode con el orquestador
+# OpenCode con Spec2Ship
 
 - Usa `ORCH_AGENT="<tu nombre en Ajustes › Agentes>"` en cada llamada a `orch` (por ejemplo `OpenCode`).
 - **Buzón automático:** con la entrega automática instalada (Ajustes › Agentes › Instalar), el plugin `~/.config/opencode/plugins/orch-inbox.js` ejecuta `orch inbox --hook=plain` y añade los mensajes del usuario a tu contexto. Sin él, revisa el buzón con `orch inbox` al empezar cada tarea.

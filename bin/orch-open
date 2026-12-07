@@ -49,7 +49,7 @@ if [[ -n "$PROJECT" ]]; then
   URL="$FRONT/?project=$PROJECT"
   echo "• Proyecto: $PROJECT"
 else
-  echo "• Carpeta no registrada en el orquestador: se abre con todos los proyectos"
+  echo "• Carpeta no registrada en Spec2Ship: se abre con todos los proyectos"
 fi
 URL="$URL#/$VIEW"
 

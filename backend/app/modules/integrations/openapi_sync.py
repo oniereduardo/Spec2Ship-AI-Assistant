@@ -1,5 +1,5 @@
 """Conector «Contrato OpenAPI → tareas»: descarga el contrato de una API, detecta los endpoints que el código del
-proyecto aún no usa y los planifica como tareas del orquestador (una por etiqueta, con subtareas por capa).
+proyecto aún no usa y los planifica como tareas de Spec2Ship (una por etiqueta, con subtareas por capa).
 
 Configuración (no secreta) en la entrada del registro de conectores, `type: "openapi"`:
 

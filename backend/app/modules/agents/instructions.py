@@ -1,11 +1,11 @@
-"""Indicaciones del orquestador en el archivo global de instrucciones de cada agente.
+"""Indicaciones de Spec2Ship en el archivo global de instrucciones de cada agente.
 
 - claude-hook      → ~/.claude/CLAUDE.md
 - antigravity-hook → ~/.gemini/GEMINI.md
 - opencode-plugin  → ~/.config/opencode/AGENTS.md
 
 Se añade un bloque delimitado por marcas (una por agente) y el resto del archivo no se toca. Antes de modificar un
-archivo existente se guarda una copia «<archivo>.orch-bak». Si el archivo ya apunta al orquestador sin las marcas
+archivo existente se guarda una copia «<archivo>.orch-bak». Si el archivo ya apunta a Spec2Ship sin las marcas
 (indicaciones escritas a mano), se informa como «manual» y no se instala nada salvo que se pida expresamente.
 """
 import os
@@ -64,13 +64,13 @@ def block(agent: str, lang: str | None = None) -> str:
     if lang == "en":
         body = f"""## Spec2Ship Project Assistant
 
-You are **{agent}**. In the projects registered in the orchestrator (`{orch_projects}`):
+You are **{agent}**. In the projects registered in Spec2Ship (`{orch_projects}`):
 
 1. Read `{root}/ORCHESTRATOR.md` and follow `{root}/core-rules/00-orchestrator-protocol.md` plus the mandatory global standards (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
 2. **Memory-First**: before exploring or editing, query the Neural Memory Graph via the `spec2ship-memory-graph` MCP (`get_project_context`, `inspect_contract`, `search_memory_graph`) or `{orch} -p <id> graph context --role <role>`.
 3. Your role rules: `{rules}` (plus `{root}/projects/<id>/rules/` if it exists). Skills: `{root}/skills/`. Code map: `{root}/projects/<id>/context/PROJECT_MAP.md`.
 4. Report every task, plan, status change, test result and handoff with `{orch} …`.
-   If the orchestrator does not answer: `{start_cmd}`.
+   If Spec2Ship does not answer: `{start_cmd}`.
 5. Documents the user asks for (reports, plans, specs…): save them as `.md` with
    `{orch} artifact save -t "Title" -f file.md --type <type>`.
 
@@ -78,13 +78,13 @@ Outside those projects, this block does not apply."""
     else:
         body = f"""## Spec2Ship Project Assistant
 
-Eres **{agent}**. En los proyectos registrados en el orquestador (`{orch_projects}`):
+Eres **{agent}**. En los proyectos registrados en Spec2Ship (`{orch_projects}`):
 
 1. Lee `{root}/ORCHESTRATOR.md` y sigue `{root}/core-rules/00-orchestrator-protocol.md` junto con los estándares globales obligatorios (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
 2. **Memory-First**: antes de explorar o implementar, consulta el Grafo Neuronal de Memoria con el MCP `spec2ship-memory-graph` (`get_project_context`, `inspect_contract`, `search_memory_graph`) o con `{orch} -p <id> graph context --role <rol>`.
 3. Tus reglas de rol: `{rules}` (más `{root}/projects/<id>/rules/` si existe). Skills: `{root}/skills/`. Mapa del código: `{root}/projects/<id>/context/PROJECT_MAP.md`.
 4. Reporta cada tarea, plan, cambio de estado, resultado de test y relevo con `{orch} …`.
-   Si el orquestador no responde: `{start_cmd}`.
+   Si Spec2Ship no responde: `{start_cmd}`.
 5. Documentos que pida el usuario (informes, planes, specs…): guárdalos como `.md` con
    `{orch} artifact save -t "Título" -f archivo.md --type <tipo>`.
 
@@ -93,7 +93,7 @@ Fuera de esos proyectos, este bloque no aplica."""
 
 
 def _manual(text: str, agent: str) -> bool:
-    """El archivo ya apunta al orquestador sin nuestras marcas (indicaciones escritas a mano)."""
+    """El archivo ya apunta a Spec2Ship sin nuestras marcas (indicaciones escritas a mano)."""
     rest = _block_re(agent).sub("\n", text)
     rest = re.sub(r"<!-- ai-orchestrator:start.*?<!-- ai-orchestrator:end[^>]*-->", "", rest, flags=re.S)
     needles = ("ORCHESTRATOR.md", "core-rules/00-orchestrator-protocol", str(ORCH_ROOT), _short(ORCH_ROOT) + "/")
@@ -139,7 +139,7 @@ def plan(delivery: str, agent: str, install: bool = True) -> dict:
 def apply(delivery: str, agent: str, install: bool = True, force: bool = False) -> dict:
     out = plan(delivery, agent, install)
     if install and out["status"] == "manual" and not force:
-        raise PermissionError("Este archivo ya tiene indicaciones del orquestador escritas a mano; no se añade otra copia")
+        raise PermissionError("Este archivo ya tiene indicaciones de Spec2Ship escritas a mano; no se añade otra copia")
     p = Path(out["file"])
     if out["changes"]:
         if p.exists():

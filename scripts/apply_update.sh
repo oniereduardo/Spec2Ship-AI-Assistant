@@ -63,7 +63,7 @@ if [[ -d "$APP_ROOT/frontend" ]] && command -v npm >/dev/null 2>&1; then
   cd "$APP_ROOT"
 fi
 
-set_state "restarting" 92 "Reiniciando servidor del orquestador…"
+set_state "restarting" 92 "Reiniciando servidor de Spec2Ship…"
 sleep 0.6
 
 if [[ -n "$OLD_PID" ]] && kill -0 "$OLD_PID" 2>/dev/null; then

@@ -26,7 +26,7 @@ async function request(method, path, body) {
   try {
     res = await fetch(`${baseUrl()}${path}`, { method, headers, credentials: 'include', body: body !== undefined ? JSON.stringify(body) : undefined })
   } catch {
-    throw new OfflineError(getCurrentLang() === 'en' ? 'No connection to the orchestrator' : 'Sin conexión con el orquestador')
+    throw new OfflineError(getCurrentLang() === 'en' ? 'No connection to Spec2Ship' : 'Sin conexión con Spec2Ship')
   }
   const text = await res.text()
   let data = null

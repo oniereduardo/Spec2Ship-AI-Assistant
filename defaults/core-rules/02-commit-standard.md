@@ -1,6 +1,6 @@
 # 🔖 Estándar Global de Estructura de Commits (`GLOBAL_COMMIT_STANDARD`)
 
-> Regla global permanente y obligatoria para **todos los proyectos registrados o futuros** en el orquestador, independientemente del stack tecnológico.
+> Regla global permanente y obligatoria para **todos los proyectos registrados o futuros** en Spec2Ship, independientemente del stack tecnológico.
 > **Vigencia prospectiva:** Aplica únicamente a los **nuevos commits** creados a partir de su activación. Está prohibido reescribir historial previo (`git rebase`, `git commit --amend` sobre historial existente o `force-push`).
 
 Todo commit generado en cualquier proyecto debe ser **atómico** (un único propósito lógico por commit) y seguir estrictamente el estándar **Conventional Commits con trazabilidad de tarea**.
@@ -35,7 +35,7 @@ Todo commit generado en cualquier proyecto debe ser **atómico** (un único prop
 
 ## 4. Disparador Automático al Completar Tarea (`AUTO_COMMIT_ON_COMPLETE`)
 
-Siempre que una tarea cambie su estado a `COMPLETADAS` (`done`) en el tablero del orquestador, el agente debe ejecutar automáticamente el cierre en Git siguiendo estos pasos:
+Siempre que una tarea cambie su estado a `COMPLETADAS` (`done`) en el tablero de Spec2Ship, el agente debe ejecutar automáticamente el cierre en Git siguiendo estos pasos:
 
 1. **Verificar cambios pendientes en el repositorio del proyecto:**
    - Ejecutar `git status` para comprobar si existen archivos creados o modificados asociados a la tarea que aún no tengan commit.

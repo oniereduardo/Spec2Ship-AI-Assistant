@@ -6,7 +6,7 @@
   status: tested (hay tests del módulo) > implemented (tiene código) > planned.
 - Arista `belongs_to` feature → proyecto.
 - Arista `depends_on` feature A → feature B cuando A importa archivos de B.
-Los nodos/aristas creados por el orquestador (origin/source = manual) no se tocan.
+Los nodos/aristas creados por Spec2Ship (origin/source = manual) no se tocan.
 """
 import json
 import re
@@ -396,7 +396,7 @@ def sync(conn, projects: list[dict]) -> dict:
             tags = [*f["layers"], *(["bloc"] if f["blocs"] else []), *(["tests"] if f["has_tests"] else [])]
             existing = conn.execute("SELECT source FROM graph_nodes WHERE id=?", (nid,)).fetchone()
             if existing and existing[0] == "manual":
-                continue  # el orquestador lo gestiona a mano
+                continue  # Spec2Ship lo gestiona a mano
             conn.execute(
                 "INSERT INTO graph_nodes(id,type,project_id,label,description,status,tags,meta,source,updated_at)"
                 " VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,"

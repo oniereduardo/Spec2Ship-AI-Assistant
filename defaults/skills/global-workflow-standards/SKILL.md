@@ -3,13 +3,13 @@ name: global-workflow-standards
 description: Estándares globales obligatorios e independientes del stack para planificar tareas (GLOBAL_TASK_PLANNING_STANDARD), redactar commits atómicos (GLOBAL_COMMIT_STANDARD) y emitir reportes QA estructurados (GLOBAL_QA_REPORT_STANDARD).
 triggers:
   - crear, planificar o refactorizar una tarea o subtarea en el tablero
-  - crear un commit en cualquier proyecto del orquestador
+  - crear un commit en cualquier proyecto de Spec2Ship
   - generar, actualizar o exportar un reporte QA en Markdown, PDF o DOCX
 ---
 
 # Estándares Globales de Flujo de Trabajo (`global-workflow-standards`)
 
-Aplica automáticamente a **todos los proyectos registrados o futuros** del orquestador, sin depender del stack tecnológico.
+Aplica automáticamente a **todos los proyectos registrados o futuros** de Spec2Ship, sin depender del stack tecnológico.
 
 ## 1. Planificación de Tareas (`GLOBAL_TASK_PLANNING_STANDARD`)
 

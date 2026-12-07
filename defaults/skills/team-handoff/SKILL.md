@@ -1,11 +1,11 @@
 ---
 name: team-handoff
-description: Coordinación y relevo entre agentes de IA a través del orquestador (orch): tomar una tarea, informar del avance, pasar el testigo a otro agente con la lista de archivos y recibir el relevo.
+description: Coordinación y relevo entre agentes de IA a través de Spec2Ship (orch): tomar una tarea, informar del avance, pasar el testigo a otro agente con la lista de archivos y recibir el relevo.
 ---
 
-# Relevo entre agentes con el orquestador
+# Relevo entre agentes con Spec2Ship
 
-Los agentes del equipo son los configurados en el panel (Ajustes › Agentes). El estado compartido vive en el orquestador (`http://localhost:8000`), nunca en archivos del repositorio.
+Los agentes del equipo son los configurados en el panel (Ajustes › Agentes). El estado compartido vive en Spec2Ship (`http://localhost:8000`), nunca en archivos del repositorio.
 
 ## Al empezar
 1. `orch status` — tareas activas, quién tiene el testigo y último relevo.
@@ -26,7 +26,7 @@ Los agentes del equipo son los configurados en el panel (Ajustes › Agentes). E
 orch handoff <tarea> "<Tu agente>" "<Siguiente agente>" "Qué hiciste, qué falta y avisos" --files ruta/a,ruta/b
 ```
 - Incluye siempre la **lista exacta de archivos modificados** y lo que el siguiente agente necesita saber.
-- No pases el testigo a un agente desactivado (el orquestador lo rechaza).
+- No pases el testigo a un agente desactivado (Spec2Ship lo rechaza).
 - El siguiente agente lo verá en `orch status`, en su buzón y en el panel.
 
 ## Cerrar

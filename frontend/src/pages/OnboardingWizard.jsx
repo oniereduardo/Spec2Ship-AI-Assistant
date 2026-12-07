@@ -1393,7 +1393,7 @@ export default function Onboarding({
                 title={L("Para qué sirve registrar proyectos", "Why register projects")}
                 text={L(
                   "Cada proyecto registrado obtiene su tablero Kanban, mapa de código automático (PROJECT_MAP.md), red de casos de uso y trazabilidad de commits/QA. El analizador indica cómo leer la estructura de tu código.",
-                  "Each registered project gets its own Kanban board, automatic code map (PROJECT_MAP.md), use-case network, and commit/QA traceability. The analyzer tells the orchestrator how to parse your codebase.",
+                  "Each registered project gets its own Kanban board, automatic code map (PROJECT_MAP.md), use-case network, and commit/QA traceability. The analyzer tells Spec2Ship how to parse your codebase.",
                 )}
               />
               <div
@@ -2185,8 +2185,8 @@ export default function Onboarding({
                 <EcoHint
                   title={L("Qué sucederá al aplicar", "What happens when you apply")}
                   text={L(
-                    "El orquestador guardará tus preferencias, registrará los proyectos elegidos, generará sus mapas de código (PROJECT_MAP.md), sincronizará la red de casos de uso e instalará las instrucciones y hooks de tus agentes automáticamente.",
-                    "The orchestrator will save your preferences, register selected projects, generate their code maps (PROJECT_MAP.md), sync the use-case network, and automatically install instructions and hooks for your agents.",
+                    "Spec2Ship guardará tus preferencias, registrará los proyectos elegidos, generará sus mapas de código (PROJECT_MAP.md), sincronizará la red de casos de uso e instalará las instrucciones y hooks de tus agentes automáticamente.",
+                    "Spec2Ship will save your preferences, register selected projects, generate their code maps (PROJECT_MAP.md), sync the use-case network, and automatically install instructions and hooks for your agents.",
                   )}
                 />
               </div>
@@ -2334,8 +2334,8 @@ export default function Onboarding({
                   >
                     <span style={{ fontWeight: 500, fontSize: 13 }}>
                       {L(
-                        "Arrancar el orquestador al iniciar sesión (opcional)",
-                        "Start the orchestrator when I log in (optional)",
+                        "Arrancar Spec2Ship al iniciar sesión (opcional)",
+                        "Start Spec2Ship when I log in (optional)",
                       )}
                     </span>
                     <span style={{ fontSize: 12, color: "var(--muted)" }}>

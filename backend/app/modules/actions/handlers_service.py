@@ -20,7 +20,7 @@ from app.modules.tasks.service import _patch, add_log, get_task_or_404, insert_t
 
 CATALOG = [
     {"id": "workflow-status", "method": "GET",
-     "description": "Estado del orquestador: tareas activas por proyecto y agente."},
+     "description": "Estado de Spec2Ship: tareas activas por proyecto y agente."},
     {"id": "claim", "method": "POST",
      "description": "Un agente toma una tarea (pasa a in_progress)."},
     {"id": "handoff", "method": "POST",

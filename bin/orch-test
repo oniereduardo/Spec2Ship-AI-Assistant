@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pruebas automáticas del orquestador (backend + frontend). No tocan los datos reales:
+# Pruebas automáticas de Spec2Ship (backend + frontend). No tocan los datos reales:
 # el backend se prueba sobre un ~/.ai-orchestrator temporal (ORCH_ROOT) y una base PostgreSQL 16
 # aislada cuando PostgreSQL está disponible en localhost:5432.
 #   orch-test            # todo

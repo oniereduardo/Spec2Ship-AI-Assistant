@@ -7,7 +7,7 @@ import { Btn } from "@/shared/components/Form";
 import Icon, { Spinner } from "@/shared/components/Icons";
 import { Card, CardHead } from "@/shared/components/Shared";
 
-/** Tarjeta de actualizaciones del orquestador (Ajustes › Sistema). */
+/** Tarjeta de actualizaciones de Spec2Ship (Ajustes › Sistema). */
 export function UpdateCard() {
   const { lang, L } = useT();
   const toast = useToast();
@@ -41,7 +41,7 @@ export function UpdateCard() {
         );
       } else if (r?.status === "up_to_date") {
         toast(
-          L("El orquestador está actualizado", "Orchestrator is up to date"),
+          L("Spec2Ship está actualizado", "Spec2Ship is up to date"),
           `v${r.current_version}`,
         );
       }
@@ -286,8 +286,8 @@ export function UpdateCard() {
                 </div>
                 <div style={{ color: "var(--fg)", lineHeight: 1.5 }}>
                   {L(
-                    "Detectamos que instalaste el orquestador descargando el ZIP directo en lugar de usar Git. Para aplicar la nueva actualización manualmente:",
-                    "We detected you installed the orchestrator from a direct ZIP instead of Git. To apply the update manually:",
+                    "Detectamos que instalaste Spec2Ship descargando el ZIP directo en lugar de usar Git. Para aplicar la nueva actualización manualmente:",
+                    "We detected you installed Spec2Ship from a direct ZIP instead of Git. To apply the update manually:",
                   )}
                 </div>
                 <ol style={{ margin: "2px 0 0 18px", padding: 0, lineHeight: 1.55, color: "var(--fg)" }}>
@@ -305,14 +305,14 @@ export function UpdateCard() {
                   </li>
                   <li>
                     {L(
-                      "Descomprime y sobrescribe los archivos en la carpeta del orquestador (tus proyectos, tareas y configuración no se pierden).",
-                      "Unzip and overwrite the files in the orchestrator folder (your projects, tasks, and settings are preserved).",
+                      "Descomprime y sobrescribe los archivos en la carpeta de Spec2Ship (tus proyectos, tareas y configuración no se pierden).",
+                      "Unzip and overwrite the files in the Spec2Ship folder (your projects, tasks, and settings are preserved).",
                     )}
                   </li>
                   <li>
                     {L(
-                      "Reinicia el servidor del orquestador y recarga esta pestaña.",
-                      "Restart the orchestrator server and reload this tab.",
+                      "Reinicia el servidor de Spec2Ship y recarga esta pestaña.",
+                      "Restart the Spec2Ship server and reload this tab.",
                     )}
                   </li>
                 </ol>
@@ -378,7 +378,7 @@ export function UpdateOverlay() {
         if (typeof data.progress === "number") setLiveProgress(data.progress);
         if (data.status === "restarting") {
           setWaitingRestart(true);
-          setRestartMsg(L("Reiniciando servidor del orquestador…", "Restarting orchestrator server…"));
+          setRestartMsg(L("Reiniciando servidor de Spec2Ship…", "Restarting Spec2Ship server…"));
         } else if (data.status === "ready_to_apply" || data.status === "available" || data.status === "error") {
           reload();
         } else if (waitingRestart && data.pid && prevPidRef.current && data.pid !== prevPidRef.current) {
@@ -602,8 +602,8 @@ export function UpdateOverlay() {
               }}
             >
               {L(
-                "Hay cambios locales sin guardar en el repositorio del orquestador. Guárdalos o descártalos antes de aplicar.",
-                "There are unsaved local changes in the orchestrator repository. Commit or discard them before applying.",
+                "Hay cambios locales sin guardar en el repositorio de Spec2Ship. Guárdalos o descártalos antes de aplicar.",
+                "There are unsaved local changes in the Spec2Ship repository. Commit or discard them before applying.",
               )}
             </div>
           )}

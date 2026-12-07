@@ -1,6 +1,6 @@
 """Modelos declarativos SQLAlchemy 2 para PostgreSQL 16 (y compatibilidad JSON/JSONB).
 
-Incluye todas las tablas activas del orquestador más los cimientos empresariales
+Incluye todas las tablas activas de Spec2Ship más los cimientos empresariales
 del 1er MVP (S2S-059):
 - Identidad canónica cross-project (`canonical_key`, `node_kind`, `direction`, `env`, `branch`).
 - Metodologías de proyecto (`methodology_key`, `methodology_config` JSONB).

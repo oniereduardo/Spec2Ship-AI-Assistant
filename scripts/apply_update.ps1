@@ -46,7 +46,7 @@ try {
     Set-Location $AppRoot
   }
 
-  Set-UpdateState "restarting" 92 "Reiniciando servidor del orquestador…"
+  Set-UpdateState "restarting" 92 "Reiniciando servidor de Spec2Ship…"
   Start-Sleep -Milliseconds 600
   if ($OldPid) {
     Stop-Process -Id ([int]$OldPid) -Force -ErrorAction SilentlyContinue

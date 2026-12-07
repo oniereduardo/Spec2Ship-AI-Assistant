@@ -1,4 +1,4 @@
-"""Visor/editor de los Markdown del orquestador (globales y por proyecto)."""
+"""Visor/editor de los Markdown de Spec2Ship (globales y por proyecto)."""
 from datetime import datetime, timezone
 from pathlib import Path
 

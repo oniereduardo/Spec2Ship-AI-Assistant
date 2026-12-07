@@ -661,7 +661,7 @@ function Get-ToolEducation([string]$Tool) {
     'node' {
       return @{
         title       = 'Node.js 18+ LTS y npm (panel web React/Vite)'
-        purpose     = 'Compila y sirve la interfaz gráfica interactiva del orquestador (React Flow, red neuronal de arquitectura y tablero Kanban).'
+        purpose     = 'Compila y sirve la interfaz gráfica interactiva de Spec2Ship (React Flow, red neuronal de arquitectura y tablero Kanban).'
         performance = 'Node.js 18+ aprovecha el motor V8 moderno y bundlers Vite rápidos para compilar el panel en segundos.'
         url         = 'https://nodejs.org'
         winget_id   = 'OpenJS.NodeJS.LTS'
@@ -824,7 +824,7 @@ function Invoke-WslInstallFlow([hashtable]$State) {
     $State.resume_after_reboot = $false
     $State = Save-InstallState -State $State
     Write-Warn 'Reinicio pospuesto: wsl_pending_reboot=true guardado en install_state.json.'
-    Write-Info '  Continuaremos instalando el resto de herramientas; recuerda reiniciar antes de arrancar el orquestador.'
+    Write-Info '  Continuaremos instalando el resto de herramientas; recuerda reiniciar antes de arrancar Spec2Ship.'
     return @{ rebooting = $false; state = $State }
   }
 }
@@ -1026,7 +1026,7 @@ function Create-VisualLauncher([hashtable]$State) {
         $sc = $shell.CreateShortcut($lnkPath)
         $sc.TargetPath = $launcherBat
         $sc.WorkingDirectory = $script:Root
-        $sc.Description = 'Spec2Ship Project Assistant — Orquestador de Agentes IA'
+        $sc.Description = 'Spec2Ship Project Assistant — Asistente de proyectos gestionado con IA'
         $sc.WindowStyle = 7  # Minimizado para lanzamiento limpio sin consola visible
         if (Test-Path $targetIco) { $sc.IconLocation = "$targetIco,0" }
         $sc.Save()

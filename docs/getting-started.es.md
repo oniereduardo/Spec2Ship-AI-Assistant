@@ -50,11 +50,11 @@ Al abrir `http://127.0.0.1:8000` por primera vez verás un asistente guiado de 6
 
 1. **Idioma y carpeta de proyectos:** elige el idioma y señala la carpeta donde guardas tus repositorios (p. ej. `~/Projects` o `~/workspace`).
 2. **Registrar proyectos:** el asistente escanea la carpeta, detecta el stack y el analizador adecuado (Flutter, Spring Boot, JS/TS, Python, Go, Rust, .NET, Laravel, Django, etc.) y asigna un color a cada proyecto.
-   - Tras registrar, el orquestador construye la **Red de casos de uso** con los módulos y dependencias de tu código.
+   - Tras registrar, Spec2Ship construye la **Red de casos de uso** con los módulos y dependencias de tu código.
    - Si tu lenguaje no está incluido, puedes crear un analizador declarativo en **Ajustes › Analizadores** sin programar.
 3. **Añadir agentes:** selecciona las herramientas que usas (**Claude Code**, **Antigravity**, **OpenCode**, Cursor, Codex, Gemini CLI o un agente personalizado).
    - **Entrega automática** (Claude Code, Antigravity y OpenCode): instala un hook/plugin en la configuración del agente para que reciba tus mensajes y aprobaciones del panel al inicio de cada turno. Antes de tocar ningún archivo verás una vista previa con el diff y se guardará una copia `.orch-bak`.
-   - **Indicaciones del orquestador:** añade un bloque delimitado en el archivo global de instrucciones del agente (`~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` o `~/.config/opencode/AGENTS.md`) para que sepa dónde están las reglas y cómo reportar con `orch`. Nunca sobrescribe tus instrucciones existentes.
+   - **Indicaciones de Spec2Ship:** añade un bloque delimitado en el archivo global de instrucciones del agente (`~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` o `~/.config/opencode/AGENTS.md`) para que sepa dónde están las reglas y cómo reportar con `orch`. Nunca sobrescribe tus instrucciones existentes.
 4. **Integraciones (opcional):** conecta GitLab, GitHub o Basecamp. Las claves se guardan en el llavero del sistema (macOS Keychain, Secret Service en Linux o Administrador de credenciales en Windows).
 5. **Reglas de partida:** aplica un paquete base (Neutro, Flutter, Web o Python) sin sobrescribir archivos existentes.
 6. **Resumen y arranque automático (opcional):** activa si deseas que el backend arranque al iniciar sesión.

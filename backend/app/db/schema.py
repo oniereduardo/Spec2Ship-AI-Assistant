@@ -1,4 +1,4 @@
-"""Esquema SQLite y migraciones incrementales del orquestador."""
+"""Esquema SQLite y migraciones incrementales de Spec2Ship."""
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;

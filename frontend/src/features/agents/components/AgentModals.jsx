@@ -578,8 +578,8 @@ export function AgentModal({
                 />
                 <span>
                   {L(
-                    "Añadir también las indicaciones del orquestador en ",
-                    "Also add the orchestrator instructions to ",
+                    "Añadir también las indicaciones de Spec2Ship en ",
+                    "Also add Spec2Ship instructions to ",
                   )}
                   <span className="mono">{instrFile}</span>
                   {L(
@@ -871,12 +871,12 @@ export function HookPreviewModal({
   const isInstr = kind === "instructions";
   const url = `/api/agents/config/${encodeURIComponent(agentName)}/${isInstr ? "instructions" : "hook"}`;
   const what = isInstr
-    ? L("Indicaciones del orquestador", "Orchestrator instructions")
+    ? L("Indicaciones de Spec2Ship", "Spec2Ship instructions")
     : L("Entrega automática", "Automatic delivery");
   const removeLabel = isInstr
     ? L(
-        "Retirar indicaciones del orquestador",
-        "Remove orchestrator instructions",
+        "Retirar indicaciones de Spec2Ship",
+        "Remove Spec2Ship instructions",
       )
     : L("Retirar entrega automática", "Remove automatic delivery");
 
@@ -1018,8 +1018,8 @@ export function HookPreviewModal({
             <div style={{ fontSize: 12, color: "var(--muted)" }}>
               {isRemove
                 ? L(
-                    "Así quedará el archivo sin lo que añadió el orquestador:",
-                    "Here is the file without what the orchestrator added:",
+                    "Así quedará el archivo sin lo que añadió Spec2Ship:",
+                    "Here is the file without what Spec2Ship added:",
                   )
                 : L(
                     "Así quedará el archivo. Las líneas nuevas están resaltadas:",
@@ -1032,12 +1032,12 @@ export function HookPreviewModal({
             <InfoNote compact tone={manual ? "warn" : "info"}>
               {manual
                 ? L(
-                    "Este archivo ya tiene indicaciones del orquestador escritas a mano, así que no hace falta añadirlas. Añádelas solo si quieres sustituirlas por las del orquestador (después borra las tuyas).",
-                    "This file already has orchestrator instructions written by hand, so you do not need to add them. Add them only if you want to replace yours (then delete your own).",
+                    "Este archivo ya tiene indicaciones de Spec2Ship escritas a mano, así que no hace falta añadirlas. Añádelas solo si quieres sustituirlas por las de Spec2Ship (después borra las tuyas).",
+                    "This file already has Spec2Ship instructions written by hand, so you do not need to add them. Add them only if you want to replace yours (then delete your own).",
                   )
                 : L(
-                    "Le dice al agente dónde están las reglas, las skills y cómo informar al orquestador. El resto del archivo no se toca.",
-                    "Tells the agent where the rules and skills are and how to report to the orchestrator. The rest of the file is not touched.",
+                    "Le dice al agente dónde están las reglas, las skills y cómo informar a Spec2Ship. El resto del archivo no se toca.",
+                    "Tells the agent where the rules and skills are and how to report to Spec2Ship. The rest of the file is not touched.",
                   )}
             </InfoNote>
           )}

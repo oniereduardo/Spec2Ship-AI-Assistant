@@ -73,7 +73,7 @@ def create_app() -> FastAPI:
         title="Spec2Ship Project Assistant",
         version=app_version(),
         lifespan=lifespan,
-        description="Estado, reglas, skills, MCPs y grafo de conocimiento del orquestador multi-agente.",
+        description="Estado, reglas, skills, MCPs y grafo de conocimiento de Spec2Ship, el asistente de proyectos gestionado con IA.",
     )
 
     @application.exception_handler(StarletteHTTPException)

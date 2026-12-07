@@ -96,8 +96,8 @@ export function ContextPreviewModal({
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>
           {L(
-            'Vista previa del contexto relacional (1er y 2do grado) que el orquestador inyecta a los agentes IA según el rol y la metodología del proyecto.',
-            'Preview of the relational context (1st and 2nd degree) that the orchestrator injects into AI agents based on project role and methodology.',
+            'Vista previa del contexto relacional (1er y 2do grado) que Spec2Ship inyecta a los agentes IA según el rol y la metodología del proyecto.',
+            'Preview of the relational context (1st and 2nd degree) that Spec2Ship injects into AI agents based on project role and methodology.',
           )}
         </p>
 

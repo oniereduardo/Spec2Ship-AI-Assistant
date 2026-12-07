@@ -4,7 +4,7 @@ import { useLive } from '@/core/live'
 import { useSettings } from '@/core/settings'
 
 /**
- * Avisos nativos del sistema operativo (macOS / Linux / Windows) cuando la pestaña del orquestador
+ * Avisos nativos del sistema operativo (macOS / Linux / Windows) cuando la pestaña de Spec2Ship
  * no está en primer plano (otra pestaña del navegador o navegador minimizado / sin foco).
  * Usa `/api/actions/notify` con `store: false` para no depender de permisos del navegador ni duplicar entradas.
  */

@@ -231,7 +231,7 @@ def hook_inbox(mode="auto", agent=None):
                 if m.get("project_id") in scope or m.get("project_id") is None][:20]
         if not msgs:
             return finish_empty()
-        lines = [f"📬 Mensajes del usuario enviados desde el panel del orquestador para {agent_name} "
+        lines = [f"📬 Mensajes del usuario enviados desde el panel de Spec2Ship para {agent_name} "
                  f"({'proyecto' if len(scope) == 1 else 'proyectos'} {', '.join(scope)}):"]
         for m in reversed(msgs):
             ref = f" · tarea {m['task_code'] or '#' + str(m['task_id'])} {m['task_title'] or ''}".rstrip() if m["task_id"] else ""
@@ -254,7 +254,7 @@ def hook_inbox(mode="auto", agent=None):
             }, ensure_ascii=False))
         else:
             print(json.dumps({
-                "systemMessage": f"📬 {len(msgs)} mensaje(s) del panel del orquestador entregados a {agent_name}",
+                "systemMessage": f"📬 {len(msgs)} mensaje(s) del panel de Spec2Ship entregados a {agent_name}",
                 "hookSpecificOutput": {"hookEventName": event, "additionalContext": text},
             }, ensure_ascii=False))
     except Exception:  # noqa: BLE001 — un hook nunca debe romper la sesión

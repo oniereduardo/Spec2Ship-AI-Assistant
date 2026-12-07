@@ -39,7 +39,7 @@ export default function DeleteProjectModal({ project, onClose, onDeleted }) {
   return (
     <Modal
       title={L(`¿Eliminar «${project.name}»?`, `Delete “${project.name}”?`)}
-      kicker={L('Desvincular proyecto del orquestador', 'Remove project from orchestrator')}
+      kicker={L('Desvincular proyecto de Spec2Ship', 'Remove project from Spec2Ship')}
       onClose={onClose}
       width={520}
       footer={
@@ -131,8 +131,8 @@ export default function DeleteProjectModal({ project, onClose, onDeleted }) {
           <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <span style={{ fontWeight: 500, color: purgeFiles ? '#F05252' : 'var(--fg)' }}>
               {L(
-                'Eliminar también artefactos y reglas locales del orquestador',
-                'Also delete local orchestrator artifacts and rules',
+                'Eliminar también artefactos y reglas locales de Spec2Ship',
+                'Also delete local Spec2Ship artifacts and rules',
               )}
             </span>
             <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>

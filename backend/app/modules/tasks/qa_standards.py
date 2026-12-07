@@ -623,7 +623,7 @@ def render_qa_report_markdown(
         elif str(ev).strip():
             ev_lines.append(f"- {str(ev).strip()}")
     if not ev_lines:
-        ev_lines = [f"- `CA-01` → Log de ejecución registrado en el orquestador (`test_runs`: {len(runs)} ejecución(es))."]
+        ev_lines = [f"- `CA-01` → Log de ejecución registrado en Spec2Ship (`test_runs`: {len(runs)} ejecución(es))."]
         for spath, caption in shots:
             ev_lines.append(f"- `{spath}` → {caption}")
 

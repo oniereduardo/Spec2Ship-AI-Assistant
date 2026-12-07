@@ -1,7 +1,7 @@
 """Mensajes de error de la API en el idioma del panel.
 
 El código lanza los errores en español; si la petición pide inglés (cabecera X-Orchestrator-Lang: en, o el ajuste
-«language» del orquestador cuando falta la cabecera), el manejador de excepciones los traduce con este catálogo.
+«language» de Spec2Ship cuando falta la cabecera), el manejador de excepciones los traduce con este catálogo.
 Los mensajes con valores variables se escriben con {} en español y {0}, {1}… en inglés.
 tests/test_errors_i18n.py comprueba que todos los mensajes del código tienen traducción.
 """
@@ -67,8 +67,8 @@ EXACT = {
     "Esa dependencia crearía un ciclo": "That dependency would create a cycle",
     "Esta acción necesita un proyecto": "This action needs a project",
     "Esta acción toca servicios externos; reenvía con confirm=true": "This action touches external services; resend with confirm=true",
-    "Este archivo ya tiene indicaciones del orquestador escritas a mano; no se añade otra copia":
-        "This file already has orchestrator instructions written by hand; no second copy is added",
+    "Este archivo ya tiene indicaciones de Spec2Ship escritas a mano; no se añade otra copia":
+        "This file already has Spec2Ship instructions written by hand; no second copy is added",
     "Este artefacto no tiene el formato del reporte mensual redactado (secciones «### 🔹 Proyecto» con viñetas «* **Tarea (N h):** …»). "
     "Pide al agente que redacte el reporte a partir de esta materia prima.":
         "This artifact is not a written monthly report (sections «### 🔹 Project» with bullets «* **Task (N h):** …»). "
@@ -83,7 +83,7 @@ EXACT = {
     "Instalación sin Git: actualiza manualmente descargando el ZIP": "Non-Git installation: update manually by downloading the ZIP",
     "No hay una actualización disponible para descargar": "No update available to download",
     "No hay una actualización descargada lista para aplicar": "No downloaded update ready to apply",
-    "Hay cambios locales sin guardar en el repositorio del orquestador": "There are unsaved local changes in the orchestrator repository",
+    "Hay cambios locales sin guardar en el repositorio de Spec2Ship": "There are unsaved local changes in the Spec2Ship repository",
     "Falta la etiqueta de la actualización a aplicar": "Missing tag for the update to apply",
     "Indica qué cambio aplicar": "Say which change to apply",
     "La URL de este servidor viene de su configuración con credenciales; edítala allí":
@@ -162,8 +162,8 @@ EXACT = {
         "Repository actions cannot read keychain secrets; copy it to your own actions",
     # Emparejamiento del panel
     "Espera unos segundos antes de pedir otro código": "Wait a few seconds before requesting another code",
-    "No hay forma de mostrarte el código: sin escritorio ni terminal interactiva. Arranca el orquestador desde una terminal (./start.sh) y vuelve a intentarlo":
-        "There is no way to show you the code: no desktop or interactive terminal. Start the orchestrator from a terminal (./start.sh) and try again",
+    "No hay forma de mostrarte el código: sin escritorio ni terminal interactiva. Arranca Spec2Ship desde una terminal (./start.sh) y vuelve a intentarlo":
+        "There is no way to show you the code: no desktop or interactive terminal. Start Spec2Ship from a terminal (./start.sh) and try again",
     "El código ha caducado o no se ha pedido; pide otro": "The code has expired or was not requested; request another one",
     "Demasiados intentos; pide otro código": "Too many attempts; request another code",
     "La acción cambió en el repositorio desde que la revisaste; vuelve a abrirla y revísala":

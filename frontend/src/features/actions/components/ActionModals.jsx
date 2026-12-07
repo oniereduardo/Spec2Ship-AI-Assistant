@@ -265,7 +265,7 @@ export function CustomActionModal({ action, projects, onClose, onSaved }) {
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, alignItems: 'start' }}>
           <Field group label={L('Carpeta de trabajo', 'Working directory')}>
-            <Seg label={L('Carpeta de trabajo', 'Working directory')} value={cwd} onChange={setCwd} options={[['project', L('Proyecto', 'Project')], ['orch', L('Orquestador', 'Orchestrator')]]} />
+            <Seg label={L('Carpeta de trabajo', 'Working directory')} value={cwd} onChange={setCwd} options={[['project', L('Proyecto', 'Project')], ['orch', 'Spec2Ship']]} />
           </Field>
           {cwd === 'project' && (
             <Field label={L('Subcarpeta', 'Subfolder')} hint={L('opcional (ej. frontend)', 'optional (e.g. frontend)')} error={err.subdir}>
