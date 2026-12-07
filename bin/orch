@@ -18,6 +18,7 @@ se puede forzar con -p <id>. Las tareas se referencian por id numérico o por c�
   orch test WEB-050 passed --suite unit --passed 42 [--failed 0] [--cmd "npm test"] [--output-file out.txt]
   orch claim WEB-050 ["Claude Code"]
   orch handoff WEB-050 "Claude Code" Antigravity "Resumen" [--files a.ts,b.ts] [--status testing]
+  orch context WEB-050 [--role backend_dev] [--since <versión>]   # contexto de la memoria para una tarea
   orch graph sync
   orch graph node "Pago por QR" [--status planned] [-d "desc"] [--tags pagos,qr]
   orch graph edge <source_id> <target_id> <belongs_to|depends_on|triggers|cross_project_link> [--label "API REST"]
@@ -377,6 +378,11 @@ def main():
     x = ars.add_parser("export"); x.add_argument("name"); x.add_argument("--format", choices=["pdf", "docx", "md"], default="pdf")
     x.add_argument("--general", action="store_true")
 
+    x = sub.add_parser("context", help="contexto de la memoria para una tarea (módulos, contratos, historial)")
+    x.add_argument("ref"); x.add_argument("--role", default=""); x.add_argument("--max-tokens", type=int, default=1500)
+    x.add_argument("--since", default="", help="versión de la respuesta anterior: si nada cambió, solo «sin cambios»")
+    x.add_argument("--with-rules", action="store_true", help="incluir el extracto de las reglas obligatorias")
+
     g = sub.add_parser("graph"); gs = g.add_subparsers(dest="action", required=True)
     x = gs.add_parser("sync")
     x = gs.add_parser("ingest")
@@ -616,6 +622,43 @@ def main():
             pid = "general" if a.general else detect_project(project)
             r = call("POST", f"/api/artifacts/{pid}/{urllib.parse.quote(a.name)}/export", {"format": a.format})
             return out(r, None if J else f"✓ {r['format']} → {r['path']}")
+    if a.cmd == "context":
+        params = {"task": a.ref, "max_tokens": a.max_tokens, "known_rules": "" if a.with_rules else "*"}
+        if project:
+            params["project_id"] = project
+        if a.role:
+            params["role"] = a.role
+        if a.since:
+            params["since_version"] = a.since
+        r = call("GET", "/api/graph/task-context?" + urllib.parse.urlencode(params))
+        if J:
+            return out(r)
+        if r.get("unchanged"):
+            print(f"Sin cambios en el contexto de {r['task']} (versión {r['version']}).")
+            return
+        tk = r["task"]
+        sub_t = f" · subtarea: {tk['subtask']}" if tk.get("subtask") else ""
+        print(f"Tarea {tk['code']} · {tk['title']} ({tk['status']}){sub_t}")
+        print(f"Versión {r['version']} · ~{r['estimated_tokens']} tokens{' · recortado' if r.get('truncated') else ''}")
+        if tk.get("modules"):
+            print("Módulos: " + ", ".join(tk["modules"]))
+        elif tk.get("files"):
+            print("Archivos: " + ", ".join(tk["files"]))
+        mrules = r.get("mandatory_rules") or []
+        if mrules:
+            print(f"Reglas obligatorias ({len(mrules)}): " + ", ".join(m.get("path") or m["id"] for m in mrules))
+        print("Nodos:")
+        for it in r.get("items", []):
+            n = it["node"]
+            meta = n.get("meta") or {}
+            where = meta.get("file") or meta.get("path") or n.get("canonical_key") or n["id"]
+            desc = f" — {n['description']}" if n.get("description") else ""
+            print(f"  [{n.get('node_kind')}] {n.get('label')} ({where}){desc}")
+        if r.get("memory"):
+            print("Memoria (lee una tarea entera con read_memory_node task:<código>):")
+            for m in r["memory"]:
+                print(f"  {m['task']} [{m['kind']}] {m['text']}")
+        return
     if a.cmd == "graph":
         if a.action == "sync":
             return out(call("POST", "/api/graph/sync", {"project_id": project}))

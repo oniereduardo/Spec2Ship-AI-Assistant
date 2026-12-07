@@ -92,6 +92,8 @@ class ContextRequest(BaseModel):
     max_tokens: int = Field(default=2000, ge=100, le=32000)
     # Reglas obligatorias que el agente ya tiene (ids, o "*" para todas): llegan como referencia, sin extracto
     known_rules: list[str] = Field(default_factory=list)
+    # S2S-088: contexto por tarea: el recorrido parte de estos nodos (sus módulos) en vez de todo el proyecto
+    seed_ids: list[str] = Field(default_factory=list)
 
 
 class ContextItemDTO(BaseModel):
@@ -246,7 +248,10 @@ def build_context(
             by_canonical.setdefault(n.canonical_key, []).append(n.id)
 
     # Semillas: todos los nodos del proyecto solicitado
-    seeds = [nid for nid, n in ws_nodes.items() if n.project_id == req.project_id or nid == f"project:{req.project_id}"]
+    seeded = bool([nid for nid in req.seed_ids if nid in ws_nodes])
+    seeds = [nid for nid in req.seed_ids if nid in ws_nodes] or [
+        nid for nid, n in ws_nodes.items() if n.project_id == req.project_id or nid == f"project:{req.project_id}"
+    ]
     visited: dict[str, tuple[int, bool]] = {}
     queue: deque[tuple[str, int, bool]] = deque()
     for s in seeds:
@@ -261,6 +266,10 @@ def build_context(
         # 1. Vecinos por aristas (priorizando EXPOSES / CONSUMES / DEPENDS_ON)
         # No rebotar desde reglas/skills compartidos hacia otros proyectos por GOVERNED_BY.
         for nxt, edge in adj.get(cur, []):
+            # Contexto por tarea: el proyecto solo aporta sus reglas y skills; por él no se llega a todos sus
+            # contratos y módulos (los relevantes llegan por las dependencias de los módulos de la tarea)
+            if seeded and cur_node.node_kind == "project" and edge.type != "GOVERNED_BY":
+                continue
             if edge.type == "GOVERNED_BY" and cur_node.node_kind in ("business_rule", "capability"):
                 nxt_node = ws_nodes[nxt]
                 if nxt_node.project_id != req.project_id:

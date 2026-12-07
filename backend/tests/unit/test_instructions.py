@@ -94,8 +94,9 @@ def _old_file(home):
 
 
 def test_block_has_task_oriented_memory_first():
-    for lang, needles in (("es", ("Memory-First, por tarea", "query", "título de la tarea", "read_memory_node", "graph context")),
-                          ("en", ("Memory-First, per task", "query", "task title", "read_memory_node", "graph context"))):
+    common = ("get_task_context", "context <", "since_version", "task:<", "read_memory_node", 'known_rules="*"')
+    for lang, needles in (("es", ("Memory-First, por tarea", "sin cambios", *common)),
+                          ("en", ("Memory-First, per task", "unchanged", *common))):
         text = instructions.block("Claude Code", lang=lang)
         assert all(n in text for n in needles), (lang, text)
 

@@ -94,6 +94,28 @@ MCP_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "get_task_context",
+        "description": (
+            "Contexto de la memoria para UNA tarea (úsalo al tomar una tarea, antes que get_project_context): parte de "
+            "los módulos que toca, ordena por relevancia para su título y descripción, incluye lo que pasó antes en esos "
+            "módulos (decisiones, reaperturas, fallos de QA, commits) y cabe en ~1.500 tokens. Guarda `version` y "
+            "envíala como since_version al volver a pedirlo: si nada cambió recibes solo «sin cambios»."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "Código de la tarea (ej. S2S-088) o su id numérico."},
+                "project_id": {"type": "string", "description": "Proyecto, si el código pudiera repetirse."},
+                "role": {"type": "string", "description": "Rol del agente (backend_dev, frontend_dev, qa_engineer…)."},
+                "max_tokens": {"type": "integer", "minimum": 400, "maximum": 16000, "default": 1500},
+                "known_rules": {"type": "string", "default": "*",
+                                "description": "Reglas obligatorias que ya tienes (* = todas: llegan como referencia). Vacío para recibir su extracto."},
+                "since_version": {"type": "string", "description": "`version` de la respuesta anterior para esta tarea."},
+            },
+            "required": ["task"],
+        },
+    },
+    {
         "name": "search_memory_graph",
         "description": (
             "Ejecuta búsqueda híbrida RRF (léxica + vectorial + relacional) sobre todos los nodos del Grafo de Memoria "
@@ -771,6 +793,18 @@ def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             max_tokens=int(arguments.get("max_tokens", 2000)),
             known_rules=(",".join(arguments["known_rules"]) if isinstance(arguments.get("known_rules"), list)
                          else arguments.get("known_rules")),
+        )
+    if name == "get_task_context":
+        from app.modules.memory_graph.task_context import get_task_context
+
+        kr = arguments.get("known_rules", "*")
+        return get_task_context(
+            task=str(arguments["task"]),
+            project_id=arguments.get("project_id"),
+            role=arguments.get("role"),
+            max_tokens=int(arguments.get("max_tokens", 1500)),
+            known_rules=",".join(kr) if isinstance(kr, list) else kr,
+            since_version=arguments.get("since_version"),
         )
     if name == "search_memory_graph":
         return search_memory_graph(

@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from . import ingest as _ingest
 from . import mcp_server as _mcp
 from . import service as _service
+from . import task_context as _task_context
 
 router = APIRouter(prefix="/api/graph", tags=["graph"])
 topology_router = APIRouter(prefix="/api/memory-graph", tags=["graph"])
@@ -12,6 +13,7 @@ router.get("")(_service.get_graph)
 router.get("/topology")(_service.get_topology)
 topology_router.get("/topology")(_service.get_topology)
 router.get("/context")(_service.get_context)
+router.get("/task-context")(_task_context.get_task_context)
 router.get("/hybrid-search")(_service.get_hybrid_search)
 router.get("/neighbors/{project_id}")(_mcp.get_ecosystem_neighbors)
 router.get("/contracts/{canonical_key:path}")(_mcp.inspect_contract)

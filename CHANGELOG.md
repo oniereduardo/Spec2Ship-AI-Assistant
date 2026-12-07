@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Añadido
+- **Contexto por tarea con menos tokens (`S2S-088`):**
+  - `orch context <TAREA>` y la herramienta MCP `get_task_context`: parten de los módulos que toca la tarea, ordenan por relevancia para su título y descripción, incluyen la memoria de las tareas anteriores en esos módulos (decisiones, relevos, reaperturas, fallos de pruebas y QA, commits) y caben en ~1.500 tokens. Con `since_version` responden solo «sin cambios» si nada cambió. `read_memory_node` lee una tarea entera con `task:<código>`.
+  - El contexto mide sus tokens reales y respeta `max_tokens` en toda la respuesta; formato compacto (sin campos vacíos ni metadatos pesados) y reglas obligatorias como referencia con `known_rules` (de ≈7.440 a ≈2.000 tokens en spec2ship).
+  - Grafo: módulos Python por subpaquete (`app/modules/*`), aristas `IMPLEMENTS` módulo → contrato y proyectos registrados dentro de otro sin módulos duplicados.
 - **Esquema de Licenciamiento Dual y guía empresarial (`S2S-094`):**
   - Reemplazada la licencia anterior en `LICENSE` por **PolyForm Noncommercial License 1.0.0** (aplicable exclusivamente a la **Community Edition** de uso individual no comercial).
   - Creados `LICENSE-COMMERCIAL.md` y `backend/app/enterprise/LICENSE` junto con cabeceras de derechos reservados en `backend/app/enterprise/` y `frontend/src/enterprise/` para regular el uso corporativo, multi-usuario y comercial (**Enterprise Edition**).
