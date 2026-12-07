@@ -1,4 +1,4 @@
-"""Registro unificado de MCPs y conectores externos, con prueba/ejecución desde la web.
+"""Registro unificado de MCPs externos, con prueba/ejecución desde la web.
 
 Los secretos (tokens, API keys) NUNCA se copian a mcps.json ni se devuelven por la API:
 los servidores remotos indican `secret_source` (archivo + ruta de claves) y la cabecera

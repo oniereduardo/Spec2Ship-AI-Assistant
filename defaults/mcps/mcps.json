@@ -1,4 +1,4 @@
 {
-  "_comment": "Registro de conectores MCP y scripts. Sin secretos: los servidores con credenciales indican secret_source (archivo de origen). Añádelos desde el panel: MCPs y conectores › Nuevo conector.",
+  "_comment": "Registro de conectores MCP y scripts. Sin secretos: los servidores con credenciales indican secret_source (archivo de origen). Añádelos desde el panel: MCPs› Nuevo conector.",
   "servers": []
 }

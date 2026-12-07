@@ -56,7 +56,7 @@ On first start, the backend seeds missing files in your data folder from `defaul
 
 ## Module templates
 
-From **MCPs & connectors › Module templates**, you can scaffold folders and files for a new module with a live preview and without ever overwriting existing files. Built-in templates cover **Flutter Clean Architecture** (`data`/`domain`/`presentation`, barrel `index.dart` files, and GetIt DI) and **layered Spring Boot** (`api`, `aplicacion`, `dominio`, `infraestructura/persistencia`, and service test), auto-detecting package names and monorepo targets. Add your own templates in `~/.ai-orchestrator/templates/<id>/` (`template.json` + `files/`). API: `GET /api/templates` · `GET /api/templates/{id}/targets?project_id=` · `POST /api/templates/{id}/preview` · `POST /api/templates/{id}/generate`.
+From **MCPs › Module templates**, you can scaffold folders and files for a new module with a live preview and without ever overwriting existing files. Built-in templates cover **Flutter Clean Architecture** (`data`/`domain`/`presentation`, barrel `index.dart` files, and GetIt DI) and **layered Spring Boot** (`api`, `aplicacion`, `dominio`, `infraestructura/persistencia`, and service test), auto-detecting package names and monorepo targets. Add your own templates in `~/.ai-orchestrator/templates/<id>/` (`template.json` + `files/`). API: `GET /api/templates` · `GET /api/templates/{id}/targets?project_id=` · `POST /api/templates/{id}/preview` · `POST /api/templates/{id}/generate`.
 
 ## Custom & repository actions
 
