@@ -1,4 +1,4 @@
-# Detiene el backend (y el frontend de desarrollo) arrancados con start.ps1 (Windows).
+﻿# Detiene el backend (y el frontend de desarrollo) arrancados con start.ps1 (Windows).
 $App = $PSScriptRoot
 . (Join-Path $App 'bin\_env.ps1')
 foreach ($svc in 'backend', 'frontend') {

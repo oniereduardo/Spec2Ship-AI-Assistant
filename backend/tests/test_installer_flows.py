@@ -682,9 +682,19 @@ class TestStartPs1PostgresDetection:
         res = self._detect(tmp_path, healthy, {"ORCH_USE_SQLITE": "1"})
         assert res.stdout.strip() == "sqlite"
 
-    def test_start_ps1_keeps_utf8_bom_for_powershell_51(self):
-        # Sin BOM, Windows PowerShell 5.1 lee el script como ANSI y corrompe los acentos de los mensajes
-        assert START_PS1.read_bytes().startswith(b"\xef\xbb\xbf")
+    def test_powershell_scripts_with_non_ascii_text_keep_utf8_bom(self):
+        # Sin BOM, Windows PowerShell 5.1 lee el script como ANSI: corrompe los acentos y, con caracteres
+        # como «•», rompe el análisis del archivo entero (stop.ps1 falló así en CI). install.ps1 se salva
+        # porque es ASCII puro (irm | iex no admite BOM).
+        scripts = sorted(p for p in APP_ROOT.rglob("*.ps1") if "node_modules" not in p.parts and ".venv" not in p.parts)
+        assert START_PS1 in scripts and (APP_ROOT / "stop.ps1") in scripts
+        missing = [str(p.relative_to(APP_ROOT)) for p in scripts
+                   if not p.read_bytes().isascii() and not p.read_bytes().startswith(b"\xef\xbb\xbf")]
+        assert not missing, f"scripts .ps1 con texto no ASCII y sin BOM UTF-8: {missing}"
+        # Los lanzadores start.ps1/stop.ps1 que el instalador genera en la carpeta de datos, también con BOM
+        launchers = re.search(r"foreach \(\$f in 'start\.ps1', 'stop\.ps1'\) \{(.*?)\n  \}",
+                              INSTALL_PS1.read_text(encoding="utf-8-sig"), re.S)
+        assert launchers and "UTF8Encoding $true" in launchers.group(1) and "Write-Utf8NoBom" not in launchers.group(1)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Script Unix")

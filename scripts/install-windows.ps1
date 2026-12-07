@@ -874,9 +874,10 @@ function Create-CliLaunchers {
     "`"%~dp0..\app\backend\.venv\Scripts\python.exe`" -m pip install -q -r `"%~dp0..\app\backend\requirements.txt`"")
 
   foreach ($f in 'start.ps1', 'stop.ps1') {
-    Write-Utf8NoBom -Path (Join-Path $script:Root $f) -Text ("# Lanzador: el código vive en $script:App.`r`n" +
+    # Con BOM: la ruta puede llevar tildes (perfil "maría") y Windows PowerShell 5.1 lee como ANSI los .ps1 sin BOM
+    [IO.File]::WriteAllText((Join-Path $script:Root $f), ("# Lanzador: el código vive en $script:App.`r`n" +
       "if (-not `$env:ORCH_ROOT) { `$env:ORCH_ROOT = `$PSScriptRoot }`r`n" +
-      "& (Join-Path `$PSScriptRoot 'app\$f') @args")
+      "& (Join-Path `$PSScriptRoot 'app\$f') @args"), (New-Object System.Text.UTF8Encoding $true))
   }
   Set-Content -Encoding ASCII -Path (Join-Path $script:Root 'start.bat') -Value ("@echo off`r`n" +
     "if not defined ORCH_ROOT set `"ORCH_ROOT=%~dp0`"`r`n" +
