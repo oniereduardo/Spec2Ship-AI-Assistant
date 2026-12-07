@@ -385,7 +385,24 @@ def _resolve_agent_target(agent_name: str) -> tuple[dict[str, Any], str, Path]:
     return target, fam, cfg_path
 
 
-def _format_agent_mcp_entry(family: str, server: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def _is_local_orch_mcp_url(url: str) -> bool:
+    return bool(re.match(r"^https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?/api/mcp/?$", (url or "").strip(), re.I))
+
+
+def _local_orch_mcp_headers(agent_name: str = "mcp") -> dict[str, str]:
+    from app.core import settings as _settings
+
+    token = str((_settings.load() or {}).get("token") or "").strip()
+    headers = {
+        "X-Orchestrator-Client": "mcp",
+        "X-Orchestrator-Agent": agent_name,
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _format_agent_mcp_entry(family: str, server: dict[str, Any], *, agent_name: str = "mcp") -> tuple[str, dict[str, Any]]:
     stype = server.get("type")
     if stype not in ("http", "sse", "stdio"):
         raise HTTPException(400, f"Solo se pueden instalar servidores MCP stdio o http en agentes (tipo actual: {stype})")
@@ -404,20 +421,25 @@ def _format_agent_mcp_entry(family: str, server: dict[str, Any]) -> tuple[str, d
     url = str(server.get("url") or cfg.get("serverUrl") or cfg.get("url") or "").strip()
     if not url:
         raise HTTPException(400, "Un servidor HTTP necesita una URL")
+    headers = _local_orch_mcp_headers(agent_name) if _is_local_orch_mcp_url(url) else {}
     if family == "opencode":
-        return "mcp", {"type": "remote", "url": url, "enabled": True}
-    if family == "antigravity":
-        return "mcpServers", {"serverUrl": url}
-    if family == "claude":
-        return "mcpServers", {"type": "http", "url": url}
-    return "mcpServers", {"url": url}
+        entry: dict[str, Any] = {"type": "remote", "url": url, "enabled": True}
+    elif family == "antigravity":
+        entry = {"serverUrl": url}
+    elif family == "claude":
+        entry = {"type": "http", "url": url}
+    else:
+        entry = {"url": url}
+    if headers:
+        entry["headers"] = headers
+    return ("mcp" if family == "opencode" else "mcpServers"), entry
 
 
 def install_mcp_to_agent(mcp_id: str, body: InstallAgentMcpIn) -> dict[str, Any]:
     """Instala de forma idempotente un servidor MCP registrado en la configuración de un agente."""
     reg, server = _find(mcp_id)
     target, family, cfg_path = _resolve_agent_target(body.agent)
-    root_key, entry = _format_agent_mcp_entry(family, server)
+    root_key, entry = _format_agent_mcp_entry(family, server, agent_name=target["name"])
     entry_name = (body.entry_name or server.get("id") or _slug_mcp(server.get("name", mcp_id))).strip()
 
     data: dict[str, Any] = {}
@@ -733,7 +755,9 @@ def probe_http(server: dict, timeout: int) -> dict:
     url = server.get("url") or cfg.get("serverUrl") or cfg.get("url")
     if not url:
         return {"ok": False, "error": "Sin URL"}
-    headers = cfg.get("headers") or {}
+    headers = dict(cfg.get("headers") or {})
+    if not headers and _is_local_orch_mcp_url(str(url)):
+        headers = _local_orch_mcp_headers("Spec2Ship Probe")
     started = time.monotonic()
     try:
         init, sid = _http_rpc(url, headers, MCP_INIT, timeout)

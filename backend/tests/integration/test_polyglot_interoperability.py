@@ -540,22 +540,26 @@ def test_mcp_memory_tools_and_install_to_agents(client, tmp_path, monkeypatch):
     assert r1.status_code == 200
     ag_data = json.loads(ag_cfg.read_text(encoding="utf-8"))
     assert "existing" in ag_data["mcpServers"]
-    assert ag_data["mcpServers"]["spec2ship-memory-graph"] == {"serverUrl": "http://127.0.0.1:8000/api/mcp"}
+    ag_entry = ag_data["mcpServers"]["spec2ship-memory-graph"]
+    assert ag_entry["serverUrl"] == "http://127.0.0.1:8000/api/mcp"
+    assert ag_entry["headers"]["X-Orchestrator-Client"] == "mcp"
+    assert ag_entry["headers"]["X-Orchestrator-Agent"] == "Antigravity"
+    assert ag_entry["headers"]["Authorization"].startswith("Bearer ")
 
     r2 = client.post("/api/mcps/spec2ship-memory-graph/install-agent", json={"agent": "Claude Code"})
     assert r2.status_code == 200
-    assert json.loads(cl_cfg.read_text(encoding="utf-8"))["mcpServers"]["spec2ship-memory-graph"] == {
-        "type": "http",
-        "url": "http://127.0.0.1:8000/api/mcp",
-    }
+    cl_entry = json.loads(cl_cfg.read_text(encoding="utf-8"))["mcpServers"]["spec2ship-memory-graph"]
+    assert cl_entry["type"] == "http"
+    assert cl_entry["url"] == "http://127.0.0.1:8000/api/mcp"
+    assert cl_entry["headers"]["X-Orchestrator-Agent"] == "Claude Code"
 
     r3 = client.post("/api/mcps/spec2ship-memory-graph/install-agent", json={"agent": "OpenCode"})
     assert r3.status_code == 200
-    assert json.loads(oc_cfg.read_text(encoding="utf-8"))["mcp"]["spec2ship-memory-graph"] == {
-        "type": "remote",
-        "url": "http://127.0.0.1:8000/api/mcp",
-        "enabled": True,
-    }
+    oc_entry = json.loads(oc_cfg.read_text(encoding="utf-8"))["mcp"]["spec2ship-memory-graph"]
+    assert oc_entry["type"] == "remote"
+    assert oc_entry["url"] == "http://127.0.0.1:8000/api/mcp"
+    assert oc_entry["enabled"] is True
+    assert oc_entry["headers"]["X-Orchestrator-Agent"] == "OpenCode"
 
     # Desinstalar conserva el MCP previo
     r4 = client.delete("/api/mcps/spec2ship-memory-graph/install-agent/Antigravity")
