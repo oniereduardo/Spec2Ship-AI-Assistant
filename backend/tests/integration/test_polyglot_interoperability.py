@@ -104,6 +104,9 @@ def test_polyglot_java_spring_and_flutter_dart_e2e_via_mcp(client, tmp_path: Pat
         "check_integration_compatibility",
         "get_project_context",
         "search_memory_graph",
+        "sync_api_contracts",
+        "test_api_endpoint",
+        "plan_missing_api_endpoints",
     }
 
     # 3a. get_ecosystem_neighbors desde Flutter encuentra a Java aguas arriba
@@ -495,6 +498,9 @@ def test_mcp_memory_tools_and_install_to_agents(client, tmp_path, monkeypatch):
         "check_integration_compatibility",
         "get_project_context",
         "search_memory_graph",
+        "sync_api_contracts",
+        "test_api_endpoint",
+        "plan_missing_api_endpoints",
     }
 
     ctx_resp = client.post(
@@ -521,12 +527,12 @@ def test_mcp_memory_tools_and_install_to_agents(client, tmp_path, monkeypatch):
     assert srch_resp["result"]["isError"] is False
     assert any(it["canonical_key"] == "api:rest:GET:/api/v1/health" for it in srch_resp["result"]["structuredContent"]["items"])
 
-    # 2. Registrar MCP HTTP y probar instalación/desinstalación idempotente en Antigravity, Claude y OpenCode
+    # 2. Registrar MCP HTTP (si bootstrap no lo creó ya) y probar instalación/desinstalación idempotente en Antigravity, Claude y OpenCode
     created = client.post(
         "/api/mcps",
         json={"id": "spec2ship-memory-graph", "name": "Spec2Ship Memory Graph", "type": "http", "url": "http://127.0.0.1:8000/api/mcp"},
     )
-    assert created.status_code == 201
+    assert created.status_code in (201, 409)
 
     ag_cfg = tmp_path / "antigravity_mcp.json"
     ag_cfg.write_text(json.dumps({"mcpServers": {"existing": {"command": "echo"}}}), encoding="utf-8")

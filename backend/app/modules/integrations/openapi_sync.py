@@ -28,7 +28,7 @@ from pathlib import Path
 from app.core.config import PROJECTS_DIR
 from app.core import secrets
 from app.modules.memory_graph import sync as graph_sync
-SECRET_FIELDS = ("token", "username", "password", "client_id", "client_secret")
+SECRET_FIELDS = ("token", "api_key", "username", "password", "client_id", "client_secret")
 DCR_FIELDS = ("dcr_client_id", "dcr_client_secret")
 METHODS = ("get", "post", "put", "patch", "delete")
 TIMEOUT = 30

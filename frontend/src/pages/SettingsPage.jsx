@@ -12,6 +12,7 @@ import { Isotype } from "@/shared/components/Brand";
 import Icon, { PlayIcon } from "@/shared/components/Icons";
 import InfoNote from "@/shared/components/InfoNote";
 import ConnectorModal from "@/features/integrations/components/ConnectorModal";
+import ApiManagersPanel from "@/features/integrations/components/ApiManagersPanel";
 import AddProjectModal from "@/features/projects/components/AddProjectModal";
 import DeleteProjectModal from "@/features/projects/components/DeleteProjectModal";
 import TeamRolesPanel from "@/features/projects/components/TeamRolesPanel";
@@ -2737,6 +2738,8 @@ function IntegrationsSection() {
           onSaved={reload}
         />
       )}
+
+      <ApiManagersPanel />
     </>
   );
 }

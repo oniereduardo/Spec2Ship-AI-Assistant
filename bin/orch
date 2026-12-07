@@ -395,6 +395,13 @@ def main():
     x.add_argument("--name", dest="entry_name"); x.add_argument("--no-overwrite", action="store_true")
     x = mcs.add_parser("uninstall"); x.add_argument("mcp_id"); x.add_argument("--agent", required=True)
 
+    am = sub.add_parser("api-manager"); ams = am.add_subparsers(dest="action", required=True)
+    ams.add_parser("list")
+    x = ams.add_parser("sync"); x.add_argument("manager_id"); x.add_argument("--auto-plan", action="store_true"); x.add_argument("--allow-dcr", action="store_true")
+    x = ams.add_parser("plan"); x.add_argument("manager_id"); x.add_argument("--sprint", default="")
+    x = ams.add_parser("probe"); x.add_argument("manager_id"); x.add_argument("method"); x.add_argument("path"); x.add_argument("--body", default="")
+    ams.add_parser("migrate")
+
     ac = sub.add_parser("action"); acs = ac.add_subparsers(dest="action", required=True)
     x = acs.add_parser("list"); x.add_argument("--source", choices=["all", "local", "repo"], default="all")
     x = acs.add_parser("run"); x.add_argument("action_id")
@@ -679,6 +686,38 @@ def main():
         if a.action == "uninstall":
             r = call("DELETE", f"/api/mcps/{urllib.parse.quote(a.mcp_id)}/install-agent/{urllib.parse.quote(a.agent)}")
             return out(r, None if J else f"✓ MCP {r['mcp_id']} retirado de {r['agent']} (removed={r['removed']})")
+    if a.cmd == "api-manager":
+        if a.action == "list":
+            q = f"?project_id={urllib.parse.quote(project)}" if project else ""
+            r = call("GET", "/api/api-managers" + q)
+            if J:
+                return out(r)
+            for m in r.get("managers", []):
+                sec = (m.get("security") or {}).get("type") or "none"
+                print(f"● {m['id']:<24} [{m.get('project_id','')}] {m.get('platform',''):<12} auth={sec:<24} {m.get('base_url') or m.get('spec_url') or ''}")
+            if r.get("legacy_count"):
+                print(f"! {r['legacy_count']} conector(es) OpenAPI heredados en mcps.json (ejecuta: orch api-manager migrate)")
+            return
+        if a.action == "migrate":
+            r = call("POST", "/api/api-managers/migrate-legacy", {})
+            return out(r, None if J else f"✓ Migrados {len(r['migrated'])} API Managers ({', '.join(r['migrated']) or 'ninguno'})")
+        if a.action == "sync":
+            r = call("POST", f"/api/api-managers/{urllib.parse.quote(a.manager_id)}/sync",
+                     {"auto_plan": bool(a.auto_plan), "allow_dcr": bool(a.allow_dcr)}, timeout=180)
+            return out(r)
+        if a.action == "plan":
+            r = call("POST", f"/api/api-managers/{urllib.parse.quote(a.manager_id)}/plan", {"sprint": a.sprint}, timeout=120)
+            return out(r)
+        if a.action == "probe":
+            payload = None
+            if a.body:
+                try:
+                    payload = json.loads(a.body)
+                except json.JSONDecodeError:
+                    payload = a.body
+            r = call("POST", f"/api/api-managers/{urllib.parse.quote(a.manager_id)}/probe-endpoint",
+                     {"method": a.method.upper(), "path": a.path, "body": payload}, timeout=60)
+            return out(r)
     if a.cmd == "action":
         if a.action == "list":
             q = {"source": a.source}

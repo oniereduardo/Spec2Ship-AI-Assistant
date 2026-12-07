@@ -289,6 +289,11 @@ TEMPLATES = [
     ("El agente '{}' no tiene una ruta MCP soportada", "Agent '{0}' does not have a supported MCP config path"),
     ("Solo se pueden instalar servidores MCP stdio o http en agentes (tipo actual: {})", "Only stdio or http MCP servers can be installed in agents (current type: {0})"),
     ("El archivo de configuración MCP del agente no es un JSON válido", "The agent MCP configuration file is not valid JSON"),
+    ("Integración API Manager '{}' no encontrada", "API Manager integration '{0}' not found"),
+    ("La URL base del API Manager debe empezar por http:// o https://", "The API Manager base URL must start with http:// or https://"),
+    ("Indica la URL de token del proveedor de identidad (https://…)", "Specify the identity provider token URL (https://…)"),
+    ("Esta integración no tiene URL base configurada para probar endpoints en vivo", "This integration has no base URL configured to test live endpoints"),
+    ("El proyecto '{}' no tiene ningún API Manager o Swagger configurado", "Project '{0}' has no API Manager or Swagger configured"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]

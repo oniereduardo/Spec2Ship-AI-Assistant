@@ -106,6 +106,63 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "required": ["query"],
         },
     },
+    {
+        "name": "sync_api_contracts",
+        "description": (
+            "Sincroniza los contratos OpenAPI/Swagger desde los API Managers configurados del proyecto hacia el "
+            "Grafo Neuronal de Memoria (request/response JSON Schema, URLs, parámetros y estado de implementación) "
+            "y opcionalmente planifica tareas para endpoints nuevos."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto a sincronizar."},
+                "manager_id": {"type": "string", "description": "ID de integración API Manager opcional (si se omite, sincroniza todas las del proyecto)."},
+                "auto_plan": {"type": "boolean", "default": False, "description": "Si es true, crea tareas para endpoints nuevos detectados."},
+                "allow_dcr": {"type": "boolean", "default": False, "description": "WSO2: permitir registro dinámico de cliente si no hay uno guardado."},
+            },
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "test_api_endpoint",
+        "description": (
+            "Ejecuta una prueba HTTP real contra un endpoint del API Manager o Swagger configurado para el proyecto "
+            "(usando automáticamente su seguridad/IdP: WSO2 IS, OAuth2, Bearer, API Key o Basic sin exponer secretos)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto."},
+                "method": {"type": "string", "description": "Método HTTP (GET, POST, PUT, PATCH, DELETE).", "default": "GET"},
+                "path": {"type": "string", "description": "Ruta del endpoint (ej. /api/v1/transfers o URL completa)."},
+                "manager_id": {"type": "string", "description": "ID de integración API Manager opcional."},
+                "path_params": {"type": "object", "description": "Valores para parámetros de ruta {id}."},
+                "query_params": {"type": "object", "description": "Parámetros de query string."},
+                "headers": {"type": "object", "description": "Cabeceras adicionales no secretas."},
+                "body": {"description": "Payload JSON o texto para POST/PUT/PATCH."},
+            },
+            "required": ["project_id", "path"],
+        },
+    },
+    {
+        "name": "plan_missing_api_endpoints",
+        "description": (
+            "Planifica tareas y subtareas en Spec2Ship para endpoints nuevos/pendientes detectados en el API Manager "
+            "o Swagger del proyecto respecto al código implementado."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto."},
+                "manager_id": {"type": "string", "description": "ID de integración API Manager opcional."},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "Etiquetas OpenAPI opcionales a planificar."},
+                "signatures": {"type": "array", "items": {"type": "string"}, "description": "Firmas específicas 'METHOD /path' a planificar."},
+                "sprint": {"type": "string", "default": ""},
+            },
+            "required": ["project_id"],
+        },
+    },
 ]
 
 
@@ -331,6 +388,15 @@ def inspect_contract(
         "env": node.get("env") or env,
         "branch": node.get("branch") or "",
         "languages": meta.get("languages") or [],
+        "base_url": meta.get("base_url") or "",
+        "full_url": meta.get("full_url") or "",
+        "parameters": meta.get("parameters") or [],
+        "tags": meta.get("tags") or [],
+        "api_manager_id": meta.get("api_manager_id") or "",
+        "api_manager_name": meta.get("api_manager_name") or "",
+        "security_type": meta.get("security_type") or "",
+        "idp_name": meta.get("idp_name") or "",
+        "implementation_state": meta.get("implementation_state") or "",
         "providers": providers,
         "consumers": consumers,
         "json_schema": meta.get("provider_schema") or meta.get("json_schema") or {},
@@ -499,6 +565,84 @@ def search_memory_graph(
     )
 
 
+def _resolve_project_managers(project_id: str, manager_id: str | None = None) -> list[dict[str, Any]]:
+    from app.modules.integrations import api_managers_service
+
+    if manager_id:
+        return [api_managers_service.get_manager(manager_id)]
+    listed = api_managers_service.list_managers(project_id=project_id)["managers"]
+    active = [m for m in listed if m.get("enabled", True)]
+    if not active:
+        raise HTTPException(404, f"El proyecto '{project_id}' no tiene ningún API Manager o Swagger configurado")
+    return active
+
+
+def sync_api_contracts(
+    project_id: str,
+    manager_id: str | None = None,
+    auto_plan: bool = False,
+    allow_dcr: bool = False,
+) -> dict[str, Any]:
+    from app.modules.integrations import api_managers_service
+
+    managers = _resolve_project_managers(project_id, manager_id)
+    results = [
+        api_managers_service.sync_manager(
+            m["id"],
+            api_managers_service.SyncManagerIn(auto_plan=auto_plan, allow_dcr=allow_dcr),
+        )
+        for m in managers
+    ]
+    return {"project_id": project_id, "synced_count": len(results), "results": results}
+
+
+def test_api_endpoint(
+    project_id: str,
+    path: str,
+    method: str = "GET",
+    manager_id: str | None = None,
+    path_params: dict[str, str] | None = None,
+    query_params: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+    body: Any = None,
+) -> dict[str, Any]:
+    from app.modules.integrations import api_managers_service
+
+    managers = _resolve_project_managers(project_id, manager_id)
+    target = managers[0]
+    return api_managers_service.probe_endpoint(
+        target["id"],
+        api_managers_service.ProbeEndpointIn(
+            method=str(method or "GET").upper(),  # type: ignore[arg-type]
+            path=path,
+            path_params=path_params or {},
+            query_params=query_params or {},
+            headers=headers or {},
+            body=body,
+        ),
+    )
+
+
+def plan_missing_api_endpoints(
+    project_id: str,
+    manager_id: str | None = None,
+    tags: list[str] | None = None,
+    signatures: list[str] | None = None,
+    sprint: str = "",
+) -> dict[str, Any]:
+    from app.modules.integrations import api_managers_service
+
+    managers = _resolve_project_managers(project_id, manager_id)
+    results = [
+        api_managers_service.plan_manager(
+            m["id"],
+            api_managers_service.PlanManagerIn(tags=tags, signatures=signatures, sprint=sprint),
+        )
+        for m in managers
+    ]
+    return {"project_id": project_id, "results": results}
+
+
 def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "get_ecosystem_neighbors":
         return get_ecosystem_neighbors(
@@ -532,6 +676,32 @@ def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             project_id=arguments.get("project_id"),
             role=arguments.get("role"),
             limit=int(arguments.get("limit", 20)),
+        )
+    if name == "sync_api_contracts":
+        return sync_api_contracts(
+            project_id=str(arguments["project_id"]),
+            manager_id=arguments.get("manager_id"),
+            auto_plan=bool(arguments.get("auto_plan", False)),
+            allow_dcr=bool(arguments.get("allow_dcr", False)),
+        )
+    if name == "test_api_endpoint":
+        return test_api_endpoint(
+            project_id=str(arguments["project_id"]),
+            path=str(arguments["path"]),
+            method=str(arguments.get("method", "GET")),
+            manager_id=arguments.get("manager_id"),
+            path_params=arguments.get("path_params"),
+            query_params=arguments.get("query_params"),
+            headers=arguments.get("headers"),
+            body=arguments.get("body"),
+        )
+    if name == "plan_missing_api_endpoints":
+        return plan_missing_api_endpoints(
+            project_id=str(arguments["project_id"]),
+            manager_id=arguments.get("manager_id"),
+            tags=arguments.get("tags"),
+            signatures=arguments.get("signatures"),
+            sprint=str(arguments.get("sprint", "")),
         )
     raise ValueError(f"Herramienta MCP desconocida: {name}")
 

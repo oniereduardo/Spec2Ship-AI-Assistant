@@ -19,6 +19,7 @@ from .modules.agents import router as agents
 from .modules.artifacts import router as artifacts
 from .modules.dashboard import router as dashboard
 from .modules.dashboard import search_router as search
+from .modules.integrations import api_managers_router as api_managers
 from .modules.integrations import basecamp_router as basecamp
 from .modules.integrations import mcps_router as mcps
 from .modules.integrations import openapi_router as openapi
@@ -104,7 +105,7 @@ def create_app() -> FastAPI:
     for r in (
         projects, tasks, docs, skills, mcps, actions, graph, memory_mcp, settings_router, onboarding, artifacts,
         dashboard, agents, repo, basecamp, search, trash, backup, system, custom_actions, integrations,
-        analyzers, openapi, templates, panel, notifications, updates,
+        analyzers, openapi, api_managers, templates, panel, notifications, updates,
     ):
         application.include_router(r.router)
     application.include_router(graph.topology_router)
