@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instalador de Spec2Ship AI Assistant para macOS y Linux.
+# Instalador interactivo multiplataforma de Spec2Ship AI Assistant para macOS y Linux.
 #
 #   curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
 #
@@ -7,124 +7,832 @@
 #   ORCH_ROOT=~/.ai-orchestrator   carpeta de datos (el código va en $ORCH_ROOT/app)
 #   ORCH_REPO=<url git>            repositorio a clonar
 #   ORCH_PORT=8000                 puerto del backend (se guarda en config.json)
+#   ORCH_STATE_DIR=<ruta>          directorio alternativo para install_state.json
 #   --branch <rama>                rama a instalar (por defecto main)
 #   --no-start                     no arrancar ni abrir el panel al terminar
-#   --no-path                      no añadir $ORCH_ROOT/bin al PATH
+#   --no-path                      no registrar «org» / $ORCH_ROOT/bin en el PATH
+#   --what-if                      simular el flujo sin escribir en disco ni instalar
+#   --resume                       reanudar instalación previa limpiando flags pendientes
+#   --no-pause                     modo no interactivo (sin esperar confirmación manual)
 set -euo pipefail
 
 ORCH_ROOT="${ORCH_ROOT:-$HOME/.ai-orchestrator}"
 ORCH_REPO="${ORCH_REPO:-https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git}"
-BRANCH="main"; START=1; ADD_PATH=1
+STATE_DIR="${ORCH_STATE_DIR:-$HOME/.local/state/orquestador}"
+STATE_FILE="$STATE_DIR/install_state.json"
+
+BRANCH="main"
+START=1
+ADD_PATH=1
+WHAT_IF=0
+RESUME=0
+NO_PAUSE="${ORCH_NO_PAUSE:-0}"
+
+[[ "${ORCH_NO_START:-0}" == "1" ]] && START=0
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --branch) BRANCH="$2"; shift 2 ;;
+    --branch)
+      [[ $# -ge 2 ]] || { printf '✗ Falta el valor para --branch\n' >&2; exit 2; }
+      BRANCH="$2"; shift 2 ;;
     --no-start) START=0; shift ;;
-    --no-path) ADD_PATH=0; shift ;;
+    --no-path)  ADD_PATH=0; shift ;;
+    --what-if)  WHAT_IF=1; shift ;;
+    --resume)   RESUME=1; shift ;;
+    --no-pause) NO_PAUSE=1; shift ;;
     -h|--help)
       cat <<'HELP'
-Instalador de Spec2Ship AI Assistant para macOS y Linux.
+Instalador interactivo de Spec2Ship AI Assistant para macOS y Linux.
 Opciones:
   ORCH_ROOT=~/.ai-orchestrator   carpeta de datos (el código va en $ORCH_ROOT/app)
   ORCH_REPO=<url git>            repositorio a clonar
   ORCH_PORT=8000                 puerto del backend (se guarda en config.json)
+  ORCH_STATE_DIR=<ruta>          directorio alternativo para install_state.json
   --branch <rama>                rama a instalar (por defecto main)
   --no-start                     no arrancar ni abrir el panel al terminar
-  --no-path                      no añadir $ORCH_ROOT/bin al PATH
+  --no-path                      no añadir «org» al PATH
+  --what-if                      simular sin ejecutar cambios en disco
+  --resume                       reanudar una instalación pendiente
+  --no-pause                     no solicitar prompts interactivos
 HELP
       exit 0 ;;
-    *) echo "Opción desconocida: $1" >&2; exit 2 ;;
+    *) printf 'Opción desconocida: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
-APP="$ORCH_ROOT/app"
 
-say() { printf '%s\n' "$*"; }
-fail() { printf '✗ %s\n' "$*" >&2; exit 1; }
-need() { command -v "$1" >/dev/null 2>&1 || fail "Falta $1. $2"; }
-# Ejecuta un paso sin ruido; si falla, enseña el final de su salida y dónde está completa (antes se perdía).
+APP="$ORCH_ROOT/app"
+MIN_PYTHON="3.11.0"
+MIN_NODE="18.0.0"
+MIN_GIT="2.0.0"
+MIN_POSTGRES="16.0.0"
+
+# Colores ANSI (solo si stdout es una terminal)
+if [[ -t 1 ]]; then
+  C_RED=$'\033[0;31m'; C_GREEN=$'\033[0;32m'; C_YELLOW=$'\033[0;33m'
+  C_CYAN=$'\033[0;36m'; C_DIM=$'\033[0;90m'; C_NC=$'\033[0m'
+else
+  C_RED=''; C_GREEN=''; C_YELLOW=''; C_CYAN=''; C_DIM=''; C_NC=''
+fi
+
+say()     { printf '%s\n' "$*"; }
+ok()      { printf '  %s✓ %s%s\n' "$C_GREEN" "$*" "$C_NC"; }
+warn()    { printf '  %s⚠ %s%s\n' "$C_YELLOW" "$*" "$C_NC"; }
+err()     { printf '  %s✗ %s%s\n' "$C_RED" "$*" "$C_NC" >&2; }
+fail()    { printf '✗ %s\n' "$*" >&2; exit 1; }
+section() { printf '\n%s═══ %s ═══%s\n' "$C_CYAN" "$*" "$C_NC"; }
+
+# Detección de sistema operativo compatible incluso con PATH vacío
+detect_os() {
+  case "${OSTYPE:-}" in
+    darwin*) printf 'Darwin' ;;
+    linux*)  printf 'Linux' ;;
+    *)
+      if command -v uname >/dev/null 2>&1; then
+        uname -s
+      else
+        printf 'Unix'
+      fi
+      ;;
+  esac
+}
+OS_NAME="$(detect_os)"
+
+is_interactive() {
+  [[ -t 0 ]] && [[ "$NO_PAUSE" != "1" ]] && [[ -z "${CI:-}" ]] && [[ "${ORCH_NON_INTERACTIVE:-0}" != "1" ]]
+}
+
+# Acepta Enter vacío como Sí cuando default=S (Bash 3.2 compatible)
+is_yes() {
+  local raw="${1:-}" def="${2:-S}"
+  # Recortar espacios extremos con builtins
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  if [[ -z "$raw" ]]; then
+    [[ "$def" == "S" ]]
+    return
+  fi
+  case "$raw" in
+    s|S|si|SI|Si|sI|sí|SÍ|Sí|y|Y|yes|YES|Yes) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+prompt_yes_no() {
+  local question="$1" def="${2:-S}" suffix="[S/n]" ans=""
+  [[ "$def" == "N" ]] && suffix="[s/N]"
+  if [[ "$WHAT_IF" == "1" ]]; then
+    if [[ "$def" == "S" ]]; then
+      printf '  %s[WHATIF] %s %s → Sí (simulado)%s\n' "$C_DIM" "$question" "$suffix" "$C_NC"
+      return 0
+    else
+      printf '  %s[WHATIF] %s %s → No (simulado)%s\n' "$C_DIM" "$question" "$suffix" "$C_NC"
+      return 1
+    fi
+  fi
+  if ! is_interactive; then
+    [[ "$def" == "S" ]]
+    return
+  fi
+  printf '  %s %s ' "$question" "$suffix"
+  read -r ans || ans=""
+  is_yes "$ans" "$def"
+}
+
+# Comparación SemVer 100% en Bash puro (sin Python packaging ni binarios externos)
+version_gte() {
+  local a="${1:-}" b="${2:-}"
+  [[ -n "$a" ]] || return 1
+  local a1=0 a2=0 a3=0 b1=0 b2=0 b3=0
+  # Extraer hasta 3 grupos numéricos iniciales
+  if [[ "$a" =~ ([0-9]+)(\.([0-9]+))?(\.([0-9]+))? ]]; then
+    a1="${BASH_REMATCH[1]:-0}"; a2="${BASH_REMATCH[3]:-0}"; a3="${BASH_REMATCH[5]:-0}"
+  else
+    return 1
+  fi
+  if [[ "$b" =~ ([0-9]+)(\.([0-9]+))?(\.([0-9]+))? ]]; then
+    b1="${BASH_REMATCH[1]:-0}"; b2="${BASH_REMATCH[3]:-0}"; b3="${BASH_REMATCH[5]:-0}"
+  else
+    return 1
+  fi
+  (( 10#$a1 > 10#$b1 )) && return 0
+  (( 10#$a1 < 10#$b1 )) && return 1
+  (( 10#$a2 > 10#$b2 )) && return 0
+  (( 10#$a2 < 10#$b2 )) && return 1
+  (( 10#$a3 >= 10#$b3 ))
+}
+
 step() {
+  if [[ "$WHAT_IF" == "1" ]]; then
+    printf '  %s[WHATIF] Ejecutaría: %s%s\n' "$C_DIM" "$*" "$C_NC"
+    return 0
+  fi
   local tmp="${TMPDIR:-/tmp}" log
   log="$(mktemp "${tmp%/}/s2s-install.XXXXXX")"
   if ! "$@" >"$log" 2>&1; then
-    tail -n 30 "$log" >&2
+    tail -n 30 "$log" >&2 || true
     fail "Falló: $* (salida completa en $log)"
   fi
   rm -f "$log"
 }
 
-say "🛰  Instalando Spec2Ship AI Assistant en $ORCH_ROOT"
+# ============================================================================
+# Estado persistente (install_state.json — esquema unificado v1)
+# ============================================================================
 
-# --- Requisitos -------------------------------------------------------------
-need git "Instálalo desde https://git-scm.com"
-need node "Instala Node.js 18 o superior (https://nodejs.org)"
-need npm "Viene con Node.js (https://nodejs.org)"
-# En macOS «python3» suele ser el 3.9 de Xcode aunque Homebrew tenga uno moderno: se prueban también los versionados.
-PY=""
-for c in python3 python3.14 python3.13 python3.12 python3.11; do
-  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-    PY="$c"; break
+SEL_PYTHON=true; SEL_NODE=true; SEL_GIT=true; SEL_POSTGRES=false; SEL_WSL=false
+INS_PYTHON=false; INS_NODE=false; INS_GIT=false; INS_POSTGRES=false; INS_WSL=false
+STATE_WSL_PENDING=false
+STATE_RESUME_AFTER=false
+STATE_AUTOSTART_CLEANUP=false
+STATE_ORG_IN_PATH=false
+STATE_LAUNCHER_CREATED=false
+
+PY_CMD=""
+
+load_state() {
+  [[ -f "$STATE_FILE" ]] || return 0
+  local helper="${PY_CMD:-python3}"
+  command -v "$helper" >/dev/null 2>&1 || return 0
+  local kv
+  kv="$("$helper" - "$STATE_FILE" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+sel = data.get("selected_tools") or {}
+ins = data.get("installed_tools") or {}
+def b(v): return "true" if bool(v) else "false"
+print(f"SEL_PYTHON={b(sel.get('python', True))}")
+print(f"SEL_NODE={b(sel.get('node', True))}")
+print(f"SEL_GIT={b(sel.get('git', True))}")
+print(f"SEL_POSTGRES={b(sel.get('postgresql', False))}")
+print(f"SEL_WSL={b(sel.get('wsl', False))}")
+print(f"INS_PYTHON={b(ins.get('python', False))}")
+print(f"INS_NODE={b(ins.get('node', False))}")
+print(f"INS_GIT={b(ins.get('git', False))}")
+print(f"INS_POSTGRES={b(ins.get('postgresql', False))}")
+print(f"INS_WSL={b(ins.get('wsl', False))}")
+print(f"STATE_WSL_PENDING={b(data.get('wsl_pending_reboot', False))}")
+print(f"STATE_RESUME_AFTER={b(data.get('resume_after_reboot', False))}")
+print(f"STATE_AUTOSTART_CLEANUP={b(data.get('auto_start_pending_cleanup', False))}")
+print(f"STATE_ORG_IN_PATH={b(data.get('org_in_path', False))}")
+print(f"STATE_LAUNCHER_CREATED={b(data.get('launcher_created', False))}")
+PY
+)"
+  [[ -n "$kv" ]] && eval "$kv"
+}
+
+save_state() {
+  if [[ "$WHAT_IF" == "1" ]]; then
+    printf '  %s[WHATIF] Guardaría estado en %s%s\n' "$C_DIM" "$STATE_FILE" "$C_NC"
+    return 0
   fi
-done
-if [[ -z $PY ]]; then
-  if command -v python3 >/dev/null 2>&1; then have=" (tienes $(python3 -V 2>&1))"; else have=""; fi
-  if [[ "$(uname -s)" == "Darwin" ]]; then hint="brew install python, o https://www.python.org/downloads/"; else hint="https://www.python.org/downloads/ o el gestor de paquetes de tu sistema"; fi
-  fail "Hace falta Python 3.11 o superior${have}. Instálalo: ${hint}."
-fi
-node -e 'process.exit(parseInt(process.versions.node) >= 18 ? 0 : 1)' \
-  || fail "Hace falta Node.js 18 o superior (tienes $(node -v))."
-"$PY" -c 'import venv' 2>/dev/null || fail "Falta el módulo venv de Python (en Debian/Ubuntu: sudo apt install python3-venv)."
+  mkdir -p "$STATE_DIR"
+  local ts="1970-01-01T00:00:00Z"
+  if command -v date >/dev/null 2>&1; then
+    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf '1970-01-01T00:00:00Z')"
+  fi
+  cat > "$STATE_FILE" <<EOF
+{
+  "schema_version": 1,
+  "selected_tools": {
+    "python": $SEL_PYTHON,
+    "node": $SEL_NODE,
+    "git": $SEL_GIT,
+    "postgresql": $SEL_POSTGRES,
+    "wsl": $SEL_WSL
+  },
+  "installed_tools": {
+    "python": $INS_PYTHON,
+    "node": $INS_NODE,
+    "git": $INS_GIT,
+    "postgresql": $INS_POSTGRES,
+    "wsl": $INS_WSL
+  },
+  "wsl_pending_reboot": $STATE_WSL_PENDING,
+  "resume_after_reboot": $STATE_RESUME_AFTER,
+  "auto_start_pending_cleanup": $STATE_AUTOSTART_CLEANUP,
+  "org_in_path": $STATE_ORG_IN_PATH,
+  "launcher_created": $STATE_LAUNCHER_CREATED,
+  "timestamp": "$ts"
+}
+EOF
+}
 
-# --- Código -----------------------------------------------------------------
-mkdir -p "$ORCH_ROOT"
-if [[ -d "$APP/.git" ]]; then
-  say "→ Actualizando el código existente…"
-  git -C "$APP" fetch --quiet origin "$BRANCH"
-  git -C "$APP" checkout --quiet "$BRANCH"
-  git -C "$APP" pull --ff-only --quiet
-elif [[ -e "$APP" ]]; then
-  fail "$APP existe y no es un repositorio git; muévelo o bórralo antes de instalar."
-else
-  say "→ Descargando el código…"
-  git clone --quiet --branch "$BRANCH" "$ORCH_REPO" "$APP"
-fi
+# ============================================================================
+# CA-01: Escáner previo de versiones (Python, Node.js, Git, PostgreSQL)
+# ============================================================================
 
-# --- Dependencias -----------------------------------------------------------
-say "→ Preparando el backend (Python)…"
-if [[ ! -x "$APP/backend/.venv/bin/python" ]]; then step "$PY" -m venv "$APP/backend/.venv"; fi
-step "$APP/backend/.venv/bin/pip" install --upgrade pip
-step "$APP/backend/.venv/bin/pip" install -r "$APP/backend/requirements.txt"
+GIT_STATUS="missing";    GIT_VER=""
+NODE_STATUS="missing";   NODE_VER="";   NPM_OK=0
+PY_STATUS="missing";     PY_VER="";     PY_HAS_VENV=0
+PG_STATUS="missing";     PG_VER="";     PG_BIN=""
 
-say "→ Compilando el panel web…"
-(
-  cd "$APP/frontend"
-  step npm ci --no-audit --no-fund
-  step npm run build
-)
+scan_git() {
+  GIT_STATUS="missing"; GIT_VER=""
+  if command -v git >/dev/null 2>&1; then
+    local raw
+    raw="$(git --version 2>/dev/null || true)"
+    if [[ "$raw" =~ ([0-9]+\.[0-9]+(\.[0-9]+)?) ]]; then
+      GIT_VER="${BASH_REMATCH[1]}"
+    fi
+    if version_gte "$GIT_VER" "$MIN_GIT"; then
+      GIT_STATUS="ok"
+    else
+      GIT_STATUS="outdated"
+    fi
+  fi
+}
 
-# --- Lanzadores en la carpeta de datos -------------------------------------
-mkdir -p "$ORCH_ROOT/bin"
-for f in orch orch-open orch-test orch-update; do
-  cat > "$ORCH_ROOT/bin/$f" <<EOF
+scan_node() {
+  NODE_STATUS="missing"; NODE_VER=""; NPM_OK=0
+  command -v npm >/dev/null 2>&1 && NPM_OK=1
+  if command -v node >/dev/null 2>&1; then
+    local raw
+    raw="$(node -v 2>/dev/null || true)"
+    NODE_VER="${raw#v}"
+    if version_gte "$NODE_VER" "$MIN_NODE" && [[ "$NPM_OK" == "1" ]]; then
+      NODE_STATUS="ok"
+    elif version_gte "$NODE_VER" "$MIN_NODE"; then
+      NODE_STATUS="incomplete"
+    else
+      NODE_STATUS="outdated"
+    fi
+  fi
+}
+
+scan_python() {
+  PY_STATUS="missing"; PY_VER=""; PY_CMD=""; PY_HAS_VENV=0
+  local best_cmd="" best_ver="" best_status="missing" best_venv=0
+  local c ver venv_ok
+  for c in python3 python3.14 python3.13 python3.12 python3.11; do
+    command -v "$c" >/dev/null 2>&1 || continue
+    ver="$("$c" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")' 2>/dev/null || true)"
+    [[ -n "$ver" ]] || continue
+    venv_ok=0
+    "$c" -c 'import venv' >/dev/null 2>&1 && venv_ok=1
+    if version_gte "$ver" "$MIN_PYTHON" && [[ "$venv_ok" == "1" ]]; then
+      PY_CMD="$c"; PY_VER="$ver"; PY_HAS_VENV=1; PY_STATUS="ok"
+      return 0
+    fi
+    if [[ -z "$best_cmd" ]]; then
+      best_cmd="$c"; best_ver="$ver"; best_venv="$venv_ok"
+      if version_gte "$ver" "$MIN_PYTHON"; then
+        best_status="incomplete"
+      else
+        best_status="outdated"
+      fi
+    fi
+  done
+  if [[ -n "$best_cmd" ]]; then
+    PY_CMD="$best_cmd"; PY_VER="$best_ver"; PY_HAS_VENV="$best_venv"; PY_STATUS="$best_status"
+  fi
+}
+
+scan_postgres() {
+  PG_STATUS="missing"; PG_VER=""; PG_BIN=""
+  local cand=""
+  if command -v psql >/dev/null 2>&1; then
+    cand="$(command -v psql)"
+  else
+    for p in /opt/homebrew/opt/postgresql@16/bin/psql /usr/local/opt/postgresql@16/bin/psql /opt/homebrew/bin/psql /usr/lib/postgresql/16/bin/psql; do
+      if [[ -x "$p" ]]; then cand="$p"; break; fi
+    done
+  fi
+  if [[ -n "$cand" ]]; then
+    PG_BIN="$cand"
+    local raw
+    raw="$("$cand" --version 2>/dev/null || true)"
+    if [[ "$raw" =~ ([0-9]+(\.[0-9]+)*) ]]; then
+      PG_VER="${BASH_REMATCH[1]}"
+    fi
+    if version_gte "$PG_VER" "$MIN_POSTGRES"; then
+      PG_STATUS="ok"
+    else
+      PG_STATUS="outdated"
+    fi
+  fi
+}
+
+scan_requirements() {
+  scan_python
+  scan_node
+  scan_git
+  scan_postgres
+}
+
+show_scan_report() {
+  section "Diagnóstico de requisitos del sistema (CA-01)"
+  print_row() {
+    local name="$1" status="$2" ver="$3" req="$4" kind="$5"
+    case "$status" in
+      ok)         ok   "$(printf '%-12s %-10s (requerido %s, %s)' "$name" "$ver" "$req" "$kind")" ;;
+      outdated)   warn "$(printf '%-12s %-10s DESACTUALIZADO (requerido %s, %s)' "$name" "$ver" "$req" "$kind")" ;;
+      incomplete) warn "$(printf '%-12s %-10s INCOMPLETO (falta módulo venv o npm)' "$name" "$ver")" ;;
+      *)
+        if [[ "$kind" == "obligatorio" ]]; then
+          err  "$(printf '%-12s NO INSTALADO (requerido %s, %s)' "$name" "$req" "$kind")"
+        else
+          warn "$(printf '%-12s NO INSTALADO (%s, %s)' "$name" "$req" "$kind")"
+        fi
+        ;;
+    esac
+  }
+  print_row "Python"     "$PY_STATUS"   "$PY_VER"   ">= $MIN_PYTHON"       "obligatorio"
+  print_row "Node.js"    "$NODE_STATUS" "$NODE_VER" ">= $MIN_NODE + npm"  "obligatorio"
+  print_row "Git"        "$GIT_STATUS"  "$GIT_VER"  ">= $MIN_GIT"         "obligatorio"
+  print_row "PostgreSQL" "$PG_STATUS"   "$PG_VER"   ">= $MIN_POSTGRES"    "opcional/recomendado"
+}
+
+# ============================================================================
+# CA-02: Prompts educativos + gestor de paquetes nativo (brew/apt/dnf/pacman)
+# ============================================================================
+
+detect_pkg_manager() {
+  if [[ "$OS_NAME" == "Darwin" ]] && command -v brew >/dev/null 2>&1; then printf 'brew'; return; fi
+  if command -v apt-get >/dev/null 2>&1; then printf 'apt'; return; fi
+  if command -v dnf >/dev/null 2>&1; then printf 'dnf'; return; fi
+  if command -v pacman >/dev/null 2>&1; then printf 'pacman'; return; fi
+  printf 'none'
+}
+
+show_tool_education() {
+  local tool="$1" reason="${2:-no instalado}"
+  printf '\n'
+  case "$tool" in
+    git)
+      printf '  %s┌─ Git 2.x (%s)%s\n' "$C_YELLOW" "$reason" "$C_NC"
+      printf '  │  ¿Para qué sirve?: Clona y actualiza Spec2Ship AI Assistant, y permite analizar ramas, commits y diffs.\n'
+      printf '  │  Rendimiento:      Detecta cambios incrementales en tus repositorios sin re-escanear todo el código.\n'
+      printf '  %s└─ Descarga manual:  https://git-scm.com%s\n' "$C_DIM" "$C_NC"
+      ;;
+    node)
+      printf '  %s┌─ Node.js 18+ LTS y npm (%s)%s\n' "$C_YELLOW" "$reason" "$C_NC"
+      printf '  │  ¿Para qué sirve?: Compila y sirve el panel web interactivo (React Flow, red neuronal y tablero Kanban).\n'
+      printf '  │  Rendimiento:      Node 18+ con Vite compila el frontend en segundos y reduce consumo de memoria.\n'
+      printf '  %s└─ Descarga manual:  https://nodejs.org%s\n' "$C_DIM" "$C_NC"
+      ;;
+    python)
+      printf '  %s┌─ Python 3.11+ con módulo venv (%s)%s\n' "$C_YELLOW" "$reason" "$C_NC"
+      printf '  │  ¿Para qué sirve?: Ejecuta el backend FastAPI, el grafo de memoria compartida y el CLI org/orch.\n'
+      printf '  │  Rendimiento:      Python 3.11+ aporta mejoras del 25-60%% en asyncio y análisis AST.\n'
+      printf '  %s└─ Descarga manual:  https://www.python.org/downloads/%s\n' "$C_DIM" "$C_NC"
+      ;;
+    postgresql)
+      printf '  %s┌─ PostgreSQL 16 — recomendado (%s)%s\n' "$C_YELLOW" "$reason" "$C_NC"
+      printf '  │  ¿Para qué sirve?: Base de datos relacional para tareas, contratos cross-project y grafo de memoria.\n'
+      printf '  │  Rendimiento:      Elimina bloqueos de concurrencia de SQLite con múltiples agentes en paralelo.\n'
+      printf '  %s└─ Descarga manual:  https://www.postgresql.org/download/%s\n' "$C_DIM" "$C_NC"
+      ;;
+  esac
+}
+
+install_tool_pkg() {
+  local tool="$1" pm
+  pm="$(detect_pkg_manager)"
+  if [[ "$WHAT_IF" == "1" ]]; then
+    printf '  %s[WHATIF] Instalaría %s usando gestor %s%s\n' "$C_DIM" "$tool" "$pm" "$C_NC"
+    return 0
+  fi
+  case "$pm:$tool" in
+    brew:git)        brew install git ;;
+    brew:node)       brew install node ;;
+    brew:python)     brew install python@3.12 ;;
+    brew:postgresql) brew install postgresql@16 && brew services start postgresql@16 || true ;;
+    apt:git)         sudo apt-get update -qq && sudo apt-get install -y git ;;
+    apt:node)        sudo apt-get update -qq && sudo apt-get install -y nodejs npm ;;
+    apt:python)      sudo apt-get update -qq && sudo apt-get install -y python3 python3-venv python3-pip ;;
+    apt:postgresql)  sudo apt-get update -qq && sudo apt-get install -y postgresql postgresql-client ;;
+    dnf:git)         sudo dnf install -y git ;;
+    dnf:node)        sudo dnf install -y nodejs npm ;;
+    dnf:python)      sudo dnf install -y python3 python3-pip ;;
+    dnf:postgresql)  sudo dnf install -y postgresql-server postgresql ;;
+    pacman:git)      sudo pacman -Sy --noconfirm git ;;
+    pacman:node)     sudo pacman -Sy --noconfirm nodejs npm ;;
+    pacman:python)   sudo pacman -Sy --noconfirm python python-pip ;;
+    pacman:postgresql) sudo pacman -Sy --noconfirm postgresql ;;
+    *)
+      warn "No se detectó un gestor de paquetes compatible para instalar $tool automáticamente."
+      return 1
+      ;;
+  esac
+}
+
+# ============================================================================
+# CA-03: Lanzadores CLI (org + orch*) y registro global en PATH
+# ============================================================================
+
+create_cli_launchers() {
+  if [[ "$WHAT_IF" == "1" ]]; then
+    printf '  %s[WHATIF] Crearía lanzadores org, orch, orch-open, orch-test, orch-update en %s/bin%s\n' "$C_DIM" "$ORCH_ROOT" "$C_NC"
+    return 0
+  fi
+  mkdir -p "$ORCH_ROOT/bin"
+  # Comando global principal 'org' (CA-03) -> apunta al CLI de Spec2Ship
+  cat > "$ORCH_ROOT/bin/org" <<EOF
+#!/usr/bin/env bash
+# Lanzador global 'org': el código vive en $APP (Spec2Ship AI Assistant).
+ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+export ORCH_ROOT="\${ORCH_ROOT:-\$ROOT}"
+exec "\$ROOT/app/bin/orch" "\$@"
+EOF
+  chmod +x "$ORCH_ROOT/bin/org"
+
+  for f in orch orch-open orch-test orch-update; do
+    cat > "$ORCH_ROOT/bin/$f" <<EOF
 #!/usr/bin/env bash
 # Lanzador: el código vive en $APP (repositorio de Spec2Ship AI Assistant).
 ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
 export ORCH_ROOT="\${ORCH_ROOT:-\$ROOT}"
 exec "\$ROOT/app/bin/$f" "\$@"
 EOF
-  chmod +x "$ORCH_ROOT/bin/$f"
-done
-for f in start.sh stop.sh; do
-  cat > "$ORCH_ROOT/$f" <<EOF
+    chmod +x "$ORCH_ROOT/bin/$f"
+  done
+
+  for f in start.sh stop.sh; do
+    cat > "$ORCH_ROOT/$f" <<EOF
 #!/usr/bin/env bash
 # Lanzador: el código vive en $APP (repositorio de Spec2Ship AI Assistant).
 ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 export ORCH_ROOT="\${ORCH_ROOT:-\$ROOT}"
 exec "\$ROOT/app/$f" "\$@"
 EOF
-  chmod +x "$ORCH_ROOT/$f"
-done
+    chmod +x "$ORCH_ROOT/$f"
+  done
+  ok "Lanzadores CLI creados en $ORCH_ROOT/bin (org, orch, orch-open, orch-test, orch-update)."
+}
 
-# --- Puerto -----------------------------------------------------------------
-if [[ -n "${ORCH_PORT:-}" ]]; then
+register_org_in_path() {
+  if [[ "$ADD_PATH" != "1" ]]; then
+    say "  Registro en PATH omitido por --no-path."
+    return 0
+  fi
+  section "Registro global del comando 'org' en PATH (CA-03)"
+  if ! prompt_yes_no "¿Deseas registrar el comando global 'org' en el PATH para usarlo desde cualquier terminal?" "S"; then
+    return 0
+  fi
+  if [[ "$WHAT_IF" == "1" ]]; then
+    printf '  %s[WHATIF] Registraría %s/bin/org en /usr/local/bin/org y en el perfil de shell.%s\n' "$C_DIM" "$ORCH_ROOT" "$C_NC"
+    STATE_ORG_IN_PATH=true
+    return 0
+  fi
+
+  # 1) Intentar enlace simbólico global en /usr/local/bin/org (y orch)
+  local linked_global=0
+  if [[ -d /usr/local/bin && -w /usr/local/bin ]]; then
+    ln -sf "$ORCH_ROOT/bin/org"  /usr/local/bin/org
+    ln -sf "$ORCH_ROOT/bin/orch" /usr/local/bin/orch
+    linked_global=1
+    ok "Enlace global creado en /usr/local/bin/org (y /usr/local/bin/orch)."
+  elif is_interactive && command -v sudo >/dev/null 2>&1; then
+    if prompt_yes_no "¿Crear enlace simbólico global en /usr/local/bin/org usando sudo?" "N"; then
+      if sudo mkdir -p /usr/local/bin && sudo ln -sf "$ORCH_ROOT/bin/org" /usr/local/bin/org && sudo ln -sf "$ORCH_ROOT/bin/orch" /usr/local/bin/orch; then
+        linked_global=1
+        ok "Enlace global creado en /usr/local/bin/org."
+      fi
+    fi
+  fi
+
+  # 2) Añadir $ORCH_ROOT/bin al perfil de shell del usuario (sin duplicar)
+  local line="export PATH=\"$ORCH_ROOT/bin:\$PATH\"  # Spec2Ship AI Assistant"
+  local added="" rc
+  for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
+    [[ -f "$rc" ]] || continue
+    if ! grep -qE "# (AI Orchestrator|Spec2Ship AI Orquestor|Spec2Ship AI Assistant)" "$rc" 2>/dev/null; then
+      printf '\n%s\n' "$line" >> "$rc"
+      added="$added $rc"
+    fi
+  done
+  if [[ -z "$added" && ! -f "$HOME/.zshrc" && ! -f "$HOME/.bashrc" ]]; then
+    if [[ "$(basename "${SHELL:-}")" == "zsh" || "$OS_NAME" == "Darwin" ]]; then
+      printf '%s\n' "$line" >> "$HOME/.zshrc"; added=" $HOME/.zshrc"
+    else
+      printf '%s\n' "$line" >> "$HOME/.profile"; added=" $HOME/.profile"
+    fi
+  fi
+  if [[ -n "$added" ]]; then
+    ok "Añadido $ORCH_ROOT/bin al PATH en:$added (abre una terminal nueva para usar «org»)."
+  elif [[ "$linked_global" == "0" ]]; then
+    ok "$ORCH_ROOT/bin ya estaba configurado en tu perfil de shell."
+  fi
+  STATE_ORG_IN_PATH=true
+}
+
+# ============================================================================
+# CA-05: Lanzador visual con icono oficial (.app/.command en macOS, .desktop en Linux)
+# ============================================================================
+
+build_icns_fallback() {
+  local src_png="$1" dst_icns="$2"
+  command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1 || return 1
+  local tmp_base iconset_dir
+  tmp_base="$(mktemp -d "${TMPDIR:-/tmp}/s2s-icon.XXXXXX")"
+  iconset_dir="$tmp_base/spec2ship.iconset"
+  mkdir -p "$iconset_dir"
+  local pair sz name
+  for pair in "16:icon_16x16.png" "32:icon_16x16@2x.png" "32:icon_32x32.png" "64:icon_32x32@2x.png" \
+              "128:icon_128x128.png" "256:icon_128x128@2x.png" "256:icon_256x256.png" "512:icon_256x256@2x.png" \
+              "512:icon_512x512.png" "1024:icon_512x512@2x.png"; do
+    sz="${pair%%:*}"; name="${pair#*:}"
+    sips -s format png -z "$sz" "$sz" "$src_png" --out "$iconset_dir/$name" >/dev/null 2>&1 || true
+  done
+  iconutil -c icns "$iconset_dir" -o "$dst_icns" >/dev/null 2>&1 || { rm -rf "$tmp_base"; return 1; }
+  rm -rf "$tmp_base"
+}
+
+create_visual_launcher() {
+  section "Lanzador visual con icono oficial (CA-05)"
+  if ! prompt_yes_no "¿Deseas crear un lanzador visual con icono para iniciar Spec2Ship sin consola manual?" "S"; then
+    return 0
+  fi
+
+  if [[ "$WHAT_IF" == "1" ]]; then
+    if [[ "$OS_NAME" == "Darwin" ]]; then
+      printf '  %s[WHATIF] Crearía ~/Applications/Spec2Ship AI Assistant.app (con spec2ship.icns) y %s/Spec2Ship.command%s\n' "$C_DIM" "$ORCH_ROOT" "$C_NC"
+    else
+      printf '  %s[WHATIF] Crearía ~/.local/share/applications/spec2ship.desktop (con spec2ship-isotipo-512.png)%s\n' "$C_DIM" "$C_NC"
+    fi
+    STATE_LAUNCHER_CREATED=true
+    return 0
+  fi
+
+  local prebuilt_icns="$APP/docs/brand/spec2ship.icns"
+  local source_png="$APP/docs/brand/spec2ship-isotipo-512.png"
+
+  if [[ "$OS_NAME" == "Darwin" ]]; then
+    local app_dir="$HOME/Applications/Spec2Ship AI Assistant.app"
+    local macos_dir="$app_dir/Contents/MacOS"
+    local res_dir="$app_dir/Contents/Resources"
+    mkdir -p "$macos_dir" "$res_dir"
+
+    if [[ -f "$prebuilt_icns" ]]; then
+      cp -f "$prebuilt_icns" "$res_dir/Spec2Ship.icns"
+    elif [[ -f "$source_png" ]]; then
+      build_icns_fallback "$source_png" "$res_dir/Spec2Ship.icns" || cp -f "$source_png" "$res_dir/Spec2Ship.png"
+    fi
+
+    cat > "$app_dir/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Spec2Ship AI Assistant</string>
+  <key>CFBundleDisplayName</key>
+  <string>Spec2Ship AI Assistant</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.spec2ship.ai-assistant</string>
+  <key>CFBundleVersion</key>
+  <string>1.0</string>
+  <key>CFBundleExecutable</key>
+  <string>Spec2Ship</string>
+  <key>CFBundleIconFile</key>
+  <string>Spec2Ship</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSUIElement</key>
+  <false/>
+</dict>
+</plist>
+PLIST
+
+    cat > "$macos_dir/Spec2Ship" <<EOF
+#!/usr/bin/env bash
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:\$PATH"
+export ORCH_ROOT="$ORCH_ROOT"
+"$ORCH_ROOT/start.sh" && source "$APP/bin/_env.sh" && open_url "\$ORCH_API/"
+EOF
+    chmod +x "$macos_dir/Spec2Ship"
+
+    # Lanzador .command adicional en $ORCH_ROOT
+    cat > "$ORCH_ROOT/Spec2Ship.command" <<EOF
+#!/usr/bin/env bash
+export ORCH_ROOT="$ORCH_ROOT"
+"$ORCH_ROOT/start.sh"
+source "$APP/bin/_env.sh"
+open_url "\$ORCH_API/"
+EOF
+    chmod +x "$ORCH_ROOT/Spec2Ship.command"
+    ok "Lanzador macOS creado: $app_dir (y $ORCH_ROOT/Spec2Ship.command)."
+  else
+    local icon_dir="$HOME/.local/share/icons/hicolor/512x512/apps"
+    local apps_dir="$HOME/.local/share/applications"
+    mkdir -p "$icon_dir" "$apps_dir"
+    local icon_target="$icon_dir/spec2ship.png"
+    [[ -f "$source_png" ]] && cp -f "$source_png" "$icon_target"
+
+    local desktop_file="$apps_dir/spec2ship.desktop"
+    cat > "$desktop_file" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Spec2Ship AI Assistant
+Comment=Plano de control arquitectónico y orquestador de agentes IA
+Exec=bash -lc 'export ORCH_ROOT="$ORCH_ROOT"; "$ORCH_ROOT/start.sh" && source "$APP/bin/_env.sh" && open_url "\$ORCH_API/"'
+Icon=$icon_target
+Terminal=false
+Categories=Development;Utility;
+StartupNotify=true
+EOF
+    chmod +x "$desktop_file"
+    if [[ -d "$HOME/Desktop" ]]; then
+      cp -f "$desktop_file" "$HOME/Desktop/spec2ship.desktop"
+      chmod +x "$HOME/Desktop/spec2ship.desktop"
+    fi
+    ok "Lanzador Linux creado: $desktop_file."
+  fi
+  STATE_LAUNCHER_CREATED=true
+}
+
+# ============================================================================
+# Flujo principal
+# ============================================================================
+
+say "🛰  Instalando Spec2Ship AI Assistant en $ORCH_ROOT ($OS_NAME)"
+[[ "$WHAT_IF" == "1" ]] && printf '  %sModo simulación (--what-if): sin cambios en disco%s\n' "$C_DIM" "$C_NC"
+
+# --- Paso 1: Escaneo inicial de requisitos (CA-01) --------------------------
+scan_requirements
+load_state
+
+if [[ "$RESUME" == "1" ]]; then
+  section "Reanudando instalación (--resume)"
+  STATE_WSL_PENDING=false
+  STATE_RESUME_AFTER=false
+  save_state
+  ok "Estado de reanudación limpiado. Continuando con la instalación…"
+fi
+
+show_scan_report
+
+# --- Paso 2: Resolución interactiva y educativa de dependencias (CA-02) -----
+section "Resolución interactiva de dependencias (CA-02)"
+
+# 2.1 Git (obligatorio)
+SEL_GIT=true
+if [[ "$GIT_STATUS" == "ok" ]]; then
+  INS_GIT=true
+else
+  show_tool_education git "$([[ "$GIT_STATUS" == "outdated" ]] && printf 'versión %s desactualizada' "$GIT_VER" || printf 'no instalado')"
+  if is_interactive && [[ "$WHAT_IF" == "0" ]]; then
+    if prompt_yes_no "¿Deseas instalar/actualizar Git ahora?" "S"; then
+      install_tool_pkg git && scan_git || true
+    fi
+  fi
+  if [[ "$GIT_STATUS" != "ok" ]]; then
+    fail "Falta git. Instálalo desde https://git-scm.com"
+  fi
+  INS_GIT=true
+fi
+
+# 2.2 Node.js 18+ y npm (obligatorio)
+SEL_NODE=true
+if [[ "$NODE_STATUS" == "ok" ]]; then
+  INS_NODE=true
+else
+  show_tool_education node "$([[ "$NODE_STATUS" == "outdated" ]] && printf 'versión %s desactualizada' "$NODE_VER" || printf 'no instalado o sin npm')"
+  if is_interactive && [[ "$WHAT_IF" == "0" ]]; then
+    if prompt_yes_no "¿Deseas instalar/actualizar Node.js 18+ y npm ahora?" "S"; then
+      install_tool_pkg node && scan_node || true
+    fi
+  fi
+  if [[ "$NODE_STATUS" != "ok" ]]; then
+    if [[ "$NODE_STATUS" == "outdated" ]]; then
+      fail "Hace falta Node.js 18 o superior (tienes v$NODE_VER). Instálalo desde https://nodejs.org"
+    elif [[ "$NODE_STATUS" == "incomplete" ]]; then
+      fail "Falta npm. Viene con Node.js (https://nodejs.org)"
+    else
+      fail "Falta node. Instala Node.js 18 o superior (https://nodejs.org)"
+    fi
+  fi
+  INS_NODE=true
+fi
+
+# 2.3 Python 3.11+ con venv (obligatorio)
+SEL_PYTHON=true
+if [[ "$PY_STATUS" == "ok" ]]; then
+  INS_PYTHON=true
+else
+  show_tool_education python "$([[ "$PY_STATUS" == "outdated" ]] && printf 'versión %s desactualizada' "$PY_VER" || printf 'no instalado o sin módulo venv')"
+  if is_interactive && [[ "$WHAT_IF" == "0" ]]; then
+    if prompt_yes_no "¿Deseas instalar/actualizar Python 3.11+ ahora?" "S"; then
+      install_tool_pkg python && scan_python || true
+    fi
+  fi
+  if [[ "$PY_STATUS" != "ok" ]]; then
+    if [[ "$PY_STATUS" == "incomplete" ]]; then
+      fail "Falta el módulo venv de Python (en Debian/Ubuntu: sudo apt install python3-venv)."
+    else
+      local_hint="https://www.python.org/downloads/ o el gestor de paquetes de tu sistema"
+      [[ "$OS_NAME" == "Darwin" ]] && local_hint="brew install python, o https://www.python.org/downloads/"
+      fail "Hace falta Python 3.11 o superior${PY_VER:+ (tienes $PY_VER)}. Instálalo: $local_hint."
+    fi
+  fi
+  INS_PYTHON=true
+fi
+
+# 2.4 PostgreSQL 16 (opcional / recomendado)
+if [[ "$PG_STATUS" == "ok" ]]; then
+  SEL_POSTGRES=true
+  INS_POSTGRES=true
+else
+  show_tool_education postgresql "$([[ "$PG_STATUS" == "outdated" ]] && printf 'versión %s anterior a 16' "$PG_VER" || printf 'opcional recomendado para multi-agente')"
+  if prompt_yes_no "¿Deseas instalar/actualizar PostgreSQL 16 ahora?" "N"; then
+    SEL_POSTGRES=true
+    if install_tool_pkg postgresql; then
+      [[ "$WHAT_IF" == "0" ]] && scan_postgres
+      [[ "$PG_STATUS" == "ok" || "$WHAT_IF" == "1" ]] && INS_POSTGRES=true
+    fi
+  else
+    SEL_POSTGRES=false
+  fi
+fi
+
+save_state
+
+# --- Paso 3: Descarga o actualización del código ----------------------------
+section "Código fuente y dependencias de Spec2Ship"
+if [[ "$WHAT_IF" == "1" ]]; then
+  printf '  %s[WHATIF] Clonaría/actualizaría %s (%s) en %s%s\n' "$C_DIM" "$ORCH_REPO" "$BRANCH" "$APP" "$C_NC"
+else
+  mkdir -p "$ORCH_ROOT"
+  if [[ -d "$APP/.git" ]]; then
+    say "→ Actualizando el código existente…"
+    git -C "$APP" fetch --quiet origin "$BRANCH"
+    git -C "$APP" checkout --quiet "$BRANCH"
+    git -C "$APP" pull --ff-only --quiet
+  elif [[ -e "$APP" ]]; then
+    fail "$APP existe y no es un repositorio git; muévelo o bórralo antes de instalar."
+  else
+    say "→ Descargando el código…"
+    git clone --quiet --branch "$BRANCH" "$ORCH_REPO" "$APP"
+  fi
+fi
+
+# --- Paso 4: Backend Python y compilación del panel web ---------------------
+say "→ Preparando el backend (Python)…"
+if [[ "$WHAT_IF" == "1" || ! -x "$APP/backend/.venv/bin/python" ]]; then
+  step "$PY_CMD" -m venv "$APP/backend/.venv"
+fi
+step "$APP/backend/.venv/bin/pip" install --upgrade pip
+step "$APP/backend/.venv/bin/pip" install -r "$APP/backend/requirements.txt"
+
+say "→ Compilando el panel web…"
+if [[ "$WHAT_IF" == "1" ]]; then
+  step npm --prefix "$APP/frontend" ci --no-audit --no-fund
+  step npm --prefix "$APP/frontend" run build
+else
+  (
+    cd "$APP/frontend"
+    step npm ci --no-audit --no-fund
+    step npm run build
+  )
+fi
+
+# --- Paso 5: Lanzadores CLI, puerto, PATH global (CA-03) y lanzador visual (CA-05) ---
+create_cli_launchers
+
+if [[ -n "${ORCH_PORT:-}" && "$WHAT_IF" == "0" ]]; then
   "$APP/backend/.venv/bin/python" - "$ORCH_ROOT/config.json" "$ORCH_PORT" <<'PY'
 import json, os, sys
 path, port = sys.argv[1], int(sys.argv[2])
@@ -137,35 +845,25 @@ with open(path, "w", encoding="utf-8") as fh:
     json.dump(cfg, fh, indent=2, ensure_ascii=False)
 os.chmod(path, 0o600)
 PY
-  say "→ Puerto $ORCH_PORT guardado en $ORCH_ROOT/config.json"
+  ok "Puerto $ORCH_PORT guardado en $ORCH_ROOT/config.json"
 fi
 
-# --- PATH -------------------------------------------------------------------
-if [[ $ADD_PATH == 1 ]]; then
-  line="export PATH=\"$ORCH_ROOT/bin:\$PATH\"  # Spec2Ship AI Assistant"
-  added=""
-  for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
-    [[ -f "$rc" ]] || continue
-    grep -qE "# (AI Orchestrator|Spec2Ship AI Orquestor|Spec2Ship AI Assistant)" "$rc" || { printf '\n%s\n' "$line" >> "$rc"; added="$added $rc"; }
-  done
-  if [[ -z "$added" && ! -f "$HOME/.zshrc" && ! -f "$HOME/.bashrc" ]]; then
-    if [[ "$(basename "${SHELL:-}")" == "zsh" || "$(uname -s)" == "Darwin" ]]; then
-      printf '%s\n' "$line" >> "$HOME/.zshrc"; added=" $HOME/.zshrc"
-    else
-      printf '%s\n' "$line" >> "$HOME/.profile"; added=" $HOME/.profile"
-    fi
-  fi
-  [[ -n "$added" ]] && say "→ Añadido $ORCH_ROOT/bin al PATH en:$added (abre una terminal nueva para usar «orch»)."
-fi
+register_org_in_path
+create_visual_launcher
+save_state
 
-say "✓ Spec2Ship AI Assistant $(cat "$APP/VERSION" 2>/dev/null) instalado"
+VER_STR=""
+[[ -f "$APP/VERSION" ]] && VER_STR="$(cat "$APP/VERSION" 2>/dev/null || true)"
+printf '\n'
+ok "Spec2Ship AI Assistant ${VER_STR} instalado"
 say "  Código: $APP"
 say "  Datos:  $ORCH_ROOT"
 
-# --- Arranque ---------------------------------------------------------------
-if [[ $START == 1 ]]; then
+# --- Paso 6: Arranque inicial -----------------------------------------------
+if [[ "$START" == "1" && "$WHAT_IF" == "0" ]]; then
   ORCH_ROOT="$ORCH_ROOT" "$APP/start.sh"
-  source "$APP/bin/_env.sh"; url="$ORCH_API/"
+  source "$APP/bin/_env.sh"
+  url="$ORCH_API/"
   open_url "$url"
   say "→ Panel: $url (el asistente de primer uso te guiará)"
 fi

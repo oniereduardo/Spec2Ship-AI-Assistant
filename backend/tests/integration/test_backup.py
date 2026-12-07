@@ -44,3 +44,45 @@ def test_backup_creates_valid_sqlite_and_keeps_last_14(client, root):
     listed = client.get("/api/backup").json()
     assert len(listed["backups"]) == MAX_BACKUPS
     assert listed["retention"] == MAX_BACKUPS
+
+
+def test_postgres_backup_without_pg_dump_fails_loudly_and_keeps_good_copies(client, root, monkeypatch):
+    """S2S-081 (auditoría QA): sin pg_dump no se guarda una copia vacía que desplace a las buenas en la retención."""
+    from app.modules.system import backup_router as br
+
+    before = {p.name for p in (root / "backups").iterdir()} if (root / "backups").exists() else set()
+    monkeypatch.setattr(br, "is_postgresql", lambda: True)
+    monkeypatch.setattr(br.shutil, "which", lambda _name: None)
+
+    r = client.post("/api/backup")
+    assert r.status_code == 500
+    assert "pg_dump" in r.json()["detail"]
+    for p in (root / "backups").iterdir():  # ninguna carpeta nueva
+        assert p.name in before
+
+    # La copia diaria al arrancar no bloquea el arranque ni deja carpeta
+    monkeypatch.setattr(br, "_list_dirs", lambda: [])
+    assert br.maybe_daily_backup() is None
+    assert {p.name for p in (root / "backups").iterdir()} == before
+
+
+def test_pg_dump_receives_password_by_env_not_argv(monkeypatch, tmp_path):
+    from app.modules.system import backup_router as br
+
+    seen = {}
+
+    def fake_run(args, **kw):
+        seen["args"], seen["env"] = args, kw["env"]
+        (tmp_path / "out.sql").write_text("CREATE TABLE projects ();", encoding="utf-8")
+
+        class P:
+            returncode, stderr = 0, ""
+        return P()
+
+    monkeypatch.setattr(br, "active_database_url", lambda: "postgresql+psycopg://ana:s3cr3t@localhost:5432/spec2ship")
+    monkeypatch.setattr(br.shutil, "which", lambda _name: "/usr/bin/pg_dump")
+    monkeypatch.setattr(br.subprocess, "run", fake_run)
+    br._pg_dump(tmp_path / "out.sql")
+    assert not any("s3cr3t" in a for a in seen["args"])
+    assert seen["args"][-1] == "postgresql://ana@localhost:5432/spec2ship"
+    assert seen["env"]["PGPASSWORD"] == "s3cr3t"

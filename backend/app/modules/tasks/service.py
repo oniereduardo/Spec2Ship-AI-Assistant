@@ -74,6 +74,17 @@ def _deps_for(conn, task_id: int) -> dict:
     return {"blocked_by": blocked_by, "blocks": blocks}
 
 
+def _open_blockers(conn, task_id: int) -> list[dict]:
+    """Dependencias de la tarea que aún no están cerradas."""
+    return rows(conn.execute(
+        """SELECT t.id, t.code, t.title, t.status FROM task_deps d JOIN tasks t ON t.id=d.depends_on_id
+           WHERE d.task_id=? AND t.deleted_at IS NULL AND t.status!='done' ORDER BY t.id""", (task_id,)))
+
+
+def _refs(tasks: list[dict]) -> str:
+    return ", ".join(f"{t['code'] or '#' + str(t['id'])} ({t['status']})" for t in tasks)
+
+
 def _creates_cycle(conn, task_id: int, depends_on_id: int) -> bool:
     seen, stack = {task_id}, [depends_on_id]
     while stack:
@@ -130,7 +141,11 @@ def list_tasks(project_id: Optional[str] = None, status: Optional[str] = None, a
             for t in result:
                 total, done = counts.get(t["id"], (0, 0))
                 t["subtask_total"], t["subtask_done"] = total, done or 0
-                t["blocked_by"] = open_blockers.get(t["id"], [])
+                # Una tarea cerrada no está «bloqueada»: sus dependencias abiertas se informan aparte
+                if t["status"] == "done":
+                    t["blocked_by"], t["reopened_deps"] = [], open_blockers.get(t["id"], [])
+                else:
+                    t["blocked_by"], t["reopened_deps"] = open_blockers.get(t["id"], []), []
                 if include_subtasks:
                     _with_children(conn, t)
         return result
@@ -240,11 +255,19 @@ def remove_task_dep(task_id: int, depends_on_id: int):
     return out
 
 
-def _patch(conn, task_id: int, changes: dict, note: Optional[str] = None, agent: str = "", commits: Optional[list[str]] = None) -> dict:
+def _patch(conn, task_id: int, changes: dict, note: Optional[str] = None, agent: str = "", commits: Optional[list[str]] = None,
+           force_reason: Optional[str] = None) -> dict:
     before = get_task_or_404(conn, task_id)
     raw_files = list(changes["files"]) if "files" in changes and isinstance(changes["files"], list) else None
     if not changes and not commits and not note:
         return before
+    # S2S-097: no se cierra una tarea con dependencias abiertas salvo que se indique el motivo
+    forced_over: list[dict] = []
+    if changes.get("status") == "done" and before["status"] != "done":
+        forced_over = _open_blockers(conn, task_id)
+        if forced_over and not (force_reason or "").strip():
+            raise HTTPException(409, f"No se puede cerrar: depende de tareas abiertas ({_refs(forced_over)}). "
+                                     "Ciérralas antes o indica el motivo para cerrarla igualmente.")
     if changes:
         for k in ("tags", "files", "technical_scope", "acceptance_criteria"):
             if k in changes:
@@ -307,9 +330,32 @@ def _patch(conn, task_id: int, changes: dict, note: Optional[str] = None, agent:
             extra_data["commits"] = commits
         add_log(conn, project_id=after["project_id"], task_id=task_id, kind="note", agent=agent,
                 message=note or "Archivos y commits vinculados", data=extra_data)
+    if forced_over and after["status"] == "done":
+        add_log(conn, project_id=after["project_id"], task_id=task_id, kind="decision", level="warn",
+                agent=agent or after["agent"],
+                message=f"Cerrada con dependencias abiertas: {_refs(forced_over)}. Motivo: {(force_reason or '').strip()}",
+                data={"open_deps": [d["id"] for d in forced_over], "reason": (force_reason or "").strip()})
+    if before["status"] == "done" and after["status"] != "done":
+        _warn_closed_dependents(conn, after, agent)
     if after["parent_id"] and "status" in changes:
         _rollup_parent(conn, after["parent_id"])
     return after
+
+
+def _warn_closed_dependents(conn, reopened: dict, agent: str) -> None:
+    """S2S-097: al reabrir una tarea, avisa a las tareas cerradas que dependen de ella."""
+    from app.modules.system import notifications as _notif
+    ref = reopened["code"] or f"#{reopened['id']}"
+    for d in rows(conn.execute(
+            """SELECT t.id, t.code, t.title, t.project_id FROM task_deps dep JOIN tasks t ON t.id=dep.task_id
+               WHERE dep.depends_on_id=? AND t.deleted_at IS NULL AND t.status='done' ORDER BY t.id""", (reopened["id"],))):
+        dref = d["code"] or f"#{d['id']}"
+        add_log(conn, project_id=d["project_id"], task_id=d["id"], kind="decision", level="warn", agent=agent or "Sistema",
+                message=f"Su dependencia {ref} se ha reabierto ({reopened['status']}): revisa si este cierre sigue siendo válido.",
+                data={"reopened_dep": reopened["id"]})
+        _notif.create(f"{dref} está cerrada pero {ref} se reabrió", d["title"], kind="task_status",
+                      agent=agent or "", project_id=d["project_id"], task_id=d["id"], link=f"tasks:{d['id']}",
+                      level="warn", conn=conn)
 
 
 def _rollup_parent(conn, parent_id: int) -> None:
@@ -338,15 +384,20 @@ def bulk_update_tasks(body: BulkTaskPatch):
     changes = body.model_dump(exclude_none=True, exclude={"ids", "note"})
     if not changes:
         raise HTTPException(400, "Indica qué cambio aplicar")
-    updated = []
+    updated, skipped = [], []
     with session() as conn:
         for tid in dict.fromkeys(body.ids):
-            if conn.execute("SELECT 1 FROM tasks WHERE id=? AND deleted_at IS NULL", (tid,)).fetchone():
-                t = _patch(conn, tid, dict(changes), note=body.note or "Cambio en lote desde el tablero")
-                updated.append(t["id"])
+            cur = conn.execute("SELECT id, code, status FROM tasks WHERE id=? AND deleted_at IS NULL", (tid,)).fetchone()
+            if not cur:
+                continue
+            if changes.get("status") == "done" and cur["status"] != "done" and _open_blockers(conn, tid):
+                skipped.append({"id": tid, "code": cur["code"], "open_deps": _open_blockers(conn, tid)})
+                continue
+            t = _patch(conn, tid, dict(changes), note=body.note or "Cambio en lote desde el tablero")
+            updated.append(t["id"])
     if updated:
         publish("task.updated", {"bulk": True, "ids": updated, **changes})
-    return {"updated": len(updated), "ids": updated}
+    return {"updated": len(updated), "ids": updated, "skipped": skipped}
 
 
 def update_task(task_id: int, body: TaskPatch):
@@ -354,9 +405,10 @@ def update_task(task_id: int, body: TaskPatch):
     changes = body.model_dump(exclude_none=True)
     note = changes.pop("note", None)
     commits = changes.pop("commits", None)
+    force_reason = changes.pop("force_reason", None)
     with session() as conn:
         before = get_task_or_404(conn, task_id)
-        t = _patch(conn, task_id, changes, note=note, agent=body.agent or "", commits=commits)
+        t = _patch(conn, task_id, changes, note=note, agent=body.agent or "", commits=commits, force_reason=force_reason)
     publish("task.updated", t)
     if before["status"] != "done" and t["status"] == "done" and not t["parent_id"]:
         notify_if_closed("done", "Tarea completada", f"{t['code'] or '#' + str(t['id'])} · {t['title']}")

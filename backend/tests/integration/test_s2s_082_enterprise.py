@@ -62,8 +62,28 @@ def test_hybrid_search_and_context_builder_query_boost(client, tmp_path: Path):
     assert any(res["kind"] == "contract" for res in sr["results"])
 
 
+def test_enterprise_preview_fails_closed_without_explicit_flag(client, monkeypatch):
+    """Fase 0 (S2S-082, auditoría QA Hallazgo 2): sin validación OIDC real no se emiten sesiones a petición."""
+    monkeypatch.delenv("ORCH_ENTERPRISE_PREVIEW", raising=False)
+    try:
+        ec = _enterprise_client(monkeypatch, dict(client.headers))
+        r = ec.post(
+            "/api/enterprise/auth/session",
+            json={"user_id": "intruso", "email": "x@acme.example", "workspace_id": "ws-otro", "role": "devops"},
+        )
+        assert r.status_code == 503
+        assert "vista previa" in r.json()["detail"]
+        me = ec.get("/api/enterprise/auth/me", headers={"X-Orchestrator-Workspace": "ws-otro"}).json()
+        assert me["workspace_id"] == "default"
+        st = ec.get("/api/enterprise/status").json()
+        assert st["maturity"] == "preview" and st["multi_tenant_isolation"] is False
+    finally:
+        reset_workspace_context_provider()
+
+
 def test_enterprise_gate_sso_retention_and_multitenant_export(client, monkeypatch, tmp_path: Path):
     """CA-01, CA-03, CA-05: Gate AGE/pgvector, consultas acotadas, SSO/JWT, retención y exportación multi-tenant."""
+    monkeypatch.setenv("ORCH_ENTERPRISE_PREVIEW", "1")  # emisión de sesiones solo en vista previa explícita
     try:
         ec = _enterprise_client(monkeypatch, dict(client.headers))
 
@@ -84,6 +104,16 @@ def test_enterprise_gate_sso_retention_and_multitenant_export(client, monkeypatc
             json={"operation": "hybrid_search", "query": "MATCH (n) DELETE n"},
         )
         assert bad_q.status_code == 400
+
+        # Regresión auditoría QA (Hallazgo 4): se rechazan sentencias de escritura, no palabras sueltas
+        for stmt in ("MATCH (n) DETACH DELETE n", "CREATE (n:Contract)", "DROP TABLE users",
+                     "update tasks set status='done'", "INSERT INTO users VALUES (1)", "CALL db.labels()"):
+            r_stmt = ec.post("/api/enterprise/federation/query", json={"operation": "hybrid_search", "query": stmt})
+            assert r_stmt.status_code == 400, stmt
+        for natural in ("update user profile", "create order", "delete account", "set budget limit", "drop shipping"):
+            r_nat = ec.post("/api/enterprise/federation/query", json={"operation": "hybrid_search", "query": natural})
+            assert r_nat.status_code == 200, (natural, r_nat.text)
+        assert "ms búsqueda híbrida" in gdata["decision"]["verdict"] or gdata["decision"]["activate_pgvector"]
 
         # 2. CA-03: SSO/OIDC + sesión JWT HS256
         sso_put = ec.put(

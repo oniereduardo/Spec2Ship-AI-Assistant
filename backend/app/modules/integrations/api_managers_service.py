@@ -51,6 +51,19 @@ GraphRole = Literal["consumer", "provider"]
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 
 _SENSITIVE_HEADER_RE = re.compile(r"(authorization|set-cookie|cookie|x-api-key|api[-_]?key|token|secret)", re.I)
+# Métodos que la sonda ejecuta sin confirmación humana (un agente/MCP solo puede leer).
+SAFE_PROBE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    p = urllib.parse.urlsplit(url)
+    scheme = p.scheme.lower()
+    try:
+        port = p.port or _DEFAULT_PORTS.get(scheme)
+    except ValueError:
+        port = None
+    return scheme, (p.hostname or "").lower(), port
 
 
 class SecurityConfig(BaseModel):
@@ -873,22 +886,42 @@ def plan_manager(mid: str, body: PlanManagerIn | None = None) -> dict[str, Any]:
     }
 
 
-def probe_endpoint(mid: str, body: ProbeEndpointIn) -> dict[str, Any]:
-    """Ejecuta una prueba HTTP real autenticada contra un endpoint del API Manager / Swagger."""
+def probe_endpoint(mid: str, body: ProbeEndpointIn, *, human_confirmed: bool = False) -> dict[str, Any]:
+    """Ejecuta una prueba HTTP real autenticada contra un endpoint del API Manager / Swagger.
+
+    Salvaguardas (S2S-087 · CA-03):
+    - Solo llama al origen (esquema, host y puerto) de la URL base de la integración: las credenciales del IdP
+      nunca se adjuntan a una URL de otro dominio, aunque el `path` sea una URL completa.
+    - Las cabeceras con credenciales no se reenvían si el servidor redirige (`oas.build_request`).
+    - Los métodos que modifican datos (POST/PUT/PATCH/DELETE) exigen `human_confirmed`, que solo da un navegador
+      emparejado con el panel; un agente (token Bearer o MCP) solo puede hacer GET/HEAD/OPTIONS.
+    """
+    if body.method not in SAFE_PROBE_METHODS and not human_confirmed:
+        raise HTTPException(
+            403,
+            "Las pruebas que modifican datos (POST, PUT, PATCH, DELETE) solo se lanzan desde un navegador "
+            "emparejado con el panel; un agente solo puede usar GET, HEAD u OPTIONS",
+        )
     _, mgr = _find(mid)
     pid = mgr.get("project_id") or ""
     st = oas.load_state(pid, mid) if pid else {}
     base = _resolve_base_url(mgr) or str(st.get("resolved_base_url") or "").rstrip("/")
+    if not base:
+        raise HTTPException(400, "Esta integración no tiene URL base configurada para probar endpoints en vivo")
 
     raw_path = body.path.strip()
     for pk, pv in body.path_params.items():
         raw_path = raw_path.replace("{" + pk + "}", urllib.parse.quote(pv, safe=""))
-    if raw_path.startswith(("http://", "https://")):
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", raw_path) or raw_path.startswith("//"):
         target_url = raw_path
     else:
-        if not base:
-            raise HTTPException(400, "Esta integración no tiene URL base configurada para probar endpoints en vivo")
         target_url = base + ("/" + raw_path.lstrip("/"))
+    if _origin(target_url) != _origin(base):
+        raise HTTPException(
+            400,
+            f"La sonda solo puede llamar a la URL base de la integración ({base}); "
+            "no se envían credenciales a otros dominios",
+        )
 
     log: list[str] = []
     try:
@@ -903,12 +936,7 @@ def probe_endpoint(mid: str, body: ProbeEndpointIn) -> dict[str, Any]:
         q_cur.update(merged_query)
         target_url = urllib.parse.urlunparse(parsed._replace(query=urllib.parse.urlencode(q_cur)))
 
-    req_headers = {
-        "Accept": "application/json",
-        "User-Agent": "Spec2Ship-AI-Assistant",
-        **auth_headers,
-        **body.headers,
-    }
+    req_headers = {**auth_headers, **body.headers}
     payload_bytes: bytes | None = None
     if body.body is not None and body.method not in ("GET", "HEAD"):
         if isinstance(body.body, (dict, list)):
@@ -919,7 +947,7 @@ def probe_endpoint(mid: str, body: ProbeEndpointIn) -> dict[str, Any]:
 
     verify = bool(mgr.get("verify_tls", True))
     ctx = None if verify else ssl._create_unverified_context()  # noqa: SLF001
-    req = urllib.request.Request(target_url, data=payload_bytes, method=body.method, headers=req_headers)
+    req = oas.build_request(target_url, method=body.method, headers=req_headers, data=payload_bytes)
     t0 = time.monotonic()
     status_code = 0
     resp_headers: dict[str, str] = {}

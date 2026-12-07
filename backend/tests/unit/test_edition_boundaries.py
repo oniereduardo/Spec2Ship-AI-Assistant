@@ -69,6 +69,7 @@ def test_enterprise_edition_activates_hooks_and_injectable_context(monkeypatch):
         body = ent.json()
         assert body["edition"] == "enterprise"
         assert body["capabilities"]["multi_workspace"] is True
+        assert body["maturity"] == "preview" and body["multi_tenant_isolation"] is False
 
         # Inyección del WorkspaceContextProvider Enterprise
         context.set_workspace_context_provider(EnterpriseWorkspaceContextProvider())
@@ -79,6 +80,10 @@ def test_enterprise_edition_activates_hooks_and_injectable_context(monkeypatch):
                 "x-orchestrator-role": "architect",
             }
         )
+        # Fase 0 (S2S-082): sin vista previa explícita, las cabeceras sin firmar se ignoran
+        monkeypatch.delenv("ORCH_ENTERPRISE_PREVIEW", raising=False)
+        assert context.current_workspace_context(fake_req).workspace_id == "default"
+        monkeypatch.setenv("ORCH_ENTERPRISE_PREVIEW", "1")
         resolved = context.current_workspace_context(fake_req)
         assert resolved.workspace_id == "acme-corp"
         assert resolved.user_id == "u-42"

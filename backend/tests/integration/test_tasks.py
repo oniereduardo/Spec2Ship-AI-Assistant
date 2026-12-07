@@ -179,3 +179,56 @@ def test_task_dependencies_and_dashboard_attention(client):
     # Eliminar dependencia
     d_del = client.delete(f"/api/tasks/{blocked['id']}/deps/{dep['id']}")
     assert d_del.status_code == 200 and d_del.json()["blocked_by"] == []
+
+
+def test_closing_with_open_dependencies_requires_reason(client):
+    # S2S-097 CA-02: no se cierra con dependencias abiertas sin motivo; con motivo queda en el log
+    dep = _new(client, code="CD-001", title="Dependencia")
+    task = _new(client, code="CD-002", title="Dependiente")
+    client.post(f"/api/tasks/{task['id']}/deps", json={"depends_on_id": dep["id"]})
+
+    r = client.patch(f"/api/tasks/{task['id']}", json={"status": "done"})
+    assert r.status_code == 409 and "CD-001 (pending)" in r.json()["detail"]
+    assert client.get(f"/api/tasks/{task['id']}").json()["status"] == "pending"
+    r_en = client.patch(f"/api/tasks/{task['id']}", json={"status": "done"}, headers={"X-Orchestrator-Lang": "en"})
+    assert r_en.status_code == 409 and r_en.json()["detail"].startswith("Cannot close: it depends on open tasks (CD-001 (pending)). Close them")
+
+    # Otros cambios de estado no se bloquean
+    assert client.patch(f"/api/tasks/{task['id']}", json={"status": "testing"}).status_code == 200
+    # El lote omite la tarea y lo informa
+    bulk = client.post("/api/tasks/bulk", json={"ids": [task["id"]], "status": "done"}).json()
+    assert bulk["updated"] == 0 and bulk["skipped"][0]["id"] == task["id"]
+
+    forced = client.patch(f"/api/tasks/{task['id']}", json={"status": "done", "force_reason": "Solo falta una prueba manual"})
+    assert forced.status_code == 200 and forced.json()["status"] == "done"
+    logs = client.get(f"/api/tasks/{task['id']}").json()["logs"]
+    assert any(lg["level"] == "warn" and "CD-001" in lg["message"] and "Solo falta una prueba manual" in lg["message"] for lg in logs)
+
+    # Una vez cerrada la dependencia, se cierra sin motivo
+    other = _new(client, code="CD-003", title="Otra dependiente")
+    client.post(f"/api/tasks/{other['id']}/deps", json={"depends_on_id": dep["id"]})
+    client.patch(f"/api/tasks/{dep['id']}", json={"status": "done"})
+    assert client.patch(f"/api/tasks/{other['id']}", json={"status": "done"}).status_code == 200
+
+
+def test_reopening_a_task_warns_closed_dependents_and_list_splits_states(client):
+    # S2S-097 CA-03/CA-04
+    client.delete("/api/notifications")
+    dep = _new(client, code="RO-001", title="Habilitadora", status="done")
+    closed = _new(client, code="RO-002", title="Cerrada dependiente")
+    client.post(f"/api/tasks/{closed['id']}/deps", json={"depends_on_id": dep["id"]})
+    assert client.patch(f"/api/tasks/{closed['id']}", json={"status": "done"}).status_code == 200
+
+    client.patch(f"/api/tasks/{dep['id']}", json={"status": "testing", "note": "Reabierta por auditoría"})
+
+    logs = client.get(f"/api/tasks/{closed['id']}").json()["logs"]
+    assert any(lg["level"] == "warn" and "RO-001" in lg["message"] and "reabierto" in lg["message"] for lg in logs)
+    notifs = client.get("/api/notifications").json()
+    items = notifs["notifications"]
+    assert any(n["task_id"] == closed["id"] and n["level"] == "warn" for n in items)
+
+    listed = next(x for x in client.get("/api/tasks", params={"project_id": "alpha"}).json() if x["id"] == closed["id"])
+    assert listed["blocked_by"] == []
+    assert [d["code"] for d in listed["reopened_deps"]] == ["RO-001"]
+    dash = client.get("/api/dashboard", params={"projects": "alpha"}).json()
+    assert not any(a["kind"] == "BLOQUEADA" and a["task_id"] == closed["id"] for a in dash["attention"])

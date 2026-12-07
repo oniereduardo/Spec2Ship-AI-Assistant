@@ -13,8 +13,26 @@ from app.core.context import current_workspace_id
 from app.db import is_postgresql
 from app.modules.memory_graph import hybrid_search, mcp_server, repository
 
-_FORBIDDEN_MUTATIONS_RE = re.compile(
-    r"\b(create|merge|delete|detach|remove|set|drop|alter|truncate|insert|update|grant|revoke)\b",
+# Detecta *sentencias* Cypher/SQL de escritura, no palabras sueltas: «update user profile», «create order» o
+# «delete account» son búsquedas legítimas (el texto nunca se ejecuta: las operaciones van por SQL parametrizado),
+# pero «MATCH (n) DELETE n» o «DROP TABLE users» se rechazan como pide CA-01 (S2S-082, auditoría QA Hallazgo 4).
+_WRITE_STATEMENT_RE = re.compile(
+    r"|".join(
+        (
+            r"\b(?:optional\s+)?match\s*\(",                   # patrón de nodo Cypher: MATCH (n)…
+            r"\b(?:merge|create)\s*\(",                         # CREATE (n:…) / MERGE (…)
+            r"\bdetach\s+delete\b",
+            r"\bset\s+\w+\.\w+\s*\+?=",                         # SET n.prop = …
+            r"\bremove\s+\w+[.:]\w+",                           # REMOVE n.prop / n:Label
+            r"\bcall\s+\w+(?:\.\w+)+\s*\(",                     # CALL db.proc(…)
+            r"\binsert\s+into\b",
+            r"\bupdate\s+\w+\s+set\b",
+            r"\bdelete\s+from\b",
+            r"\btruncate\s+table\b",
+            r"\b(?:create|drop|alter)\s+(?:table|database|schema|index|graph|extension|role|user|view|constraint)\b",
+            r"\b(?:grant|revoke)\s+(?:all|select|insert|update|delete|usage|create)\b",
+        )
+    ),
     re.IGNORECASE,
 )
 
@@ -132,7 +150,7 @@ def evaluate_extensions_gate(workspace_id: str | None = None) -> dict[str, Any]:
     with repository.session() as conn:
         node_row = conn.execute("SELECT COUNT(*) FROM graph_nodes WHERE workspace_id=?", (ws,)).fetchone()
         edge_row = conn.execute("SELECT COUNT(*) FROM graph_edges WHERE workspace_id=?", (ws,)).fetchone()
-        sample_proj = conn.execute("SELECT id FROM projects LIMIT 1").fetchone()
+        sample_proj = conn.execute("SELECT id FROM projects WHERE workspace_id=? ORDER BY id LIMIT 1", (ws,)).fetchone()
         n_nodes = int(node_row[0]) if node_row else 0
         n_edges = int(edge_row[0]) if edge_row else 0
     count_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -161,7 +179,11 @@ def evaluate_extensions_gate(workspace_id: str | None = None) -> dict[str, Any]:
         "verdict": (
             "Extensiones nativas listas"
             if (age_ready and vec_ready)
-            else "Mantener motor SQL relacional + búsqueda híbrida RRF portable (latencia < 25 ms sin extensiones nativas)"
+            else (
+                "Mantener motor SQL relacional + búsqueda híbrida RRF portable "
+                f"(latencia medida: {hybrid_ms} ms búsqueda híbrida, {traversal_2hop_ms} ms recorrido 2 saltos, "
+                "sin extensiones nativas)"
+            )
         ),
         "thresholds_for_adoption": {
             "pgvector_node_threshold": 10000,
@@ -197,10 +219,9 @@ def evaluate_extensions_gate(workspace_id: str | None = None) -> dict[str, Any]:
 def run_bounded_query(body: BoundedGraphQuery, workspace_id: str | None = None) -> dict[str, Any]:
     """Ejecuta una consulta acotada de solo lectura rechazando cualquier mutación o Cypher libre."""
     ws = workspace_id or current_workspace_id()
-    if body.filter_expression and _FORBIDDEN_MUTATIONS_RE.search(body.filter_expression):
-        raise HTTPException(400, "Consulta rechazada: solo se permiten operaciones de lectura acotadas")
-    if body.query and _FORBIDDEN_MUTATIONS_RE.search(body.query):
-        raise HTTPException(400, "Consulta rechazada: solo se permiten operaciones de lectura acotadas")
+    for text in (body.filter_expression, body.query):
+        if text and _WRITE_STATEMENT_RE.search(text):
+            raise HTTPException(400, "Consulta rechazada: solo se permiten operaciones de lectura acotadas")
 
     if body.operation == "neighbors":
         if not body.project_id:

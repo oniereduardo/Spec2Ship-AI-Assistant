@@ -5,6 +5,7 @@ Solo se importa y ejecuta desde `app.main` cuando `ORCH_EDITION="enterprise"`.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI
@@ -25,6 +26,10 @@ def register_enterprise(app: FastAPI) -> dict[str, Any]:
     from .licensing import router as licensing_router
 
     set_workspace_context_provider(EnterpriseWorkspaceContextProvider())
+    logging.getLogger("spec2ship.enterprise").warning(
+        "Edición Enterprise en VISTA PREVIA: sin aislamiento multi-tenant de datos ni validación OIDC; "
+        "no la uses con varios clientes (ver docs/ENTERPRISE.md)."
+    )
 
     for r in (licensing_router, auth_router, federation_router, retention_router, export_router):
         app.include_router(r)

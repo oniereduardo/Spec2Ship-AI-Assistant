@@ -4,6 +4,7 @@ import { useToast } from '@/core/live'
 import { PRIORITY, STATUS, TASK_TYPE } from '@/shared/utils/util'
 import { priorityLabel, statusLabel, taskTypeLabel, useT } from '@/core/i18n'
 import { useConfirm } from '@/shared/components/Confirm'
+import { useTaskPatch } from '@/features/kanban/utils/useTaskPatch'
 import { Btn, Field, Modal, Seg, inputStyle, tagsToList } from '@/shared/components/Form'
 import Icon from '@/shared/components/Icons'
 
@@ -15,6 +16,7 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
   const editing = !!task
   const toast = useToast()
   const confirm = useConfirm()
+  const patchTask = useTaskPatch()
   const [f, setF] = useState(() => ({
     project_id: task?.project_id ?? defaultProject ?? projects[0]?.id ?? '',
     title: task?.title ?? '',
@@ -73,7 +75,8 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
       if (editing) {
         const changes = Object.fromEntries(Object.entries(body).filter(([k, v]) => JSON.stringify(v ?? '') !== JSON.stringify(task[k] ?? (k === 'tags' ? [] : ''))))
         if (!Object.keys(changes).length) { onClose(); return }
-        t = await api.patch(`/api/tasks/${task.id}`, { ...changes, note: L('Editada desde el panel', 'Edited from dashboard') })
+        t = await patchTask(task.id, { ...changes, note: L('Editada desde el panel', 'Edited from dashboard') })
+        if (!t) return
         toast(L('Tarea guardada', 'Task saved'), t.code || `#${t.id}`)
       } else {
         t = await api.post('/api/tasks', { ...body, project_id: f.project_id })

@@ -297,3 +297,77 @@ def test_api_manager_apikey_query_redaction_and_legacy_migration(client, tmp_pat
     assert pr["ok"] is True
     assert "super-secret-key" not in pr["url"]
     assert "api_key=%E2%80%A2%E2%80%A2%E2%80%A2%E2%80%A2" in pr["url"] or "••••" in pr["url"]
+
+
+def test_probe_endpoint_never_sends_credentials_outside_base_origin(client, tmp_path, monkeypatch, panel):
+    """S2S-087 · CA-03 (regresión auditoría QA): la sonda solo llama al origen de la URL base, no reenvía
+    credenciales en redirecciones y los métodos de escritura exigen un navegador emparejado (MCP solo lectura)."""
+    _create_flutter_project(client, tmp_path, "probe-app")
+    calls: list[tuple[str, str, dict[str, str]]] = []
+    sent: list = []
+
+    def fake_urlopen(req, timeout=None, context=None):
+        sent.append(req)
+        calls.append((req.get_method(), req.full_url, {k.lower(): v for k, v in req.header_items()}))
+        return _FakeHttpResponse(200, b'{"ok":true}')
+
+    monkeypatch.setattr(apim.urllib.request, "urlopen", fake_urlopen)
+    created = client.post(
+        "/api/api-managers",
+        json={
+            "project_id": "probe-app",
+            "name": "Gateway",
+            "platform": "api_gateway",
+            "spec_url": "https://api.example.test/openapi.json",
+            "base_url": "https://api.example.test/v1",
+            "security": {"type": "bearer"},
+            "secrets": {"token": "tok-secreto-42"},
+        },
+    )
+    assert created.status_code == 201, created.text
+    mid = created.json()["id"]
+    url = f"/api/api-managers/{mid}/probe-endpoint"
+
+    # 1. URL absoluta de otro dominio (o relativa al esquema) → 400 y ninguna petición sale
+    for evil in ("https://evil.example/steal", "//evil.example/steal", "http://api.example.test/v1/x",
+                 "https://api.example.test:8443/v1/x"):
+        r = client.post(url, json={"method": "GET", "path": evil})
+        assert r.status_code == 400, (evil, r.text)
+    assert calls == []
+
+    # 2. Ruta relativa y URL absoluta del mismo origen → se llaman con la credencial
+    assert client.post(url, json={"method": "GET", "path": "/cards/{id}", "path_params": {"id": "c1"}}).json()["ok"]
+    assert client.post(url, json={"method": "GET", "path": "https://api.example.test/v1/health"}).json()["ok"]
+    assert [c[1] for c in calls] == ["https://api.example.test/v1/cards/c1", "https://api.example.test/v1/health"]
+    assert all(c[2].get("authorization") == "Bearer tok-secreto-42" for c in calls)
+
+    # 3. La credencial no se reenvía si el servidor redirige (cabecera `unredirected` de urllib)
+    req = sent[0]
+    assert "Authorization" not in req.headers and req.unredirected_hdrs.get("Authorization") == "Bearer tok-secreto-42"
+    redirected = urllib.request.HTTPRedirectHandler().redirect_request(
+        req, io.BytesIO(), 302, "Found", {}, "https://evil.example/landing"
+    )
+    assert redirected is not None
+    assert not any(k.lower() == "authorization" for k, _ in redirected.header_items())
+
+    # 4. Escritura sin navegador emparejado (token Bearer de agente) → 403, sin petición
+    n = len(calls)
+    denied = client.post(url, json={"method": "POST", "path": "/transfers", "body": {"amount": 1}})
+    assert denied.status_code == 403
+    mcp = client.post(
+        "/api/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": "test_api_endpoint",
+                       "arguments": {"project_id": "probe-app", "method": "DELETE", "path": "/cards/c1"}},
+        },
+    ).json()
+    assert mcp["result"]["isError"] is True
+    assert len(calls) == n
+
+    # 5. Desde el navegador emparejado con el panel sí se permite
+    ok = client.post(url, json={"method": "POST", "path": "/transfers", "body": {"amount": 1}}, headers=panel)
+    assert ok.status_code == 200, ok.text
+    assert calls[-1][0] == "POST"
