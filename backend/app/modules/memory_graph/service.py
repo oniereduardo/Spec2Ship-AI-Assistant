@@ -152,6 +152,7 @@ def get_context(
     workspace_id: str | None = None,
     role: str | None = None,
     methodology_key: str | None = None,
+    query: str | None = None,
     max_depth: int = 2,
     max_nodes: int = 24,
     max_tokens: int = 2000,
@@ -164,6 +165,7 @@ def get_context(
         workspace_id=workspace_id or current_workspace_id(),
         role=role,
         methodology_key=methodology_key,
+        query=query,
         max_depth=max_depth,
         max_nodes=max_nodes,
         max_tokens=max_tokens,
@@ -171,6 +173,20 @@ def get_context(
     res = build_context_from_db(req).model_dump()
     publish("graph.activity", {"action": "context", "project_id": project_id, "node_id": f"project:{project_id}"})
     return res
+
+
+def get_hybrid_search(
+    q: str,
+    project_id: str | None = None,
+    role: str | None = None,
+    workspace_id: str | None = None,
+    limit: int = 20,
+):
+    from .hybrid_search import hybrid_search_graph
+
+    if not q or len(q.strip()) < 2:
+        raise HTTPException(400, "La consulta debe tener al menos 2 caracteres")
+    return hybrid_search_graph(q.strip(), workspace_id=workspace_id, project_id=project_id, role=role, limit=limit)
 
 
 def get_topology(

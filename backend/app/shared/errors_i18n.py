@@ -276,6 +276,16 @@ TEMPLATES = [
     ("Metodología desconocida: {}", "Unknown methodology: {0}"),
     ("Usuario '{}' no existe", "User '{0}' does not exist"),
     ("No se pudo resolver el proyecto para este webhook", "Could not resolve project for this webhook"),
+    ("Consulta rechazada: solo se permiten operaciones de lectura acotadas", "Query rejected: only bounded read-only operations are allowed"),
+    ("La operación 'neighbors' requiere project_id", "Operation 'neighbors' requires project_id"),
+    ("La operación 'hybrid_search' requiere una consulta de al menos 2 caracteres", "Operation 'hybrid_search' requires a query of at least 2 characters"),
+    ("La consulta debe tener al menos 2 caracteres", "Query must be at least 2 characters long"),
+    ("Token SSO/JWT malformado", "Malformed SSO/JWT token"),
+    ("Token SSO/JWT inválido", "Invalid SSO/JWT token"),
+    ("Firma JWT inválida", "Invalid JWT signature"),
+    ("Sesión SSO/JWT expirada", "Expired SSO/JWT session"),
+    ("Dominio de correo no autorizado por la política SSO: {}", "Email domain not authorized by SSO policy: {0}"),
+    ("Versión de esquema no soportada: {}", "Unsupported schema version: {0}"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]

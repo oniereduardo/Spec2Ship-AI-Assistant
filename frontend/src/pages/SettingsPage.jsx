@@ -14,6 +14,7 @@ import InfoNote from "@/shared/components/InfoNote";
 import ConnectorModal from "@/features/integrations/components/ConnectorModal";
 import AddProjectModal from "@/features/projects/components/AddProjectModal";
 import DeleteProjectModal from "@/features/projects/components/DeleteProjectModal";
+import TeamRolesPanel from "@/features/projects/components/TeamRolesPanel";
 import ProjectInfoModal from "@/features/projects/components/ProjectInfoModal";
 import { UpdateCard } from "@/features/settings/components/UpdateManager";
 import { AgentModal, HookPreviewModal } from "@/features/agents/components/AgentModals";
@@ -916,6 +917,17 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
           onDeleted={() => reload?.()}
         />
       )}
+
+      <Card>
+        <CardHead
+          title={L("Equipo y roles por proyecto", "Team & project roles")}
+          sub={L(
+            "Asigna roles (arquitecto, backend, frontend, QA, PM…) para adaptar el contexto de ContextBuilder.",
+            "Assign roles (architect, backend, frontend, QA, PM…) to tailor ContextBuilder context.",
+          )}
+        />
+        <TeamRolesPanel projects={allProjects} />
+      </Card>
 
       <Card>
         <CardHead

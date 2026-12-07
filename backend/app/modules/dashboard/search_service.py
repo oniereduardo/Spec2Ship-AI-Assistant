@@ -118,6 +118,28 @@ def search(q: str = Query(..., min_length=2), project_id: str | None = None, lim
                             "project_id": pid, "view": "docs", "arg": str(rel),
                             "score": 3 if _hit(title + " " + f.name, terms) else 1})
 
+    # Búsqueda híbrida en el Grafo de Memoria (contratos, eventos y paquetes canónicos)
+    try:
+        from app.modules.memory_graph.hybrid_search import hybrid_search_graph
+
+        hs = hybrid_search_graph(q, project_id=project_id, limit=min(10, limit))
+        for it in hs["items"]:
+            if it["node_kind"] in ("contract", "event", "package", "business_rule"):
+                results.append(
+                    {
+                        "kind": "contract",
+                        "title": it["label"],
+                        "sub": f"{it['project_id'] or 'global'} · {it['canonical_key'] or it['node_kind']}",
+                        "snippet": it["description"] or it["canonical_key"],
+                        "project_id": it["project_id"] or None,
+                        "view": "network",
+                        "arg": it["id"],
+                        "score": 2 if it["signals"]["lexical"] > 0 else 1,
+                    }
+                )
+    except Exception:  # noqa: BLE001
+        pass
+
     results.sort(key=lambda r: -r["score"])
     counts: dict[str, int] = {}
     for r in results:

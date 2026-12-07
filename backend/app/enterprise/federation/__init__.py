@@ -1,2 +1,18 @@
-"""Esqueleto Enterprise Federation: servidor MCP federado e ingesta por webhooks."""
-__all__: list[str] = []
+"""Federación Enterprise: Gate Apache AGE + pgvector y consultas acotadas."""
+from .extensions_gate import (
+    BoundedGraphQuery,
+    EMBEDDING_PROFILES,
+    PLATFORM_MATRIX,
+    evaluate_extensions_gate,
+    router,
+    run_bounded_query,
+)
+
+__all__ = [
+    "BoundedGraphQuery",
+    "EMBEDDING_PROFILES",
+    "PLATFORM_MATRIX",
+    "evaluate_extensions_gate",
+    "router",
+    "run_bounded_query",
+]

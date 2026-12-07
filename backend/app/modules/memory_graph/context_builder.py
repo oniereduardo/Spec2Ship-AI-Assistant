@@ -47,6 +47,7 @@ class ContextRequest(BaseModel):
     workspace_id: str = DEFAULT_WORKSPACE_ID
     role: str | None = None
     methodology_key: str | None = None
+    query: str | None = None
     max_depth: int = Field(default=2, ge=1, le=3)
     max_nodes: int = Field(default=24, ge=1, le=200)
     max_tokens: int = Field(default=2000, ge=100, le=32000)
@@ -164,10 +165,27 @@ def build_context(
                     visited[peer] = (depth + 1, True)
                     queue.append((peer, depth + 1, True))
 
+    hybrid_boost: dict[str, float] = {}
+    if req.query and req.query.strip():
+        from app.modules.memory_graph.hybrid_search import hybrid_search_nodes
+
+        hs = hybrid_search_nodes(
+            [n.model_dump() for n in ws_nodes.values()],
+            [e.model_dump() for e in ws_edges],
+            req.query.strip(),
+            project_id=req.project_id,
+            role=req.role,
+            limit=max(40, req.max_nodes * 2),
+        )
+        for item in hs["items"]:
+            hybrid_boost[item["id"]] = float(item["score"])
+
     candidates: list[ContextItemDTO] = []
     for nid, (depth, via_cross) in visited.items():
         node = ws_nodes[nid]
         score = _score_node(node, depth, role=req.role, methodology_key=mkey, via_cross=via_cross)
+        if nid in hybrid_boost:
+            score = round(score + hybrid_boost[nid], 3)
         candidates.append(ContextItemDTO(node=node, depth=depth, score=score, via_cross_project=via_cross))
 
     candidates.sort(key=lambda it: (-it.score, it.depth, it.node.id))

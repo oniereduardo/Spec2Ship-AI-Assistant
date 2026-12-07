@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from app.core.context import set_workspace_context_provider
 from app.core.edition import is_enterprise
 
 
@@ -16,12 +17,27 @@ def register_enterprise(app: FastAPI) -> dict[str, Any]:
     if not is_enterprise():
         return {"enabled": False, "routers": []}
 
+    from .analytics import export_router, retention_router
+    from .auth import EnterpriseWorkspaceContextProvider
+    from .auth import router as auth_router
+    from .federation import router as federation_router
     from .licensing import router as licensing_router
 
-    app.include_router(licensing_router)
+    set_workspace_context_provider(EnterpriseWorkspaceContextProvider())
+
+    for r in (licensing_router, auth_router, federation_router, retention_router, export_router):
+        app.include_router(r)
+
     return {
         "enabled": True,
-        "routers": ["/api/enterprise/status"],
+        "routers": [
+            "/api/enterprise/status",
+            "/api/enterprise/auth",
+            "/api/enterprise/federation",
+            "/api/enterprise/retention",
+            "/api/enterprise/export",
+            "/api/enterprise/import",
+        ],
     }
 
 
