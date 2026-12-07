@@ -559,13 +559,13 @@ export default function Onboarding({
         await wait(240);
       }
 
-      // 3. Bootstrap de proyectos nuevos (PROJECT_MAP.md + red de casos de uso + instrucciones/hooks)
+      // 3. Bootstrap de proyectos nuevos (PROJECT_MAP.md + grafo + contratos + instrucciones/hooks/MCP)
       if (createdProjects.length) {
         for (const proj of createdProjects) {
           pushStep(
             L(
-              `Configurando ${proj.name}: generando PROJECT_MAP.md y sincronizando red de casos de uso…`,
-              `Configuring ${proj.name}: generating PROJECT_MAP.md and syncing use-case network…`,
+              `Configurando ${proj.name}: mapa de código, grafo neuronal, contratos y conexión MCP de agentes…`,
+              `Configuring ${proj.name}: code map, neural graph, contracts, and agent MCP setup…`,
             ),
           );
           await api
@@ -576,17 +576,17 @@ export default function Onboarding({
         }
         completeStep(
           L(
-            "Mapas de código y red de casos de uso sincronizados",
-            "Code maps and use-case network synced",
+            "Mapas de código, contratos en la red neuronal y agentes conectados",
+            "Code maps, neural graph contracts, and agents connected",
           ),
         );
         await wait(240);
       } else if (autoConnectAgents && agentsCfg.length) {
-        // 4. Si no hubo proyectos nuevos pero sí agentes, asegurar instrucciones + hooks globales
+        // 4. Si no hubo proyectos nuevos pero sí agentes, asegurar instrucciones + hooks + MCP del Grafo Neuronal
         pushStep(
           L(
-            "Instalando instrucciones globales y entrega automática en tus agentes…",
-            "Installing global instructions and automatic inbox hooks for your agents…",
+            "Instalando instrucciones Memory-First, hooks de buzón y MCP del Grafo de Memoria en tus agentes…",
+            "Installing Memory-First instructions, inbox hooks, and Memory Graph MCP for your agents…",
           ),
         );
         for (const ag of agentsCfg) {
@@ -605,10 +605,13 @@ export default function Onboarding({
             })
             .catch(() => {});
         }
+        await api
+          .post("/api/mcps/bootstrap-memory-graph", { install_agents: true })
+          .catch(() => {});
         completeStep(
           L(
-            "Instrucciones globales y hooks de agentes configurados",
-            "Global instructions and agent hooks configured",
+            "Instrucciones, hooks y MCP del Grafo de Memoria configurados en tus agentes",
+            "Instructions, hooks, and Memory Graph MCP configured for your agents",
           ),
         );
         await wait(240);
@@ -1534,36 +1537,89 @@ export default function Onboarding({
               <EcoHint
                 title={L("Cómo se conectan los agentes al ecosistema", "How agents connect to the ecosystem")}
                 text={L(
-                  "Cada agente recibe un bloque de instrucciones globales (CLAUDE.md, GEMINI.md, AGENTS.md…) y un hook de buzón automático para que reconozca tus proyectos registrados y reciba mensajes del panel sin ejecutar scripts manuales.",
-                  "Each agent receives a global instruction block (CLAUDE.md, GEMINI.md, AGENTS.md…) and an automatic inbox hook so it recognizes your registered projects and receives dashboard messages with zero manual scripts.",
+                  "Cada agente recibe automáticamente instrucciones globales Memory-First (CLAUDE.md, GEMINI.md, AGENTS.md…), un hook de buzón y el servidor MCP del Grafo Neuronal para empezar a trabajar sin configuración manual.",
+                  "Each agent automatically receives Memory-First global instructions (CLAUDE.md, GEMINI.md, AGENTS.md…), an inbox hook, and the Neural Memory Graph MCP server so you can start right away with zero manual setup.",
                 )}
               />
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 9,
-                  padding: "9px 12px",
-                  borderRadius: 9,
-                  border: "1px solid var(--line)",
-                  background: "var(--bg)",
-                  fontSize: 12.5,
-                  cursor: "pointer",
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={autoConnectAgents}
-                  onChange={(e) => setAutoConnectAgents(e.target.checked)}
-                  style={{ accentColor: "var(--acc)", width: 15, height: 15 }}
-                />
-                <span>
-                  {L(
-                    "Instalar automáticamente instrucciones globales y hooks de buzón en mis agentes al aplicar",
-                    "Automatically install global instructions and inbox hooks for my agents when applying",
-                  )}
-                </span>
-              </label>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <label
+                  style={{
+                    flex: "1 1 260px",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 9,
+                    padding: "9px 12px",
+                    borderRadius: 9,
+                    border: "1px solid var(--line)",
+                    background: "var(--bg)",
+                    fontSize: 12.5,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoConnectAgents}
+                    onChange={(e) => setAutoConnectAgents(e.target.checked)}
+                    style={{ accentColor: "var(--acc)", width: 15, height: 15 }}
+                  />
+                  <span>
+                    {L(
+                      "Instalar automáticamente instrucciones, hooks y MCP del Grafo de Memoria en mis agentes",
+                      "Automatically install instructions, hooks, and Memory Graph MCP for my agents",
+                    )}
+                  </span>
+                </label>
+                {(() => {
+                  const missingDetected = AGENT_PRESETS.filter(
+                    (p) =>
+                      detectedAgents[p.id] &&
+                      !agentsCfg.some((a) => a.name.toLowerCase() === p.name.toLowerCase()),
+                  );
+                  if (!missingDetected.length) return null;
+                  return (
+                    <button
+                      type="button"
+                      className="hv"
+                      onClick={async () => {
+                        for (const p of missingDetected) {
+                          await api
+                            .post("/api/agents/config", {
+                              name: p.name,
+                              role: p.role,
+                              roles: p.roles ?? [],
+                              color: p.color,
+                              delivery: p.autoDelivery || "manual",
+                            })
+                            .catch(() => {});
+                        }
+                        refreshAgents();
+                        toast(
+                          L(
+                            `${missingDetected.length} agente${missingDetected.length === 1 ? "" : "s"} detectado${missingDetected.length === 1 ? "" : "s"} añadido${missingDetected.length === 1 ? "" : "s"}`,
+                            `${missingDetected.length} detected agent${missingDetected.length === 1 ? "" : "s"} added`,
+                          ),
+                          missingDetected.map((p) => p.name).join(", "),
+                        );
+                      }}
+                      style={{
+                        padding: "9px 13px",
+                        borderRadius: 9,
+                        border: "1px solid var(--acc)",
+                        background: tint("#7C7CF0", 0.14),
+                        color: "var(--txt)",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {L(
+                        `Conectar ${missingDetected.length} detectado${missingDetected.length === 1 ? "" : "s"}`,
+                        `Add ${missingDetected.length} detected`,
+                      )}
+                    </button>
+                  );
+                })()}
+              </div>
               <div
                 className="scroll-shadows"
                 style={{
@@ -2196,7 +2252,7 @@ export default function Onboarding({
                   [
                     L("Agentes", "Agents"),
                     agentsCfg.length
-                      ? `${agentsCfg.map((a) => a.name).join(", ")}${autoConnectAgents ? L(" (instrucciones y hooks automáticos)", " (auto instructions & hooks)") : ""}`
+                      ? `${agentsCfg.map((a) => a.name).join(", ")}${autoConnectAgents ? L(" (instrucciones, hooks y MCP automáticos)", " (auto instructions, hooks & MCP)") : ""}`
                       : L(
                           "ninguno (puedes añadirlos luego)",
                           "none (you can add them later)",

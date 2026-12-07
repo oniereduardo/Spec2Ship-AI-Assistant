@@ -85,7 +85,7 @@ def ingest_contracts(body: IngestIn) -> dict[str, Any]:
         if body.scan_repo:
             artifacts.extend(default_engine.extract_repo(Path(proj["path"])))
 
-        prune = bool(body.scan_repo and not body.openapi_spec and not body.asyncapi_spec and not body.artifacts)
+        prune = (body.scan_repo and not body.openapi_spec and not body.asyncapi_spec and not body.artifacts)
         summary = canonical_resolver.resolve_and_persist(
             conn,
             workspace_id=ws,

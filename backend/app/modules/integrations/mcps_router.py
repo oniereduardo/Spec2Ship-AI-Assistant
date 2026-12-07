@@ -3,6 +3,7 @@ from fastapi import APIRouter
 
 from . import mcps_service as _service
 from .mcps_service import (
+    BootstrapMemoryMcpIn,
     ImportAgentMcpsIn,
     InstallAgentMcpIn,
     MCP_INIT,
@@ -21,6 +22,7 @@ router = APIRouter(prefix="/api/mcps", tags=["mcps"])
 router.get("")(_service.list_mcps)
 router.get("/agent-sources")(_service.list_agent_mcp_sources)
 router.post("/import-from-agent", status_code=201)(_service.import_mcps_from_agent)
+router.post("/bootstrap-memory-graph")(_service.ensure_memory_graph_mcp)
 router.get("/{mcp_id}")(_service.get_mcp)
 router.patch("/{mcp_id}")(_service.toggle_mcp)
 router.put("/{mcp_id}")(_service.edit_mcp)
@@ -34,6 +36,7 @@ router.delete("/{mcp_id}/install-agent/{agent}")(_service.uninstall_mcp_from_age
 list_mcps = _service.list_mcps
 list_agent_mcp_sources = _service.list_agent_mcp_sources
 import_mcps_from_agent = _service.import_mcps_from_agent
+ensure_memory_graph_mcp = _service.ensure_memory_graph_mcp
 install_mcp_to_agent = _service.install_mcp_to_agent
 uninstall_mcp_from_agent = _service.uninstall_mcp_from_agent
 get_mcp = _service.get_mcp

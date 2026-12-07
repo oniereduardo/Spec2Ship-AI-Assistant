@@ -476,9 +476,9 @@ def get_project_context(
         project_id=project_id,
         role=role,
         query=query,
-        max_depth=max(1, min(3, int(max_depth))),
-        max_nodes=max(1, min(100, int(max_nodes))),
-        max_tokens=max(100, min(16000, int(max_tokens))),
+        max_depth=max(1, min(3, max_depth)),
+        max_nodes=max(1, min(100, max_nodes)),
+        max_tokens=max(100, min(16000, max_tokens)),
     )
 
 
@@ -495,7 +495,7 @@ def search_memory_graph(
         q=query,
         project_id=project_id,
         role=role,
-        limit=max(1, min(60, int(limit))),
+        limit=max(1, min(60, limit)),
     )
 
 

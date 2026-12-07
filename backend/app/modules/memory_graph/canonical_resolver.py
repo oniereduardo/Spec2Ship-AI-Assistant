@@ -19,7 +19,7 @@ _QUERY_SUFFIX_PLACEHOLDER_RE = re.compile(
 
 def normalize_api_path(raw_path: str) -> str:
     """Traduce parámetros de ruta de cualquier lenguaje ({id}, :id, $id, <int:id>) a {id}."""
-    clean = str(raw_path or "").strip().split("?", 1)[0].split("#", 1)[0]
+    clean = (raw_path or "").strip().split("?", 1)[0].split("#", 1)[0]
     if clean.startswith(("http://", "https://")):
         m = re.match(r"https?://[^/]+(/.*)?$", clean)
         clean = (m.group(1) or "/") if m else clean

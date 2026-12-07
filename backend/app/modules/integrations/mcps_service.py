@@ -153,38 +153,48 @@ def list_mcps():
             "registry_file": str(MCPS_REGISTRY)}
 
 
-_AGENT_MCP_PATHS: dict[str, list[Path]] = {
+_AGENT_MCP_REL_PATHS: dict[str, list[str]] = {
     "antigravity": [
-        Path.home() / ".gemini" / "antigravity" / "mcp_config.json",
-        Path.home() / ".gemini" / "config" / "mcp_config.json",
+        ".gemini/antigravity/mcp_config.json",
+        ".gemini/config/mcp_config.json",
     ],
     "claude": [
-        Path.home() / ".claude.json",
-        Path.home() / ".claude" / "settings.json",
+        ".claude.json",
+        ".claude/settings.json",
     ],
     "opencode": [
-        Path.home() / ".config" / "opencode" / "opencode.json",
+        ".config/opencode/opencode.json",
     ],
     "cursor": [
-        Path.home() / ".cursor" / "mcp.json",
+        ".cursor/mcp.json",
     ],
     "windsurf": [
-        Path.home() / ".codeium" / "windsurf" / "mcp_config.json",
+        ".codeium/windsurf/mcp_config.json",
     ],
     "gemini": [
-        Path.home() / ".gemini" / "settings.json",
+        ".gemini/settings.json",
     ],
     "codex": [
-        Path.home() / ".codex" / "mcp.json",
+        ".codex/mcp.json",
     ],
     "copilot": [
-        Path.home() / ".copilot" / "mcp-config.json",
+        ".copilot/mcp-config.json",
     ],
 }
 
+# Diccionario editable (monkeypatch en tests); si una familia no fue sobreescrita, se resuelve sobre Path.home() en vivo.
+_AGENT_MCP_PATHS: dict[str, list[Path]] = {}
+
+
+def _agent_mcp_paths(family: str) -> list[Path]:
+    if family in _AGENT_MCP_PATHS:
+        return list(_AGENT_MCP_PATHS[family])
+    home = Path.home()
+    return [home / rel for rel in _AGENT_MCP_REL_PATHS.get(family, [])]
+
 
 def _slug_mcp(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-") or "mcp"
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "mcp"
 
 
 def _agent_family(agent_name: str, delivery: str = "") -> str:
@@ -261,7 +271,7 @@ def _scan_configured_agents_mcps(reg: dict) -> list[dict]:
         if not ag_name:
             continue
         fam = _agent_family(ag_name, str(ag.get("delivery") or ""))
-        paths = _AGENT_MCP_PATHS.get(fam, [])
+        paths = _agent_mcp_paths(fam)
         seen_names: set[str] = set()
         found: list[dict] = []
         config_found = False
@@ -378,11 +388,78 @@ def _resolve_agent_target(agent_name: str) -> tuple[dict[str, Any], str, Path]:
     if not target:
         raise HTTPException(404, "El agente indicado no está configurado")
     fam = _agent_family(str(target.get("name") or ""), str(target.get("delivery") or ""))
-    paths = _AGENT_MCP_PATHS.get(fam, [])
+    paths = _agent_mcp_paths(fam)
     if not fam or not paths:
         raise HTTPException(400, f"El agente '{target['name']}' no tiene una ruta MCP soportada")
     cfg_path = next((p for p in paths if p.is_file()), paths[0])
     return target, fam, cfg_path
+
+
+class BootstrapMemoryMcpIn(BaseModel):
+    install_agents: bool = True
+    agents: Optional[list[str]] = None
+
+
+def ensure_memory_graph_mcp(body: BootstrapMemoryMcpIn | None = None) -> dict[str, Any]:
+    """Garantiza que `spec2ship-memory-graph` esté registrado en mcps.json y opcionalmente instalado en los agentes."""
+    from app.core import settings as _settings
+
+    opts = body or BootstrapMemoryMcpIn()
+    port = os.environ.get("ORCH_PORT", "8000").strip() or "8000"
+    mcp_url = f"http://127.0.0.1:{port}/api/mcp"
+    reg = _load_registry()
+    servers = reg.setdefault("servers", [])
+    existing = next((s for s in servers if s.get("id") == "spec2ship-memory-graph"), None)
+    created = False
+    if existing is None:
+        existing = {
+            "id": "spec2ship-memory-graph",
+            "name": "Spec2Ship Memory Graph (MCP)",
+            "type": "http",
+            "url": mcp_url,
+            "description": (
+                "Servidor MCP federado del Grafo Neuronal de Memoria "
+                "(contexto, búsqueda híbrida, contratos API, pruebas en vivo y compatibilidad cross-project)."
+            ),
+            "clients": [],
+            "enabled": True,
+            "tags": ["memory-graph", "mcp", "contracts"],
+            "source": "builtin",
+        }
+        servers.insert(0, existing)
+        _save_registry(reg)
+        publish("mcp.created", {"id": "spec2ship-memory-graph"})
+        created = True
+
+    installed: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    if opts.install_agents:
+        configured = _settings.load().get("agents") or []
+        wanted = {a.strip().lower() for a in opts.agents} if opts.agents else None
+        for ag in configured:
+            name = str(ag.get("name") or "").strip()
+            delivery = str(ag.get("delivery") or "manual")
+            if not name or delivery in ("manual", "none"):
+                continue
+            if wanted is not None and name.lower() not in wanted:
+                continue
+            fam = _agent_family(name, delivery)
+            if not fam or not _agent_mcp_paths(fam):
+                continue
+            try:
+                res = install_mcp_to_agent("spec2ship-memory-graph", InstallAgentMcpIn(agent=name, overwrite=True))
+                installed.append(res)
+            except (HTTPException, OSError) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                warnings.append(f"{name} mcp: {detail}")
+
+    return {
+        "mcp_id": "spec2ship-memory-graph",
+        "url": existing.get("url") or mcp_url,
+        "created": created,
+        "installed": installed,
+        "warnings": warnings,
+    }
 
 
 def _is_local_orch_mcp_url(url: str) -> bool:
@@ -559,8 +636,7 @@ def toggle_mcp(mcp_id: str, body: McpPatch):
     return _public(s)
 
 
-class McpEdit(BaseModel):
-    name: Optional[str] = None
+class _McpFields(BaseModel):
     description: Optional[str] = None
     tags: Optional[list[str]] = None
     command: Optional[str] = None
@@ -568,7 +644,11 @@ class McpEdit(BaseModel):
     url: Optional[str] = None
 
 
-class McpNew(McpEdit):
+class McpEdit(_McpFields):
+    name: Optional[str] = None
+
+
+class McpNew(_McpFields):
     id: Optional[str] = None
     name: str
     type: Literal["stdio", "http"]
@@ -656,7 +736,7 @@ def _fill(value: str, variables: dict[str, str]) -> str:
     return value
 
 
-def run_external(server: dict, args: list[str], *, confirm: bool, timeout: int, project_id: str | None) -> dict:
+def run_external(server: dict, args: list[str], *, confirm: bool, timeout: int, project_id: str | None) -> dict[str, Any]:
     blocked = [f for f in server.get("confirm_flags", []) if f in args]
     if blocked and not confirm:
         raise HTTPException(409, f"Los argumentos {blocked} producen efectos externos; reenvía con confirm=true")
@@ -672,6 +752,7 @@ def run_external(server: dict, args: list[str], *, confirm: bool, timeout: int, 
     env = {**os.environ, **{k: _fill(v, variables) for k, v in server.get("env", {}).items()}}
     cwd = _fill(server.get("cwd", "{ORCH_ROOT}"), variables)
     started = time.monotonic()
+    result: dict[str, Any]
     try:
         proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL)
@@ -686,15 +767,18 @@ def run_external(server: dict, args: list[str], *, confirm: bool, timeout: int, 
     return result
 
 
-def _read_stdout_line(proc: subprocess.Popen, timeout: float) -> str | None:
+def _read_stdout_line(proc: subprocess.Popen[str], timeout: float) -> str | None:
+    stdout = proc.stdout
+    if stdout is None:
+        return None
     box: list[str] = []
-    t = threading.Thread(target=lambda: box.append(proc.stdout.readline()), daemon=True)
+    t = threading.Thread(target=lambda: box.append(stdout.readline()), daemon=True)
     t.start()
     t.join(timeout)
     return box[0] if box else None
 
 
-def probe_stdio(server: dict, timeout: int) -> dict:
+def probe_stdio(server: dict, timeout: int) -> dict[str, Any]:
     cmd = [server["command"], *server.get("args", [])]
     started = time.monotonic()
     try:
@@ -703,8 +787,13 @@ def probe_stdio(server: dict, timeout: int) -> dict:
     except FileNotFoundError as e:
         return {"ok": False, "error": str(e)}
     try:
+        stdin = proc.stdin
+        if stdin is None or proc.stdout is None:
+            return {"ok": False, "error": "No se pudieron abrir los canales stdio del proceso", "command": " ".join(cmd)}
+
         def call(msg: dict) -> dict | None:
-            proc.stdin.write(json.dumps(msg) + "\n"); proc.stdin.flush()
+            stdin.write(json.dumps(msg) + "\n")
+            stdin.flush()
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 line = _read_stdout_line(proc, max(0.1, deadline - time.monotonic()))
@@ -720,8 +809,8 @@ def probe_stdio(server: dict, timeout: int) -> dict:
         init = call(MCP_INIT)
         if not init:
             return {"ok": False, "error": "Sin respuesta a initialize", "command": " ".join(cmd)}
-        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-        proc.stdin.flush()
+        stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        stdin.flush()
         tools = call({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) or {}
         return {"ok": "result" in init, "command": " ".join(cmd),
                 "server_info": init.get("result", {}).get("serverInfo"),

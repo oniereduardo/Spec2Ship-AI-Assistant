@@ -570,10 +570,12 @@ class BootstrapIn(BaseModel):
 
 
 def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
-    """Prepara un proyecto recién añadido sin scripts manuales: PROJECT_MAP, red de casos de uso e instrucciones/hooks de agentes."""
+    """Prepara un proyecto recién añadido sin scripts manuales: PROJECT_MAP, grafo + contratos, MCP e instrucciones/hooks."""
     from app.core import settings as _settings
     from app.shared.schemas import ProjectMapIn
+    from app.modules.memory_graph import ingest as graph_ingest
     from app.modules.memory_graph import sync as graph_sync
+    from app.modules.integrations import mcps_service
     from app.modules.agents import hooks
     from app.modules.agents import instructions
     from app.modules.actions.handlers_service import regenerate_project_map
@@ -584,6 +586,8 @@ def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
     warnings: list[str] = []
     map_ok = False
     graph_ok = False
+    contracts_ingested = 0
+    mcp_bootstrap: dict | None = None
     agents_configured: list[dict] = []
 
     try:
@@ -600,13 +604,32 @@ def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
     except Exception as e:  # noqa: BLE001
         warnings.append(f"graph_sync: {e}")
 
+    try:
+        ing = graph_ingest.ingest_contracts(graph_ingest.IngestIn(project_id=project_id, scan_repo=True))
+        contracts_ingested = int(ing.get("contracts_detected") or 0)
+    except Exception as e:  # noqa: BLE001
+        warnings.append(f"graph_ingest: {e}")
+
     if body.install_agents:
+        try:
+            mcp_bootstrap = mcps_service.ensure_memory_graph_mcp(
+                mcps_service.BootstrapMemoryMcpIn(install_agents=False)
+            )
+        except Exception as e:  # noqa: BLE001
+            warnings.append(f"mcp_bootstrap: {e}")
+
         for ag in _settings.load().get("agents") or []:
             name = ag.get("name") or ""
             delivery = ag.get("delivery") or "manual"
             if not name or delivery in ("manual", "none"):
                 continue
-            entry: dict[str, object] = {"name": name, "delivery": delivery, "instructions": None, "hook": None}
+            entry: dict[str, object] = {
+                "name": name,
+                "delivery": delivery,
+                "instructions": None,
+                "hook": None,
+                "mcp": None,
+            }
             try:
                 res_i = instructions.apply(delivery, name, install=True, force=False)
                 entry["instructions"] = res_i.get("status")
@@ -619,6 +642,15 @@ def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
                 entry["hook"] = "installed" if res_h.get("changes") or hooks.is_installed(delivery, name) else "unchanged"
             except (ValueError, OSError) as e:
                 warnings.append(f"{name} hook: {e}")
+            try:
+                res_m = mcps_service.install_mcp_to_agent(
+                    "spec2ship-memory-graph",
+                    mcps_service.InstallAgentMcpIn(agent=name, overwrite=True),
+                )
+                entry["mcp"] = "installed" if res_m.get("installed") else "skipped"
+            except (HTTPException, ValueError, OSError) as e:
+                detail = e.detail if isinstance(e, HTTPException) else str(e)
+                warnings.append(f"{name} mcp: {detail}")
             agents_configured.append(entry)
 
     from app.core.config import DEFAULT_METHODOLOGY_KEY, METHODOLOGY_CATALOG
@@ -643,12 +675,19 @@ def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
             encoding="utf-8",
         )
         meth_rule_created = True
+        try:
+            with session() as conn:
+                graph_sync.sync_knowledge_assets(conn, [p])
+        except Exception as e:  # noqa: BLE001
+            warnings.append(f"knowledge_sync: {e}")
 
     publish("project.updated", {"id": project_id, "bootstrapped": True})
     return {
         "project_id": project_id,
         "project_map": map_ok,
         "graph_synced": graph_ok,
+        "contracts_ingested": contracts_ingested,
+        "mcp_memory_graph": mcp_bootstrap,
         "methodology": methodology,
         "methodology_rule_created": meth_rule_created,
         "agents_configured": agents_configured,
