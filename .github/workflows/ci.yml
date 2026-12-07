@@ -123,17 +123,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: install.ps1 desde esta copia
-        shell: pwsh
+      # Como un usuario: Windows PowerShell 5.1 (no pwsh 7) e «irm …/install.ps1 | iex». Con pwsh y ./install.ps1
+      # no se veían ni el BOM roto por iex ni las comillas dobles que PS 5.1 quita a los argumentos nativos.
+      - name: install.ps1 con iex en Windows PowerShell 5.1
+        shell: powershell
         env:
           ORCH_ROOT: ${{ runner.temp }}\orch
           ORCH_REPO: ${{ github.workspace }}
           ORCH_BRANCH: ci-install
           ORCH_PORT: "8123"
           ORCH_NO_START: "1"
+          ORCH_INSTALLER_URL: ${{ github.workspace }}\scripts\install-windows.ps1
         run: |
+          if ($PSVersionTable.PSEdition -ne 'Desktop') { throw "Se esperaba Windows PowerShell 5.1 y es $($PSVersionTable.PSVersion)" }
           git branch -f ci-install HEAD
-          ./install.ps1
+          # Equivale a irm …/install.ps1 | iex: el arranque descarga (aquí copia) el instalador y lo ejecuta como archivo
+          iex ([IO.File]::ReadAllText("$PWD\install.ps1"))
+          if (-not (Test-Path "$env:ORCH_ROOT\config.json")) {
+            Get-ChildItem "$env:ORCH_ROOT\logs" -Filter 'install-*.log' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 60 }
+            throw 'La instalación con iex no terminó (falta config.json)'
+          }
           & "$env:ORCH_ROOT\start.ps1"
           Invoke-RestMethod "http://127.0.0.1:8123/api/health"
           & "$env:ORCH_ROOT\bin\orch.cmd" version

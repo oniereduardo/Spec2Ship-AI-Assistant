@@ -94,7 +94,8 @@ function Test-PythonAvailable {
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try {
       $global:LASTEXITCODE = 0
-      $out = & $cand.cmd @($cand.args + @('-c', 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')) 2>$null
+      # Sin comillas dobles: Windows PowerShell 5.1 las elimina al pasar argumentos a programas nativos
+      $out = & $cand.cmd @($cand.args + @('-c', 'import platform; print(platform.python_version())')) 2>$null
       $code = $LASTEXITCODE
       $ver = ($out | Select-Object -First 1)
       if ($code -eq 0 -and $ver -and (Compare-SemVer $ver.ToString().Trim() '3.11.0') -ge 0) {

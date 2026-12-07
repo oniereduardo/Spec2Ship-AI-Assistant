@@ -112,7 +112,8 @@ Spec2Ship-AI-Assistant/
 ├── LICENSE                         # PolyForm Noncommercial 1.0.0 (Community Edition)
 ├── LICENSE-COMMERCIAL.md           # Términos de Licencia Comercial (Enterprise Edition)
 ├── THIRD_PARTY_NOTICES.md          # Licencias de componentes y skills de terceros
-├── install.sh / install.ps1        # Instaladores (macOS/Linux y Windows)
+├── install.sh / install.ps1        # Instaladores (macOS/Linux) y arranque para Windows (irm | iex)
+├── scripts/install-windows.ps1     # Instalador real de Windows (UTF-8 con BOM; lo ejecuta install.ps1)
 ├── start.sh / stop.sh              # Arranque y parada de servicios (y equivalentes .ps1)
 ├── bin/
 │   ├── orch                        # Cliente CLI para agentes (Python stdlib)

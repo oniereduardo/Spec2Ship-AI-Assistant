@@ -22,7 +22,8 @@ import pytest
 from app.core.config import APP_ROOT
 
 INSTALL_SH = APP_ROOT / "install.sh"
-INSTALL_PS1 = APP_ROOT / "install.ps1"
+INSTALL_BOOTSTRAP_PS1 = APP_ROOT / "install.ps1"
+INSTALL_PS1 = APP_ROOT / "scripts" / "install-windows.ps1"
 START_SH = APP_ROOT / "start.sh"
 START_PS1 = APP_ROOT / "start.ps1"
 START_BAT = APP_ROOT / "start.bat"
@@ -723,3 +724,114 @@ def test_start_sh_exits_zero_when_api_is_healthy(tmp_path):
         assert res.returncode == 0, res.stdout + res.stderr
     finally:
         srv.shutdown()
+
+
+# ============================================================================
+# S2S-020: arranque install.ps1 (irm | iex en Windows PowerShell 5.1)
+# ============================================================================
+
+def _fake_installer(path: Path, out: Path, exit_code: int = 0) -> None:
+    # Instalador simulado con BOM y tildes, como el real: registra cómo se ejecutó
+    body = (
+        "# Spec2Ship instalador simulado " + "-" * 2100 + "\n"
+        f"$out = '{out}'\n"
+        "$o = @{ path = $PSCommandPath; piped = $env:ORCH_BOOTSTRAP_PIPED; args = @($args) }\n"
+        "[IO.File]::WriteAllText($out, ($o | ConvertTo-Json -Compress))\n"
+        "Write-Host 'Diagnóstico ✓'\n"
+        f"$global:LASTEXITCODE = {exit_code}\n"
+        f"exit {exit_code}\n"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xef\xbb\xbf" + body.encode("utf-8"))
+
+
+class TestWindowsInstallBootstrap:
+    def test_bootstrap_is_ascii_without_bom_and_installer_keeps_bom(self):
+        raw = INSTALL_BOOTSTRAP_PS1.read_bytes()
+        # irm | iex recibe el BOM como carácter visible: rompe la primera línea y el bloque param()
+        assert not raw.startswith(b"\xef\xbb\xbf")
+        assert all(b < 0x80 for b in raw), "install.ps1 debe ser ASCII puro"
+        assert not re.search(r"^\s*param\(", raw.decode("ascii"), re.M | re.I)
+        assert INSTALL_PS1.read_bytes().startswith(b"\xef\xbb\xbf")
+
+    def test_native_python_probes_have_no_double_quotes(self):
+        # Windows PowerShell 5.1 elimina las comillas dobles de los argumentos nativos: print(f"...") llega roto
+        for script in (INSTALL_PS1, START_PS1):
+            for code in re.findall(r"'-c',\s*'([^']*)'", script.read_text(encoding="utf-8-sig")):
+                assert '"' not in code, f"{script.name}: {code}"
+
+    def test_iex_downloads_installer_and_runs_it_as_a_file(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        source = tmp_path / "src" / "install-windows.ps1"
+        out = tmp_path / "run.json"
+        _fake_installer(source, out)
+        state = tmp_path / "state"
+        cmd = (
+            f"iex ([IO.File]::ReadAllText('{INSTALL_BOOTSTRAP_PS1}')); "
+            "Write-Host ('ENV_LEFT=' + [string]$env:ORCH_BOOTSTRAP_PIPED)"
+        )
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-Command", cmd],
+            env=_pwsh_env(tmp_path, {"ORCH_INSTALLER_URL": str(source), "ORCH_STATE_DIR": str(state)}),
+            capture_output=True, text=True, timeout=30,
+        )
+        assert res.returncode == 0, res.stdout + res.stderr
+        copied = state / "installer" / "install-windows.ps1"
+        assert copied.read_bytes() == source.read_bytes()  # copia byte a byte, con BOM
+        run = json.loads(out.read_text(encoding="utf-8"))
+        assert Path(run["path"]).resolve() == copied.resolve()  # se ejecuta como archivo
+        assert run["piped"] == "1"
+        assert "Diagnóstico ✓" in res.stdout
+        assert "ENV_LEFT=" in res.stdout and "ENV_LEFT=1" not in res.stdout
+        assert not (state / "installer" / "install-windows.ps1.download").exists()
+
+    def test_iex_reports_download_failure_without_closing_the_window(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        bad = tmp_path / "no-es-el-instalador.ps1"
+        bad.write_text("Write-Host hola\n", encoding="utf-8")
+        cmd = f"iex ([IO.File]::ReadAllText('{INSTALL_BOOTSTRAP_PS1}')); Write-Host ('SIGUE_ABIERTA ' + $LASTEXITCODE)"
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-Command", cmd],
+            env=_pwsh_env(tmp_path, {"ORCH_INSTALLER_URL": str(bad), "ORCH_STATE_DIR": str(tmp_path / "st")}),
+            capture_output=True, text=True, timeout=30,
+        )
+        assert "Could not download the installer" in res.stdout
+        assert "SIGUE_ABIERTA 1" in res.stdout
+        assert not (tmp_path / "st" / "installer" / "install-windows.ps1").exists()
+
+    def test_bootstrap_from_clone_forwards_arguments_and_exit_code(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        clone = tmp_path / "clone"
+        clone.mkdir()
+        (clone / "install.ps1").write_bytes(INSTALL_BOOTSTRAP_PS1.read_bytes())
+        out = tmp_path / "run.json"
+        _fake_installer(clone / "scripts" / "install-windows.ps1", out, exit_code=3)
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(clone / "install.ps1"), "--what-if", "-Branch", "dev"],
+            env=_pwsh_env(tmp_path), capture_output=True, text=True, timeout=30,
+        )
+        assert res.returncode == 3, res.stdout + res.stderr
+        run = json.loads(out.read_text(encoding="utf-8"))
+        assert Path(run["path"]).resolve() == (clone / "scripts" / "install-windows.ps1").resolve()
+        assert run["args"] == ["--what-if", "-Branch", "dev"]
+        assert run["piped"] in (None, "")
+
+    def test_real_installer_what_if_through_bootstrap(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        orch_root = tmp_path / "ps-root"
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(INSTALL_BOOTSTRAP_PS1), "--what-if", "--no-start", "--no-pause", "--no-path"],
+            env=_pwsh_env(tmp_path, {"ORCH_ROOT": str(orch_root), "ORCH_STATE_DIR": str(tmp_path / "st")}),
+            capture_output=True, text=True, timeout=30,
+        )
+        assert res.returncode == 0, res.stderr
+        assert "Diagnóstico de requisitos del sistema" in res.stdout
+        assert not orch_root.exists()

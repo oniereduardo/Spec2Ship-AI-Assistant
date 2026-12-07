@@ -12,6 +12,7 @@ on:
     paths:
       - start.ps1
       - install.ps1
+      - scripts/install-windows.ps1
       - backend/app/db/**
       - backend/app/modules/system/backup_router.py
       - .github/workflows/windows-postgres.yml
