@@ -1,9 +1,9 @@
 [tool.pyrefly]
-search-path = ["."]
+search-path = [".", "tests"]
 python-interpreter-path = ".venv/bin/python"
 
 [tool.pyright]
-extraPaths = ["."]
+extraPaths = [".", "tests"]
 venvPath = "."
 venv = ".venv"
 

@@ -1,0 +1,257 @@
+"""ContextBuilder relacional cross-project por profundidad, rol y metodología (S2S-059 · CA-12).
+
+Opera sobre contratos de datos puros (DTOs Pydantic) completamente desacoplados del
+ciclo de vida de la Session de SQLAlchemy 2, permitiendo reutilizarlo sin cambios con
+AsyncSession o workers de ingesta por webhooks.
+"""
+from __future__ import annotations
+
+from collections import deque
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from app.core.config import DEFAULT_METHODOLOGY_KEY, DEFAULT_WORKSPACE_ID, METHODOLOGY_CATALOG
+from app.modules.memory_graph import repository
+
+
+class ContextNodeDTO(BaseModel):
+    id: str
+    workspace_id: str = DEFAULT_WORKSPACE_ID
+    canonical_key: str | None = None
+    project_id: str | None = None
+    type: str = "use_case"
+    node_kind: str = "use_case"
+    direction: str = "internal"
+    env: str = ""
+    branch: str = ""
+    label: str = ""
+    description: str = ""
+    status: str = "planned"
+    tags: list[str] = Field(default_factory=list)
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class ContextEdgeDTO(BaseModel):
+    source: str
+    target: str
+    type: str
+    workspace_id: str = DEFAULT_WORKSPACE_ID
+    relation_label: str = ""
+    description: str = ""
+    props: dict[str, Any] = Field(default_factory=dict)
+
+
+class ContextRequest(BaseModel):
+    project_id: str
+    workspace_id: str = DEFAULT_WORKSPACE_ID
+    role: str | None = None
+    methodology_key: str | None = None
+    max_depth: int = Field(default=2, ge=1, le=3)
+    max_nodes: int = Field(default=24, ge=1, le=200)
+    max_tokens: int = Field(default=2000, ge=100, le=32000)
+
+
+class ContextItemDTO(BaseModel):
+    node: ContextNodeDTO
+    depth: int
+    score: float
+    via_cross_project: bool = False
+
+
+class ContextResponse(BaseModel):
+    project_id: str
+    workspace_id: str
+    role: str | None = None
+    methodology_key: str = DEFAULT_METHODOLOGY_KEY
+    methodology: dict[str, Any] = Field(default_factory=dict)
+    items: list[ContextItemDTO] = Field(default_factory=list)
+    edges: list[ContextEdgeDTO] = Field(default_factory=list)
+    cross_project_links: list[str] = Field(default_factory=list)
+    estimated_tokens: int = 0
+    truncated: bool = False
+
+
+_ROLE_WEIGHTS: dict[str, dict[str, float]] = {
+    "architect": {"contract": 3.0, "capability": 2.5, "event": 2.5, "project": 2.0, "business_rule": 2.0, "package": 1.8},
+    "pm": {"business_rule": 3.0, "use_case": 2.8, "capability": 2.5, "project": 2.0},
+    "backend_dev": {"contract": 3.0, "event": 2.8, "package": 2.2, "use_case": 2.0},
+    "frontend_dev": {"contract": 3.0, "use_case": 2.5, "package": 2.2},
+    "mobile_dev": {"contract": 3.0, "use_case": 2.5, "package": 2.4},
+    "qa_engineer": {"use_case": 3.0, "business_rule": 2.8, "contract": 2.5},
+    "devops": {"project": 2.8, "package": 2.5, "event": 2.2, "contract": 2.0},
+}
+
+_CROSS_EDGE_TYPES = {"EXPOSES", "CONSUMES", "cross_project_link", "DEPENDS_ON", "depends_on"}
+
+
+def _estimate_node_tokens(node: ContextNodeDTO) -> int:
+    text_len = len(node.id) + len(node.label) + len(node.description) + len(node.canonical_key or "")
+    return max(12, text_len // 4 + 10)
+
+
+def _score_node(
+    node: ContextNodeDTO,
+    depth: int,
+    *,
+    role: str | None,
+    methodology_key: str,
+    via_cross: bool,
+) -> float:
+    base = 10.0 / (depth + 1)
+    if via_cross:
+        base += 2.5
+    if node.direction in ("exposes", "consumes"):
+        base += 1.5
+    if role and role in _ROLE_WEIGHTS:
+        base += _ROLE_WEIGHTS[role].get(node.node_kind, 0.5)
+    if methodology_key == "enterprise_hybrid" and node.node_kind in ("contract", "event", "business_rule"):
+        base += 1.5
+    elif methodology_key == "spec_driven" and node.node_kind in ("use_case", "business_rule", "contract"):
+        base += 1.0
+    return round(base, 3)
+
+
+def build_context(
+    nodes: list[ContextNodeDTO],
+    edges: list[ContextEdgeDTO],
+    req: ContextRequest,
+) -> ContextResponse:
+    """Construye contexto relacional cross-project (1er y 2do grado) puramente sobre DTOs."""
+    mkey = req.methodology_key or DEFAULT_METHODOLOGY_KEY
+    methodology = METHODOLOGY_CATALOG.get(mkey, METHODOLOGY_CATALOG[DEFAULT_METHODOLOGY_KEY])
+
+    ws_nodes = {n.id: n for n in nodes if n.workspace_id == req.workspace_id}
+    ws_edges = [e for e in edges if e.workspace_id == req.workspace_id and e.source in ws_nodes and e.target in ws_nodes]
+
+    # Índice de adyacencia no dirigido para recorrer vecinos de 1er y 2do grado
+    adj: dict[str, list[tuple[str, ContextEdgeDTO]]] = {nid: [] for nid in ws_nodes}
+    for e in ws_edges:
+        adj[e.source].append((e.target, e))
+        adj[e.target].append((e.source, e))
+
+    # Agrupar nodos que comparten la misma canonical_key entre proyectos
+    by_canonical: dict[str, list[str]] = {}
+    for n in ws_nodes.values():
+        if n.canonical_key:
+            by_canonical.setdefault(n.canonical_key, []).append(n.id)
+
+    # Semillas: todos los nodos del proyecto solicitado
+    seeds = [nid for nid, n in ws_nodes.items() if n.project_id == req.project_id or nid == f"project:{req.project_id}"]
+    visited: dict[str, tuple[int, bool]] = {}
+    queue: deque[tuple[str, int, bool]] = deque()
+    for s in seeds:
+        visited[s] = (0, False)
+        queue.append((s, 0, False))
+
+    while queue:
+        cur, depth, via_cross = queue.popleft()
+        if depth >= req.max_depth:
+            continue
+        cur_node = ws_nodes[cur]
+        # 1. Vecinos por aristas (priorizando EXPOSES / CONSUMES / DEPENDS_ON)
+        for nxt, edge in adj.get(cur, []):
+            nxt_cross = via_cross or (edge.type in _CROSS_EDGE_TYPES) or (
+                ws_nodes[nxt].project_id not in (None, req.project_id)
+            )
+            if nxt not in visited or visited[nxt][0] > depth + 1:
+                visited[nxt] = (depth + 1, nxt_cross)
+                queue.append((nxt, depth + 1, nxt_cross))
+        # 2. Enlace implícito por canonical_key compartida entre proyectos
+        if cur_node.canonical_key:
+            for peer in by_canonical.get(cur_node.canonical_key, []):
+                if peer != cur and (peer not in visited or visited[peer][0] > depth + 1):
+                    visited[peer] = (depth + 1, True)
+                    queue.append((peer, depth + 1, True))
+
+    candidates: list[ContextItemDTO] = []
+    for nid, (depth, via_cross) in visited.items():
+        node = ws_nodes[nid]
+        score = _score_node(node, depth, role=req.role, methodology_key=mkey, via_cross=via_cross)
+        candidates.append(ContextItemDTO(node=node, depth=depth, score=score, via_cross_project=via_cross))
+
+    candidates.sort(key=lambda it: (-it.score, it.depth, it.node.id))
+
+    selected: list[ContextItemDTO] = []
+    used_tokens = 0
+    truncated = False
+    for it in candidates:
+        if len(selected) >= req.max_nodes:
+            truncated = True
+            break
+        tok = _estimate_node_tokens(it.node)
+        if selected and used_tokens + tok > req.max_tokens:
+            truncated = True
+            continue
+        selected.append(it)
+        used_tokens += tok
+
+    selected_ids = {it.node.id for it in selected}
+    selected_edges = [e for e in ws_edges if e.source in selected_ids and e.target in selected_ids]
+    cross_projects = sorted({
+        it.node.project_id
+        for it in selected
+        if it.node.project_id and it.node.project_id != req.project_id
+    })
+
+    return ContextResponse(
+        project_id=req.project_id,
+        workspace_id=req.workspace_id,
+        role=req.role,
+        methodology_key=mkey,
+        methodology=methodology,
+        items=selected,
+        edges=selected_edges,
+        cross_project_links=cross_projects,
+        estimated_tokens=used_tokens,
+        truncated=truncated,
+    )
+
+
+def build_context_from_db(req: ContextRequest) -> ContextResponse:
+    """Carga DTOs desde repository.py y delega la lógica pura a `build_context`."""
+    with repository.session() as conn:
+        raw_nodes = repository.rows(
+            conn.execute("SELECT * FROM graph_nodes WHERE workspace_id=?", (req.workspace_id,))
+        )
+        raw_edges = repository.rows(
+            conn.execute("SELECT * FROM graph_edges WHERE workspace_id=?", (req.workspace_id,))
+        )
+        proj = repository.row(
+            conn.execute("SELECT methodology_key FROM projects WHERE id=?", (req.project_id,)).fetchone()
+        )
+    if not req.methodology_key and proj and proj.get("methodology_key"):
+        req = req.model_copy(update={"methodology_key": proj["methodology_key"]})
+
+    node_dtos = [
+        ContextNodeDTO(
+            id=n["id"],
+            workspace_id=n.get("workspace_id") or DEFAULT_WORKSPACE_ID,
+            canonical_key=n.get("canonical_key"),
+            project_id=n.get("project_id"),
+            type=n.get("type") or "use_case",
+            node_kind=n.get("node_kind") or "use_case",
+            direction=n.get("direction") or "internal",
+            env=n.get("env") or "",
+            branch=n.get("branch") or "",
+            label=n.get("label") or "",
+            description=n.get("description") or "",
+            status=n.get("status") or "planned",
+            tags=n.get("tags") if isinstance(n.get("tags"), list) else [],
+            meta=n.get("meta") if isinstance(n.get("meta"), dict) else {},
+        )
+        for n in raw_nodes
+    ]
+    edge_dtos = [
+        ContextEdgeDTO(
+            source=e["source"],
+            target=e["target"],
+            type=e["type"],
+            workspace_id=e.get("workspace_id") or DEFAULT_WORKSPACE_ID,
+            relation_label=e.get("relation_label") or "",
+            description=e.get("description") or "",
+            props=e.get("props") if isinstance(e.get("props"), dict) else {},
+        )
+        for e in raw_edges
+    ]
+    return build_context(node_dtos, edge_dtos, req)

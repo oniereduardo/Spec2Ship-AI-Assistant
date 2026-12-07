@@ -1,0 +1,467 @@
+"""Extractores de especificaciones estándar (OpenAPI, AsyncAPI, Protobuf, JSON Schema) y manifiestos."""
+from __future__ import annotations
+
+import json
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .base import BaseExtractor, BoundaryArtifact, should_skip_path
+
+HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
+
+
+def _load_structured(path: Path) -> dict[str, Any] | None:
+    try:
+        raw = path.read_text(encoding="utf-8", errors="ignore")
+        if path.suffix.lower() == ".json":
+            data = json.loads(raw)
+        else:
+            data = yaml.safe_load(raw)
+        return data if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _resolve_ref(spec: dict[str, Any], schema: Any) -> dict[str, Any]:
+    if not isinstance(schema, dict):
+        return {}
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/"):
+        cur: Any = spec
+        for part in ref[2:].split("/"):
+            cur = cur.get(part) if isinstance(cur, dict) else None
+        if isinstance(cur, dict):
+            return cur
+    return schema
+
+
+def extract_openapi_artifacts(
+    spec: dict[str, Any],
+    *,
+    direction: str = "exposes",
+    source_file: str = "openapi",
+) -> list[BoundaryArtifact]:
+    """Extrae contratos REST y JSON Schema completo desde OpenAPI 3.x / Swagger 2.x."""
+    paths = spec.get("paths") or {}
+    if not isinstance(paths, dict):
+        return []
+    out: list[BoundaryArtifact] = []
+    edge_type = "EXPOSES" if direction == "exposes" else "CONSUMES"
+    version = str((spec.get("info") or {}).get("version") or "")
+
+    for raw_path, ops in paths.items():
+        if not isinstance(ops, dict):
+            continue
+        for method, op in ops.items():
+            ml = str(method).lower()
+            if ml not in HTTP_METHODS or not isinstance(op, dict):
+                continue
+            mu = ml.upper()
+
+            # Request JSON Schema
+            req_schema: dict[str, Any] = {}
+            examples: list[dict[str, Any]] = []
+            req_body = op.get("requestBody") or {}
+            if isinstance(req_body, dict):
+                content = req_body.get("content") or {}
+                app_json = content.get("application/json") or next(iter(content.values()), {}) if isinstance(content, dict) else {}
+                if isinstance(app_json, dict):
+                    req_schema = _resolve_ref(spec, app_json.get("schema") or {})
+                    if "example" in app_json and isinstance(app_json["example"], dict):
+                        examples.append({"kind": "request", "payload": app_json["example"]})
+
+            # Responses & Errors
+            resp_schema: dict[str, Any] = {}
+            errors: list[dict[str, Any]] = []
+            for code, resp in (op.get("responses") or {}).items():
+                if not isinstance(resp, dict):
+                    continue
+                code_s = str(code)
+                if code_s.startswith("2"):
+                    content = resp.get("content") or {}
+                    app_json = content.get("application/json") or next(iter(content.values()), {}) if isinstance(content, dict) else {}
+                    if isinstance(app_json, dict) and not resp_schema:
+                        resp_schema = _resolve_ref(spec, app_json.get("schema") or {})
+                        if "example" in app_json and isinstance(app_json["example"], dict):
+                            examples.append({"kind": f"response_{code_s}", "payload": app_json["example"]})
+                elif code_s.startswith(("4", "5")):
+                    errors.append({"code": code_s, "description": str(resp.get("description") or "")})
+
+            normalized_schema = {
+                "type": "object",
+                "request": req_schema,
+                "response": resp_schema,
+                "properties": req_schema.get("properties") or resp_schema.get("properties") or {},
+                "required": req_schema.get("required") or resp_schema.get("required") or [],
+            }
+
+            out.append(
+                BoundaryArtifact(
+                    artifact_kind="rest",
+                    node_kind="contract",
+                    direction="exposes" if direction == "exposes" else "consumes",
+                    edge_type=edge_type,
+                    label=f"{mu} {raw_path}",
+                    description=str(op.get("summary") or op.get("description") or "").strip()[:240],
+                    protocol="rest",
+                    method=mu,
+                    path=str(raw_path),
+                    version=version,
+                    language="openapi",
+                    source_file=source_file,
+                    json_schema=normalized_schema,
+                    examples=examples,
+                    errors=errors,
+                    meta={"source": "openapi", "operation_id": op.get("operationId") or ""},
+                )
+            )
+    return out
+
+
+def extract_asyncapi_artifacts(spec: dict[str, Any], *, source_file: str = "asyncapi") -> list[BoundaryArtifact]:
+    """Extrae eventos publicados/consumidos desde AsyncAPI 2.x/3.x."""
+    channels = spec.get("channels") or {}
+    if not isinstance(channels, dict):
+        return []
+    out: list[BoundaryArtifact] = []
+    version = str((spec.get("info") or {}).get("version") or "")
+    for ch_name, ch_obj in channels.items():
+        if not isinstance(ch_obj, dict):
+            continue
+        for op_key, direction, edge_type in (
+            ("publish", "exposes", "EXPOSES"),
+            ("subscribe", "consumes", "CONSUMES"),
+        ):
+            op = ch_obj.get(op_key)
+            if not isinstance(op, dict):
+                continue
+            msg = _resolve_ref(spec, op.get("message") or {})
+            payload = _resolve_ref(spec, msg.get("payload") or {})
+            out.append(
+                BoundaryArtifact(
+                    artifact_kind="event",
+                    node_kind="event",
+                    direction=direction,
+                    edge_type=edge_type,
+                    label=f"EVENT {ch_name}",
+                    description=str(op.get("summary") or msg.get("summary") or f"AsyncAPI {op_key} {ch_name}")[:240],
+                    protocol="asyncapi",
+                    topic=str(ch_name),
+                    version=version,
+                    language="asyncapi",
+                    source_file=source_file,
+                    json_schema=payload or {"type": "object", "properties": {}},
+                    meta={"source": "asyncapi", "channel": ch_name},
+                )
+            )
+    return out
+
+
+_PROTO_SERVICE_RE = re.compile(r"\bservice\s+(\w+)\s*\{([^}]*)\}", re.DOTALL)
+_PROTO_RPC_RE = re.compile(r"\brpc\s+(\w+)\s*\(\s*(?:stream\s+)?(\w+)\s*\)\s*returns\s*\(\s*(?:stream\s+)?(\w+)\s*\)")
+_PROTO_MSG_RE = re.compile(r"\bmessage\s+(\w+)\s*\{([^}]*)\}", re.DOTALL)
+_PROTO_FIELD_RE = re.compile(r"^\s*(repeated\s+|optional\s+)?(\w+)\s+(\w+)\s*=\s*\d+", re.MULTILINE)
+_PROTO_TYPES = {
+    "string": "string",
+    "bool": "boolean",
+    "int32": "integer",
+    "int64": "integer",
+    "uint32": "integer",
+    "uint64": "integer",
+    "float": "number",
+    "double": "number",
+    "bytes": "string",
+}
+
+
+def extract_protobuf_artifacts(proto_text: str, *, source_file: str = "service.proto") -> list[BoundaryArtifact]:
+    """Extrae RPCs gRPC y sus mensajes como JSON Schema desde archivos .proto."""
+    messages: dict[str, dict[str, Any]] = {}
+    for m in _PROTO_MSG_RE.finditer(proto_text):
+        msg_name, body = m.group(1), m.group(2)
+        props: dict[str, Any] = {}
+        req: list[str] = []
+        for fm in _PROTO_FIELD_RE.finditer(body):
+            mod, ftype, fname = (fm.group(1) or "").strip(), fm.group(2), fm.group(3)
+            jtype = _PROTO_TYPES.get(ftype, "object")
+            if mod == "repeated":
+                props[fname] = {"type": "array", "items": {"type": jtype}}
+            else:
+                props[fname] = {"type": jtype}
+                if mod != "optional":
+                    req.append(fname)
+        messages[msg_name] = {"type": "object", "properties": props, "required": req}
+
+    out: list[BoundaryArtifact] = []
+    for sm in _PROTO_SERVICE_RE.finditer(proto_text):
+        svc_name, body = sm.group(1), sm.group(2)
+        for rm in _PROTO_RPC_RE.finditer(body):
+            rpc_name, req_msg, resp_msg = rm.group(1), rm.group(2), rm.group(3)
+            req_s = messages.get(req_msg, {"type": "object", "properties": {}})
+            resp_s = messages.get(resp_msg, {"type": "object", "properties": {}})
+            out.append(
+                BoundaryArtifact(
+                    artifact_kind="grpc",
+                    node_kind="contract",
+                    direction="exposes",
+                    edge_type="EXPOSES",
+                    label=f"gRPC {svc_name}/{rpc_name}",
+                    description=f"Protobuf RPC {svc_name}.{rpc_name}({req_msg}) -> {resp_msg}",
+                    protocol="grpc",
+                    method=rpc_name,
+                    path=f"{svc_name}/{rpc_name}",
+                    language="protobuf",
+                    source_file=source_file,
+                    json_schema={
+                        "type": "object",
+                        "request": req_s,
+                        "response": resp_s,
+                        "properties": req_s.get("properties", {}),
+                        "required": req_s.get("required", []),
+                    },
+                    meta={"source": "protobuf", "service": svc_name, "request_type": req_msg, "response_type": resp_msg},
+                )
+            )
+    return out
+
+
+class SpecExtractor(BaseExtractor):
+    """Escanea especificaciones OpenAPI, AsyncAPI, Protobuf y JSON Schema en el repositorio."""
+
+    name = "spec"
+
+    def extract(self, repo_path: Path) -> list[BoundaryArtifact]:
+        root = Path(repo_path)
+        if not root.is_dir():
+            return []
+        out: list[BoundaryArtifact] = []
+        for path in root.rglob("*"):
+            if should_skip_path(path) or not path.is_file():
+                continue
+            rel = path.relative_to(root).as_posix()
+            name_l = path.name.lower()
+            if path.suffix.lower() == ".proto":
+                try:
+                    out.extend(extract_protobuf_artifacts(path.read_text(encoding="utf-8", errors="ignore"), source_file=rel))
+                except OSError:
+                    pass
+            elif name_l.endswith(".schema.json"):
+                doc = _load_structured(path)
+                if doc:
+                    title = str(doc.get("title") or path.stem.replace(".schema", ""))
+                    out.append(
+                        BoundaryArtifact(
+                            artifact_kind="schema",
+                            node_kind="contract",
+                            direction="exposes",
+                            edge_type="EXPOSES",
+                            label=f"SCHEMA {title}",
+                            description=str(doc.get("description") or f"JSON Schema en {rel}")[:240],
+                            protocol="json_schema",
+                            path=title,
+                            language="json_schema",
+                            source_file=rel,
+                            json_schema=doc,
+                            meta={"source": "json_schema"},
+                        )
+                    )
+            elif path.suffix.lower() in (".yaml", ".yml", ".json") and any(
+                k in name_l for k in ("openapi", "swagger", "asyncapi")
+            ):
+                doc = _load_structured(path)
+                if not doc:
+                    continue
+                if "openapi" in doc or "swagger" in doc:
+                    out.extend(extract_openapi_artifacts(doc, direction="exposes", source_file=rel))
+                elif "asyncapi" in doc:
+                    out.extend(extract_asyncapi_artifacts(doc, source_file=rel))
+        return out
+
+
+class ManifestExtractor(BaseExtractor):
+    """Extrae paquetes expuestos y dependencias internas consumidas desde manifiestos políglotas."""
+
+    name = "manifest"
+
+    def extract(self, repo_path: Path) -> list[BoundaryArtifact]:
+        root = Path(repo_path)
+        if not root.is_dir():
+            return []
+        out: list[BoundaryArtifact] = []
+        for path in root.rglob("*"):
+            if should_skip_path(path) or not path.is_file():
+                continue
+            name_l = path.name.lower()
+            rel = path.relative_to(root).as_posix()
+            if name_l == "pubspec.yaml":
+                out.extend(self._from_pubspec(path, rel))
+            elif name_l == "package.json":
+                out.extend(self._from_package_json(path, rel))
+            elif name_l == "pom.xml":
+                out.extend(self._from_pom_xml(path, rel))
+            elif name_l == "pyproject.toml":
+                out.extend(self._from_pyproject(path, rel))
+        return out
+
+    def _from_pubspec(self, path: Path, rel: str) -> list[BoundaryArtifact]:
+        doc = _load_structured(path)
+        if not doc:
+            return []
+        out: list[BoundaryArtifact] = []
+        pkg_name = str(doc.get("name") or "").strip()
+        version = str(doc.get("version") or "").strip()
+        if pkg_name:
+            out.append(
+                BoundaryArtifact(
+                    artifact_kind="package",
+                    node_kind="package",
+                    direction="exposes",
+                    edge_type="EXPOSES",
+                    label=f"dart:{pkg_name}",
+                    description=str(doc.get("description") or f"Paquete Dart/Flutter ({rel})")[:240],
+                    protocol="dart",
+                    package_ecosystem="dart",
+                    package_name=pkg_name,
+                    version=version,
+                    language="dart",
+                    source_file=rel,
+                    meta={"source": "pubspec.yaml"},
+                )
+            )
+        deps = doc.get("dependencies") or {}
+        if isinstance(deps, dict):
+            for dep_name, dep_val in deps.items():
+                # Solo paquetes internos/compartidos (path, git o hosted privado) para no contaminar con SDKs públicos.
+                if isinstance(dep_val, dict) and any(k in dep_val for k in ("path", "git", "hosted")):
+                    out.append(
+                        BoundaryArtifact(
+                            artifact_kind="package",
+                            node_kind="package",
+                            direction="consumes",
+                            edge_type="CONSUMES",
+                            label=f"dart:{dep_name}",
+                            description=f"Dependencia interna Dart en {rel}",
+                            protocol="dart",
+                            package_ecosystem="dart",
+                            package_name=str(dep_name),
+                            language="dart",
+                            source_file=rel,
+                            meta={"source": "pubspec.yaml", "spec": dep_val},
+                        )
+                    )
+        return out
+
+    def _from_package_json(self, path: Path, rel: str) -> list[BoundaryArtifact]:
+        doc = _load_structured(path)
+        if not doc:
+            return []
+        out: list[BoundaryArtifact] = []
+        pkg_name = str(doc.get("name") or "").strip()
+        version = str(doc.get("version") or "").strip()
+        if pkg_name and (pkg_name.startswith("@") or not doc.get("private", False)):
+            out.append(
+                BoundaryArtifact(
+                    artifact_kind="package",
+                    node_kind="package",
+                    direction="exposes",
+                    edge_type="EXPOSES",
+                    label=f"npm:{pkg_name}",
+                    description=str(doc.get("description") or f"Paquete NPM ({rel})")[:240],
+                    protocol="npm",
+                    package_ecosystem="npm",
+                    package_name=pkg_name,
+                    version=version,
+                    language="typescript",
+                    source_file=rel,
+                    meta={"source": "package.json"},
+                )
+            )
+        deps = doc.get("dependencies") or {}
+        if isinstance(deps, dict):
+            for dep_name, dep_ver in deps.items():
+                ver_s = str(dep_ver or "")
+                if ver_s.startswith(("file:", "workspace:", "link:", "git+")):
+                    out.append(
+                        BoundaryArtifact(
+                            artifact_kind="package",
+                            node_kind="package",
+                            direction="consumes",
+                            edge_type="CONSUMES",
+                            label=f"npm:{dep_name}",
+                            description=f"Dependencia local/workspace NPM en {rel}",
+                            protocol="npm",
+                            package_ecosystem="npm",
+                            package_name=str(dep_name),
+                            version=ver_s,
+                            language="typescript",
+                            source_file=rel,
+                            meta={"source": "package.json"},
+                        )
+                    )
+        return out
+
+    def _from_pom_xml(self, path: Path, rel: str) -> list[BoundaryArtifact]:
+        try:
+            tree = ET.parse(path)
+            root = tree.getroot()
+        except Exception:  # noqa: BLE001
+            return []
+        ns = ""
+        if root.tag.startswith("{"):
+            ns = root.tag.split("}")[0] + "}"
+        gid = (root.findtext(f"{ns}groupId") or root.findtext(f"{ns}parent/{ns}groupId") or "").strip()
+        aid = (root.findtext(f"{ns}artifactId") or "").strip()
+        ver = (root.findtext(f"{ns}version") or "").strip()
+        out: list[BoundaryArtifact] = []
+        if gid and aid:
+            out.append(
+                BoundaryArtifact(
+                    artifact_kind="package",
+                    node_kind="package",
+                    direction="exposes",
+                    edge_type="EXPOSES",
+                    label=f"maven:{gid}:{aid}",
+                    description=f"Artefacto Maven ({rel})",
+                    protocol="maven",
+                    package_ecosystem="maven",
+                    package_name=f"{gid}:{aid}",
+                    version=ver,
+                    language="java",
+                    source_file=rel,
+                    meta={"source": "pom.xml"},
+                )
+            )
+        return out
+
+    def _from_pyproject(self, path: Path, rel: str) -> list[BoundaryArtifact]:
+        try:
+            import tomllib
+
+            doc = tomllib.loads(path.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:  # noqa: BLE001
+            return []
+        proj = doc.get("project") or {}
+        if not isinstance(proj, dict) or not proj.get("name"):
+            return []
+        name = str(proj["name"]).strip()
+        return [
+            BoundaryArtifact(
+                artifact_kind="package",
+                node_kind="package",
+                direction="exposes",
+                edge_type="EXPOSES",
+                label=f"pypi:{name}",
+                description=str(proj.get("description") or f"Paquete Python ({rel})")[:240],
+                protocol="pypi",
+                package_ecosystem="pypi",
+                package_name=name,
+                version=str(proj.get("version") or ""),
+                language="python",
+                source_file=rel,
+                meta={"source": "pyproject.toml"},
+            )
+        ]

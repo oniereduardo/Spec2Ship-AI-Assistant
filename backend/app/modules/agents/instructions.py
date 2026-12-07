@@ -1,0 +1,155 @@
+"""Indicaciones del orquestador en el archivo global de instrucciones de cada agente.
+
+- claude-hook      → ~/.claude/CLAUDE.md
+- antigravity-hook → ~/.gemini/GEMINI.md
+- opencode-plugin  → ~/.config/opencode/AGENTS.md
+
+Se añade un bloque delimitado por marcas (una por agente) y el resto del archivo no se toca. Antes de modificar un
+archivo existente se guarda una copia «<archivo>.orch-bak». Si el archivo ya apunta al orquestador sin las marcas
+(indicaciones escritas a mano), se informa como «manual» y no se instala nada salvo que se pida expresamente.
+"""
+import os
+import platform
+import re
+import shutil
+from pathlib import Path
+
+from app.core import settings
+from app.core.config import ORCH_ROOT
+from app.modules.agents import profiles as agent_profiles
+FILES = {
+    "claude-hook": "~/.claude/CLAUDE.md",
+    "antigravity-hook": "~/.gemini/GEMINI.md",
+    "opencode-plugin": "~/.config/opencode/AGENTS.md",
+}
+
+
+def target(delivery: str) -> Path | None:
+    prof = agent_profiles.get_profile(delivery)
+    rel = (prof or {}).get("instructions_file") or FILES.get(delivery)
+    return Path(os.path.expanduser(rel)) if rel else None
+
+
+def _start(agent: str) -> str:
+    return f'<!-- ai-orchestrator:start agent="{agent}" -->'
+
+
+def _end(agent: str) -> str:
+    return f'<!-- ai-orchestrator:end agent="{agent}" -->'
+
+
+def _block_re(agent: str) -> re.Pattern:
+    return re.compile(r"\n*" + re.escape(_start(agent)) + r".*?" + re.escape(_end(agent)) + r"\n*", re.S)
+
+
+def slug(agent: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", agent.lower()).strip("-")
+
+
+def _short(p: Path) -> str:
+    """Ruta con ~ en lugar de la carpeta personal (más legible para el agente y para el usuario)."""
+    home = str(Path.home())
+    s = str(p)
+    return "~" + s[len(home):] if s == home or s.startswith(home + os.sep) else s
+
+
+def block(agent: str, lang: str | None = None) -> str:
+    root = _short(ORCH_ROOT)
+    is_win = platform.system() == "Windows"
+    rules = f"{root}/core-rules/{slug(agent)}.md"
+    orch_projects = "orch projects" if is_win else f"{root}/bin/orch projects"
+    orch = f"orch" if is_win else f'ORCH_AGENT="{agent}" {root}/bin/orch'
+    start_cmd = f"{root}\\start.ps1" if is_win else f"{root}/start.sh --api"
+    lang = lang or settings.load().get("language", "es")
+    if lang == "en":
+        body = f"""## Spec2Ship AI Assistant
+
+You are **{agent}**. In the projects registered in the orchestrator (`{orch_projects}`):
+
+1. Read `{root}/ORCHESTRATOR.md` and follow `{root}/core-rules/00-orchestrator-protocol.md` plus the mandatory global standards (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
+2. Your role rules: `{rules}` (plus `{root}/projects/<id>/rules/` if it exists).
+3. Skills: `{root}/skills/`. Code map: `{root}/projects/<id>/context/PROJECT_MAP.md`.
+4. Report every task, plan, status change, test result and handoff with `{orch} …`.
+   If the orchestrator does not answer: `{start_cmd}`.
+5. Documents the user asks for (reports, plans, specs…): save them as `.md` with
+   `{orch} artifact save -t "Title" -f file.md --type <type>`.
+
+Outside those projects, this block does not apply."""
+    else:
+        body = f"""## Spec2Ship AI Assistant
+
+Eres **{agent}**. En los proyectos registrados en el orquestador (`{orch_projects}`):
+
+1. Lee `{root}/ORCHESTRATOR.md` y sigue `{root}/core-rules/00-orchestrator-protocol.md` junto con los estándares globales obligatorios (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
+2. Tus reglas de rol: `{rules}` (más `{root}/projects/<id>/rules/` si existe).
+3. Skills: `{root}/skills/`. Mapa del código: `{root}/projects/<id>/context/PROJECT_MAP.md`.
+4. Reporta cada tarea, plan, cambio de estado, resultado de test y relevo con `{orch} …`.
+   Si el orquestador no responde: `{start_cmd}`.
+5. Documentos que pida el usuario (informes, planes, specs…): guárdalos como `.md` con
+   `{orch} artifact save -t "Título" -f archivo.md --type <tipo>`.
+
+Fuera de esos proyectos, este bloque no aplica."""
+    return f"{_start(agent)}\n{body}\n{_end(agent)}\n"
+
+
+def _manual(text: str, agent: str) -> bool:
+    """El archivo ya apunta al orquestador sin nuestras marcas (indicaciones escritas a mano)."""
+    rest = _block_re(agent).sub("\n", text)
+    rest = re.sub(r"<!-- ai-orchestrator:start.*?<!-- ai-orchestrator:end[^>]*-->", "", rest, flags=re.S)
+    needles = ("ORCHESTRATOR.md", "core-rules/00-orchestrator-protocol", str(ORCH_ROOT), _short(ORCH_ROOT) + "/")
+    return any(n in rest for n in needles)
+
+
+def status(delivery: str, agent: str) -> str:
+    """installed | manual | missing | unsupported"""
+    p = target(delivery)
+    if not p:
+        return "unsupported"
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError:
+        return "missing"
+    if _start(agent) in text:
+        return "installed"
+    return "manual" if _manual(text, agent) else "missing"
+
+
+def _render(old: str | None, agent: str, install: bool) -> str | None:
+    text = _block_re(agent).sub("\n\n", old or "").strip("\n")
+    if install:
+        text = (text + "\n\n" if text else "") + block(agent)
+    elif not text:
+        return None
+    else:
+        text += "\n"
+    return text
+
+
+def plan(delivery: str, agent: str, install: bool = True) -> dict:
+    p = target(delivery)
+    if not p:
+        raise ValueError(f"El tipo de entrega «{delivery}» no tiene archivo de instrucciones conocido; añádelas a mano")
+    old = p.read_text(encoding="utf-8") if p.exists() else None
+    new = _render(old, agent, install)
+    return {"file": str(p), "exists": old is not None, "changes": new != old, "action": "install" if install else "uninstall",
+            "status": status(delivery, agent), "old_content": old, "content": new,
+            "backup": str(p.with_name(p.name + ".orch-bak")) if old is not None else None}
+
+
+def apply(delivery: str, agent: str, install: bool = True, force: bool = False) -> dict:
+    out = plan(delivery, agent, install)
+    if install and out["status"] == "manual" and not force:
+        raise PermissionError("Este archivo ya tiene indicaciones del orquestador escritas a mano; no se añade otra copia")
+    p = Path(out["file"])
+    if out["changes"]:
+        if p.exists():
+            shutil.copy2(p, p.with_name(p.name + ".orch-bak"))
+        if out["content"] is None:
+            p.unlink()
+        else:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(out["content"], encoding="utf-8")
+    out.pop("content", None)
+    out.pop("old_content", None)
+    out["status"] = status(delivery, agent)
+    return out

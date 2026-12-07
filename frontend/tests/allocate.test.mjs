@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allocate } from '../src/lib/allocate.js'
+import { allocate } from '../src/shared/utils/allocate.js'
 
 const sum = (a) => a.reduce((x, y) => x + y, 0)
 

@@ -64,8 +64,14 @@ def root() -> Path:
 def app_client():
     from fastapi.testclient import TestClient
 
-    from app import settings
+    from app.core import settings
+    from app.db import Base, get_engine, is_postgresql
     from app.main import app
+
+    if is_postgresql():
+        eng = get_engine()
+        Base.metadata.drop_all(bind=eng)
+        Base.metadata.create_all(bind=eng)
 
     with TestClient(app, base_url="http://127.0.0.1:8000") as c:
         token = settings.load()["token"]
@@ -88,7 +94,7 @@ def client(app_client):
 @pytest.fixture()
 def panel(client, monkeypatch):
     """Cabeceras de un navegador emparejado con el panel (cookie de sesión); el código se captura sin diálogo."""
-    from app.services import panel_session as ps
+    from app.core import panel_session as ps
     seen = {}
     monkeypatch.setattr(ps, "_deliver", lambda code: seen.update(code=code) or "dialog")
     monkeypatch.setattr(ps, "_last_start", 0.0)

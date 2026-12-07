@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildMonthlyDraftPrompt, monthLabelFromArtifact } from '../src/lib/monthlyPrompt.js'
+import { buildMonthlyDraftPrompt, monthLabelFromArtifact } from '../src/features/artifacts/utils/monthlyPrompt.js'
 
 test('extrae mes y año del nombre o etiquetas del artefacto', () => {
   assert.equal(monthLabelFromArtifact({ name: 'reporte-mensual-2026-11.md', tags: [] }), 'Noviembre 2026')
