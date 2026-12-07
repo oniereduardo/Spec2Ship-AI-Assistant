@@ -542,7 +542,14 @@ describe('English UI coverage across all views and components', () => {
     ['Docs', () => React.createElement(mods.docs.default, { project: 'demo', projects: PROJECTS, arg: 'ORCHESTRATOR.md', go: noop, setCrumb: noop })],
     ['Artifacts', () => React.createElement(mods.artifacts.default, { project: 'all', projects: PROJECTS, byId: BY_ID, arg: 'demo/report.md', go: noop, setCrumb: noop })],
     ['Skills', () => React.createElement(mods.skills.default, { arg: 'code-review', go: noop, setCrumb: noop })],
-    ['Mcps', () => React.createElement(mods.mcps.default, { projects: PROJECTS, arg: '', setCrumb: noop })],
+    ['Mcps', () => React.createElement(mods.mcps.default, { projects: PROJECTS, configuredAgents: AGENTS_LIST, arg: '', setCrumb: noop })],
+    ['Mcps (expanded HTTP MCP)', () => React.createElement(mods.mcps.default, { projects: PROJECTS, configuredAgents: AGENTS_LIST, arg: 'spec2ship-memory-graph', setCrumb: noop }), buildMockData({
+      '/api/mcps': {
+        servers: [
+          { id: 'spec2ship-memory-graph', name: 'Spec2Ship Memory Graph', type: 'http', url: 'http://127.0.0.1:8000/api/mcp', clients: ['Claude Code'], status: 'ok', status_detail: 'ready', description: 'Neural memory graph MCP' },
+        ],
+      },
+    })],
     ['Mcps (empty)', () => React.createElement(mods.mcps.default, { projects: PROJECTS, arg: '', setCrumb: noop }), buildMockData({ '/api/mcps': { servers: [] } })],
     ['Network (graph + inspector)', () => React.createElement(mods.network.default, { project: 'all', projects: PROJECTS, byId: BY_ID, arg: 'uc:demo:login', go: noop, setCrumb: noop })],
     ['Actions', () => React.createElement(mods.actions.default, { projects: PROJECTS, project: 'demo', go: noop, setCrumb: noop })],

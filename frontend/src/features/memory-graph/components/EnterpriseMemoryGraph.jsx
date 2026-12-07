@@ -14,6 +14,7 @@ import {
   nodeKindLabel,
   nodeKindOf,
 } from '@/features/memory-graph/utils/kinds'
+import { resolveActiveTrafficLinkIds } from '@/features/memory-graph/utils/activeTraffic'
 
 const LINK_PARTICLE_COLORS = {
   EXPOSES: '#2FB67C',
@@ -147,7 +148,7 @@ export function EnterpriseMemoryGraph({
   const topoPath = project && project !== 'all'
     ? `/api/memory-graph/topology?project_id=${encodeURIComponent(project)}`
     : '/api/memory-graph/topology'
-  const { data: topo, reload } = useData(topoPath, ['graph', 'settings'])
+  const { data: topo, reload } = useData(topoPath, ['graph.synced', 'graph.updated', 'graph.node', 'graph.edge', 'settings'])
 
   const [ForceGraph2D, setForceGraph2D] = useState(null)
   const d3Ref = useRef(null)
@@ -242,39 +243,19 @@ export function EnterpriseMemoryGraph({
     }
   }, [initialSelected])
 
-  // Escucha llamadas reales de agentes al orquestador vía SSE para iluminar únicamente
-  // las conexiones implicadas en tiempo real (sin animación perpetua en reposo).
+  // Escucha únicamente `graph.activity` para iluminar las conexiones concretas usadas
+  // por un agente en tiempo real (nunca todas las aristas del proyecto ni eventos bulk).
   useEffect(() => {
-    const ACTIVE_PREFIXES = ['task.', 'log.', 'test.', 'message.', 'artifact.', 'graph.', 'doc.', 'action.']
     const unsub = subscribe((msg) => {
-      if (!msg?.event) return
-      const ev = msg.event
-      if (!ACTIVE_PREFIXES.some((p) => ev.startsWith(p))) return
-      const payload = msg.payload || {}
-      const syncedIds = ev === 'graph.synced' && payload && typeof payload === 'object' ? Object.keys(payload) : []
-      const pid = payload.project_id || payload.project || (payload.node_id?.startsWith?.('project:') ? payload.node_id.slice(8) : null)
-      const targetNodes = new Set()
-      if (payload.node_id) targetNodes.add(payload.node_id)
-      if (Array.isArray(payload.node_ids)) payload.node_ids.forEach((id) => targetNodes.add(id))
-      if (pid) targetNodes.add(`project:${pid}`)
-      syncedIds.forEach((id) => targetNodes.add(`project:${id}`))
-      const targetKey = payload.canonical_key
-
-      const links = topo?.links ?? []
+      const hitIds = resolveActiveTrafficLinkIds(msg, topo?.links ?? [])
+      if (!hitIds.length) return
       const start = performance.now()
-      const end = start + 4200
-      const hasSpecificNodes = Array.isArray(payload.node_ids) && payload.node_ids.length > 0
-      links.forEach((lk) => {
-        const s = linkEndId(lk.source)
-        const t = linkEndId(lk.target)
-        const hitSpecific = hasSpecificNodes && ((targetNodes.has(s) && (targetNodes.has(t) || !pid)) || (targetNodes.has(t) && (targetNodes.has(s) || !pid)))
-        const hitNode = !hasSpecificNodes && (targetNodes.has(s) || targetNodes.has(t))
-        const hitProj = !hasSpecificNodes && pid && (s.startsWith(`${pid}:`) || t.startsWith(`${pid}:`))
-        const hitKey = targetKey && (s.includes(targetKey) || t.includes(targetKey))
-        if (hitSpecific || hitNode || hitProj || hitKey) {
-          activeTrafficRef.current.set(lk.id, { start, end })
-        }
-      })
+      const end = start + 3600
+      const map = activeTrafficRef.current
+      for (const [id, b] of map.entries()) {
+        if (b.end <= start) map.delete(id)
+      }
+      hitIds.forEach((id) => map.set(id, { start, end }))
     })
     return unsub
   }, [subscribe, topo?.links])

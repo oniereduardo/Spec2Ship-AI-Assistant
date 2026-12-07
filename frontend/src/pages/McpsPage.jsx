@@ -15,6 +15,10 @@ import ImportAgentMcpsModal from "@/features/integrations/components/ImportAgent
 import InfoNote from "@/shared/components/InfoNote";
 import { OpenApiForm, OpenApiPanel, sourceOf } from "@/features/integrations/components/OpenApi";
 import ModuleTemplates from "@/features/rules-skills/components/ModuleTemplates";
+import {
+  isInstalledInAgent,
+  normalizeAgentNames,
+} from "@/features/integrations/utils/mcpAgents";
 
 const GRID = "140px minmax(260px, 1fr) 110px 116px";
 const isScript = (s) => s.type === "external-script";
@@ -72,12 +76,11 @@ export default function Mcps({
   const [form, setForm] = useState(null);
   const [importOpen, setImportOpen] = useState(false);
   const [installingKey, setInstallingKey] = useState("");
+  const agentNames = normalizeAgentNames(configuredAgents);
   const toggleInstallAgent = async (s, agentName) => {
     const key = `${s.id}:${agentName}`;
     setInstallingKey(key);
-    const already = (s.clients ?? []).some(
-      (c) => c.toLowerCase() === agentName.toLowerCase(),
-    );
+    const already = isInstalledInAgent(s.clients, agentName);
     try {
       if (already) {
         await api.del(
@@ -629,7 +632,7 @@ export default function Mcps({
                           </button>
                         </div>
                         {(s.type === "http" || s.type === "sse" || s.type === "stdio") &&
-                          configuredAgents.length > 0 && (
+                          agentNames.length > 0 && (
                             <div
                               style={{
                                 display: "flex",
@@ -651,9 +654,10 @@ export default function Mcps({
                               >
                                 {L("Instalar en agentes:", "Install in agents:")}
                               </span>
-                              {configuredAgents.map((agName) => {
-                                const installed = (s.clients ?? []).some(
-                                  (c) => c.toLowerCase() === agName.toLowerCase(),
+                              {agentNames.map((agName) => {
+                                const installed = isInstalledInAgent(
+                                  s.clients,
+                                  agName,
                                 );
                                 const busy =
                                   installingKey === `${s.id}:${agName}`;
