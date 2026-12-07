@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved. Commercial Enterprise License required.
 """Federación Enterprise: Gate Apache AGE + pgvector y consultas acotadas."""
 from .extensions_gate import (
     BoundedGraphQuery,

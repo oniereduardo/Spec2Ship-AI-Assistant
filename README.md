@@ -1,112 +1,197 @@
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/spec2ship-logo-dark.svg"><img alt="Spec2Ship AI Assistant" src="docs/brand/spec2ship-logo-light.svg" width="295"></picture></h1>
 
-> [Read in English](README.en.md) · [Guía de inicio (ES)](docs/getting-started.es.md) · [Getting Started (EN)](docs/getting-started.en.md) · [Changelog](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) · [Licencia (GPLv3)](LICENSE)
+> [Read in English](README.en.md) · [Guía Enterprise y Licenciamiento](docs/ENTERPRISE.md) · [Guía de inicio (ES)](docs/getting-started.es.md) · [Getting Started (EN)](docs/getting-started.en.md) · [Changelog](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) · [Licencia Community](LICENSE) · [Licencia Comercial](LICENSE-COMMERCIAL.md)
 
-Orquestador local para trabajar con varios agentes de IA (Claude Code, Antigravity, OpenCode u otros) sobre tus proyectos:
-tareas, relevos, mensajes, reglas, habilidades, conectores y un panel web. Sin login: solo escucha en `127.0.0.1`. Las
-escrituras llevan `X-Orchestrator-Client` y el token Bearer de `config.json` (el panel y `orch` lo gestionan solos).
+**Spec2Ship AI Assistant** es un **Plano de Control Arquitectónico y Orquestador Multi-Agente de IA** diseñado para coordinar agentes de desarrollo (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot o agentes propios) sobre uno o varios repositorios interconectados.
 
-## Instalación
-Requisitos: git, Python 3.11 o superior y Node.js 18 o superior.
+Resuelve la fragmentación entre agentes mediante:
+- **Grafo de Memoria Relacional Cross-Project (PostgreSQL 16 + SQLAlchemy 2 + Alembic):** conecta proyectos, módulos, reglas operativas, habilidades y contratos API bajo identidades canónicas (`canonical_key`) y relaciones tipadas (`EXPOSES`, `CONSUMES`, `IMPLEMENTS`, `GOVERNED_BY`, `DEPENDS_ON`).
+- **Interoperabilidad políglota y API Managers / Swaggers:** ingesta AST con Tree-sitter y especificaciones OpenAPI/Swagger/WSO2 (con autenticación multi-IdP en el llavero del sistema), detección de *breaking changes* y generación de tareas por endpoints pendientes.
+- **Protocolo *Memory-First* vía MCP local (`/api/mcp`):** servidor MCP (HTTP JSON-RPC 2.0 y stdio) con 9 herramientas para consultar contexto priorizado (`ContextBuilder` de 1 a 3 saltos con reglas obligatorias garantizadas), búsqueda híbrida RRF, inspección de contratos y pruebas en vivo de endpoints.
+- **Ciclo de vida completo de ingeniería:** tablero Kanban/Gantt, aprobación de planes, estándares de QA, chat y relevos entre agentes, artefactos exportables (PDF/DOCX/MD), metodologías configurables (`spec_driven`, `scrum`, `kanban`, `enterprise_hybrid`) y panel web en tiempo real (SSE) con visualización de Red Neuronal 2D (`react-force-graph-2d` + `d3-force`).
+
+---
+
+## Ediciones: Community Edition vs. Enterprise Edition
+
+Spec2Ship separa estrictamente el núcleo individual (**Community**) de la frontera empresarial (**Enterprise**) controlada por `ORCH_EDITION` (`community` por defecto | `enterprise`).
+
+| Capacidad | Community Edition (Gratuita · Uso Individual) | Enterprise Edition (Comercial · Equipos y Empresas) |
+| :--- | :--- | :--- |
+| **Licencia** | [PolyForm Noncommercial 1.0.0](LICENSE) (uso estrictamente no comercial) | [Licencia Comercial](LICENSE-COMMERCIAL.md) ([`backend/app/enterprise/LICENSE`](backend/app/enterprise/LICENSE)) |
+| **Modelo de ejecución** | Local-first en `127.0.0.1` sin login (`workspace_id='default'`, `user_id='default'`) | Despliegue centralizado (Docker / Kubernetes en VPC o Cloud) `[Roadmap / Enterprise]` |
+| **Base de datos** | PostgreSQL 16 local (con rollback SQLite vía `ORCH_USE_SQLITE=1`) | PostgreSQL 16 centralizado con políticas de retención y exportación/importación multi-tenant (cimientos en `backend/app/enterprise/analytics/`) |
+| **Aislamiento multi-workspace** | Un workspace local (`default`) con múltiples repositorios vinculados en tu equipo | Aislamiento por `workspace_id`, contexto autenticado (`EnterpriseWorkspaceContextProvider`) y Row-Level Security (RLS) `[Roadmap / Enterprise]` |
+| **Roles y RBAC** | Catálogo de 7 roles (`architect`, `pm`, `backend_dev`, `frontend_dev`, `mobile_dev`, `qa_engineer`, `devops`) para contexto por rol y miembros de proyecto | RBAC aplicado en middleware sobre todos los endpoints `[Roadmap / Enterprise]` |
+| **Autenticación y SSO** | Sin login; escrituras protegidas por `LocalOnlyMiddleware`, `X-Orchestrator-Client`, token Bearer local y emparejamiento de navegador | Cimientos OIDC/SAML y sesiones JWT HS256 (`/api/enterprise/auth/*`); verificación JWKS externa contra IdP corporativo `[Roadmap / Enterprise]` |
+| **Grafo de Memoria y UI** | Panel web React 18 + Vite 6 con Red Neuronal 2D (`react-force-graph-2d` + `d3-force`), vista radial SVG, `ContextBuilder` y búsqueda híbrida RRF portable | Gate de evaluación para extensiones nativas (`/api/enterprise/federation/extensions-gate`); backend nativo Apache AGE y `pgvector` HNSW `[Roadmap / Enterprise]` |
+| **Servidor MCP** | Servidor MCP local (`/api/mcp`, 9 herramientas, instalación directa en Antigravity, Claude Code y OpenCode) | Servidor MCP federado remoto sobre TLS/mTLS con autenticación por usuario `[Roadmap / Enterprise]` |
+| **Sincronización de contratos** | Watcher local de Git `HEAD`, ingesta AST/OpenAPI bajo demanda e integrador de API Managers / Swaggers | Webhooks automáticos de Git push/PR para ingesta remota AST/OpenAPI `[Roadmap / Enterprise]` |
+| **Auditoría y soporte** | Registro local de actividad, logs por tarea y reportes QA | Audit Logs inmutables en UI `[Roadmap / Enterprise]` y SLA / soporte prioritario |
+
+> Consulta [docs/ENTERPRISE.md](docs/ENTERPRISE.md) para el detalle técnico de arquitectura centralizada, seguridad, roles y qué cimientos existen hoy frente a la hoja de ruta `[Roadmap / Enterprise]`.
+
+---
+
+## Guía de Instalación Rápida (Community Edition — Local)
+
+### Prerrequisitos verificados
+- **Sistema operativo:** **macOS** o **Linux** (soporte principal).
+  - **Windows / WSL2:** en pruebas mediante `install.ps1`, `start.ps1` y PostgreSQL 16 nativo o en WSL2; consulta [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md).
+- **Git**, **Python 3.11 o superior** (con módulo `venv`) y **Node.js 18 o superior** (`npm`).
+- **PostgreSQL 16** en ejecución en `localhost:5432` (recomendado; si no está disponible o si defines `ORCH_USE_SQLITE=1`, el backend usa SQLite local en `$ORCH_ROOT/projects/orchestrator.db`).
+
+### Opción A — Instalador automático (macOS y Linux)
 
 ```bash
-# macOS y Linux
 curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
 ```
-```powershell
-# Windows (PowerShell) — en pruebas
-irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
-```
 
-El instalador deja el programa en `~/.ai-orchestrator/app` y tus datos (configuración, base de datos, reglas, habilidades,
-artefactos) en `~/.ai-orchestrator`. Añade `orch` al PATH, arranca el backend y abre el panel en http://127.0.0.1:8000,
-donde un asistente te guía para registrar proyectos y agentes. Opciones: `ORCH_ROOT=<carpeta>`, `--branch <rama>`,
-`--no-start`, `--no-path`.
+El instalador separa el código (`$ORCH_ROOT/app`, por defecto `~/.ai-orchestrator/app`) de tus datos (`$ORCH_ROOT`: configuración, reglas, habilidades, artefactos y respaldos), compila el panel web, añade `$ORCH_ROOT/bin` al `PATH`, arranca el backend en `http://127.0.0.1:8000` y abre el asistente de primer uso.
 
-## Uso diario
+Opciones admitidas por `install.sh`:
+- Variables de entorno: `ORCH_ROOT=<carpeta>`, `ORCH_REPO=<url-git>`, `ORCH_PORT=<puerto>` (por defecto `8000`).
+- Argumentos CLI: `--branch <rama>` (por defecto `main`), `--no-start`, `--no-path`.
+
+### Opción B — Clonado manual, PostgreSQL 16 y migraciones Alembic
+
 ```bash
-~/.ai-orchestrator/start.sh --api   # arranca el backend (sirve también el panel en :8000)
-~/.ai-orchestrator/stop.sh
-orch open [carpeta] [--view tasks]  # arranca si hace falta y abre el panel
-orch status                          # tareas activas
-orch version                         # versión instalada y la del backend
-orch update                          # descarga la última versión, reinstala dependencias y reinicia
-orch-test                            # pruebas automáticas (backend + frontend) sobre una copia temporal
+# 1. Clonar el repositorio
+git clone https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git
+cd Spec2Ship-AI-Assistant
+
+# 2. Preparar el entorno Python y compilar el panel web
+python3 -m venv backend/.venv
+backend/.venv/bin/pip install --upgrade pip
+backend/.venv/bin/pip install -r backend/requirements.txt
+(cd frontend && npm ci --no-audit --no-fund && npm run build)
+
+# 3. Crear la base de datos en PostgreSQL 16 y aplicar migraciones Alembic
+psql -d postgres -c "CREATE DATABASE spec2ship;"
+(cd backend && ORCH_DATABASE_URL="postgresql+psycopg://localhost:5432/spec2ship" .venv/bin/alembic upgrade head)
+
+# 4. Arrancar el backend (detecta automáticamente PostgreSQL 16 si existe la BD «spec2ship»)
+./start.sh
+# Modo desarrollo con Vite HMR en http://127.0.0.1:5173:
+# ./start.sh --dev
 ```
 
-Reglas para agentes: `ORCHESTRATOR.md` y `core-rules/00-orchestrator-protocol.md` en la carpeta de datos.
+> **Variables de entorno reales del backend:** `ORCH_ROOT` (carpeta de datos, por defecto `~/.ai-orchestrator`), `ORCH_PORT` (puerto HTTP, por defecto `8000`), `ORCH_DATABASE_URL` (URL SQLAlchemy 2, p. ej. `postgresql+psycopg://localhost:5432/spec2ship`), `ORCH_USE_SQLITE=1` (fuerza SQLite local), `ORCH_EDITION` (`community` por defecto | `enterprise`), `ORCH_SECRETS=file` (respaldo en `config.json` con permisos `0600` si no hay llavero del SO) y `ORCH_JWT_SECRET` (clave HS256 solo en modo Enterprise).
 
-### Indicaciones para los agentes
-Desde Ajustes › Sistema (o al añadir un agente) el orquestador puede añadir un bloque en el archivo global de
-instrucciones de cada agente (`~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` o `~/.config/opencode/AGENTS.md`) que le dice
-dónde están las reglas y cómo informar. Se muestra antes una vista previa, se pide permiso, se guarda una copia
-`.orch-bak` y el resto del archivo no se toca. Si el archivo ya tiene indicaciones escritas a mano, no se duplican.
+### Operación diaria y verificación
 
-### Arranque automático
-Opcional y desactivado por defecto (Ajustes › Sistema o último paso del asistente). Crea un LaunchAgent en macOS
-(`~/Library/LaunchAgents/com.ai-orchestrator.backend.plist`), un servicio de usuario de systemd en Linux o un acceso en la
-carpeta Inicio en Windows. Surte efecto en el siguiente inicio de sesión.
+```bash
+./start.sh                 # arranca el backend (:8000, sirve también el panel compilado)
+./start.sh --dev           # arranca backend (:8000) + frontend dev Vite (:5173)
+./stop.sh                  # detiene backend y frontend dev
+./stop.sh --api            # detiene solo el backend (:8000) sin cerrar Vite (:5173)
+./bin/orch-test            # ejecuta pytest (PG16 aislado + ORCH_ROOT temporal) y node --test
+./bin/orch-test backend    # solo pruebas backend
+./bin/orch-test frontend   # solo pruebas frontend + i18n EN + límite de bundle < 500 KB
+```
 
-## API
-| Grupo | Endpoints |
-| :--- | :--- |
-| Proyectos | `GET/POST /api/projects` · `GET/PATCH/DELETE /api/projects/{id}` |
-| Tareas | `GET/POST /api/tasks` · `GET /api/tasks/next-code?project_id=` · `GET/PATCH/DELETE /api/tasks/{id}` · `GET /api/tasks/by-code/{project}/{code}` · `POST /api/tasks/{id}/review` · `POST /api/tasks/{id}/subtasks` · `POST /api/tasks/{id}/plan` · `GET/POST /api/tasks/{id}/logs` · `POST /api/tasks/{id}/tests` |
-| Actividad | `GET /api/logs` · `GET /api/stats` · `GET /api/events` (SSE) |
-| Docs | `GET /api/docs` · `GET/PUT/DELETE /api/docs/file?path=` |
-| Skills | `GET /api/skills` · `GET /api/skills/detail?id=` |
-| MCPs | `GET/POST /api/mcps` · `GET/PATCH/PUT/DELETE /api/mcps/{id}` · `POST /api/mcps/{id}/run` (copia previa en `mcps.json.bak`; los scripts externos no cambian de comando desde el panel) |
-| Mensajes | `POST /api/messages` · `GET /api/messages?agent=` · `GET /api/inbox?agent=` · `POST /api/inbox/read` · `GET/PATCH /api/agents` |
-| Repositorio | `GET /api/repo/{proyecto}` (git local) · `POST /api/repo/{proyecto}/fetch` · `GET /api/repo/{proyecto}/gitlab` · `GET /api/repo/{proyecto}/github` · `GET /api/repo/{proyecto}/hosting` (elige GitLab o GitHub según el remoto) |
-| Búsqueda | `GET /api/search?q=&project_id=` (tareas, planes, mensajes, guías, habilidades y artefactos; sin tildes ni mayúsculas) |
-| Basecamp | `GET /api/basecamp/status` · `PATCH /api/basecamp/config` · `POST /api/basecamp/draft` · `POST /api/basecamp/run` (publicar exige `confirm: true`) |
-| Acciones | `GET /api/actions` · `GET /api/actions/workflow-status` · `POST /api/actions/{claim,handoff,project-map,monthly-report,notify,selftest}` |
-| Ajustes | `GET/PATCH /api/settings` · `POST /api/settings/token` |
-| Onboarding | `POST /api/onboarding/scan` · `POST /api/onboarding/register` · `GET /api/onboarding/rule-packs` · `POST /api/onboarding/rule-packs/apply` (paquetes neutro, Flutter, web y Python; nunca sobrescribe) |
-| Agentes | `GET/POST /api/agents/config` · `PUT/DELETE /api/agents/config/{nombre}` · `GET/POST /api/agents/config/{nombre}/hook` (vista previa · instalar o retirar la entrega automática, con copia `.orch-bak`) · `GET/POST /api/agents/config/{nombre}/instructions` (indicaciones del orquestador en el archivo global del agente) |
-| Contrato OpenAPI | `POST /api/openapi` · `GET/PUT /api/openapi/{id}` · `POST /api/openapi/{id}/preview` · `POST /api/openapi/{id}/apply` (crea tareas; credenciales en el llavero) |
-| Plantillas de módulo | `GET /api/templates` · `GET /api/templates/{id}/targets?project_id=` · `POST /api/templates/{id}/preview` · `POST /api/templates/{id}/generate` (nunca sobrescribe; plantillas en `~/.ai-orchestrator/templates`) |
-| Acciones propias y de repo | `GET/POST /api/custom-actions` (`?project_id=&source=all\|local\|repo`) · `GET /api/custom-actions/presets?project_id=` · `POST /api/custom-actions/import` · `PUT/DELETE /api/custom-actions/{id}` · `POST /api/custom-actions/{id}/export-to-repo` · `POST /api/custom-actions/{id}/run` (ejecutable sin shell, parámetros `{param:nombre}`, `subdir`, `env`/`secret:`, acciones versionadas en `.spec2ship/actions.json` sin acceso a `secret:` y con huella de lo revisado; las externas y las de repositorio solo se confirman desde un navegador emparejado —`orch action run` no puede—; CLI `orch action list\|run`) |
-| Emparejar el panel | `GET /api/panel/session` · `POST /api/panel/pair/start` (código de 6 dígitos en un diálogo del sistema o en la terminal) · `POST /api/panel/pair/complete` (cookie HttpOnly de 30 días) · `DELETE /api/panel/session` · `POST /api/panel/sessions/revoke` |
-| Integraciones | `GET /api/integrations` · `POST /api/integrations` (otra conexión de GitLab/GitHub) · `PUT/DELETE /api/integrations/{id}` · `POST /api/integrations/{id}/test` (Jira: próximamente; claves en el llavero). Conexión de cada proyecto: `PATCH /api/projects/{id}` con `repo_connection` (`''` = automática) |
-| Sistema | `GET /api/system` (versión, avisos, credenciales, PDF, git, Node, entrega automática e indicaciones de cada agente) · `GET/POST /api/system/autostart` (arranque al iniciar sesión; exige `confirm: true`) |
-| Ejemplos | `POST/DELETE /api/actions/seed-examples` |
-| Artefactos | `GET/POST /api/artifacts` · `GET/PUT/DELETE /api/artifacts/{proyecto}/{nombre}` · `POST …/export` (pdf · docx · md → ~/Downloads) |
-| Grafo | `GET /api/graph?project_id=` · `POST /api/graph/sync` · `POST /api/graph/nodes` · `PATCH/DELETE /api/graph/nodes/{id}` · `POST /api/graph/edges` · `DELETE /api/graph/edges/{id}` |
+Desde cualquier proyecto registrado (con `$ORCH_ROOT/bin` en el `PATH`):
 
-## Contenido inicial
-Al arrancar por primera vez, el backend crea en la carpeta de datos lo que falte a partir de `defaults/`: el protocolo y las
-notas de cada herramienta (`core-rules/`), 11 habilidades (`skills/`), `ORCHESTRATOR.md` y un registro MCP vacío. Nunca
-sobrescribe nada que ya exista. Las habilidades de terceros incluidas se distribuyen con licencia MIT: ver
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+```bash
+orch open [carpeta] [--view tasks]   # arranca si hace falta y abre el panel
+orch status                          # tareas activas y último relevo
+orch graph sync                      # sincroniza código, reglas y skills al Grafo de Memoria
+orch map                             # regenera PROJECT_MAP.md del proyecto
+orch mcp list                        # lista servidores MCP y agentes conectados
+orch update                          # actualiza código, dependencias y reinicia
+```
 
-## Mensajes a los agentes
-Los tres agentes reciben automáticamente los mensajes del panel en proyectos registrados (máx. 2 s, en silencio si no hay nada):
-- **Claude Code:** hooks `SessionStart` y `UserPromptSubmit` en `~/.claude/settings.json` (`orch inbox --hook`).
-- **Antigravity:** hooks `SessionStart` y `PreInvocation` en `~/.gemini/config/hooks.json` (`orch inbox --hook=antigravity`).
-- **OpenCode:** plugin `~/.config/opencode/plugins/orch-inbox.js` con el hook `experimental.chat.system.transform` (`orch inbox --hook=plain`).
+---
 
-## Pruebas
-`bin/orch-test` (o Acciones › selftest) ejecuta `backend/tests` con pytest sobre un `ORCH_ROOT` temporal con dos repos git
-de juguete —nunca toca la base de datos, `config.json`, el registro MCP ni los artefactos reales— y `frontend/tests` con
-`node --test`. Dependencias de desarrollo: `backend/requirements-dev.txt`.
+## Arquitectura Modular y Estructura de Carpetas
 
-## Secretos
-Los tokens de integraciones se guardan en el almacén del sistema (llavero de macOS, Secret Service en Linux,
-Administrador de credenciales en Windows) mediante `keyring`. Si no hay almacén, o con `ORCH_SECRETS=file`, van a
-`config.json` (600). Al arrancar se migran los que hubiera en `config.json`.
+Spec2Ship impone una **frontera unidireccional estricta** entre el núcleo Community y las extensiones Enterprise: ningún módulo en `backend/app/modules/` ni en `frontend/src/features/` puede importar desde `enterprise/`.
 
-## Red de casos de uso: analizadores
-Cada proyecto tiene un analizador (`projects.analyzer`): `auto` (el de mayor prioridad que encaje con sus archivos),
-`manual` (sin análisis) o el id de uno concreto. Incluidos: Flutter, JS/TS, Python (en código) y 17 presets declarativos en
-`backend/app/analyzers/*.json`: **Spring Boot** (Java/Kotlin: paquetes bajo `@SpringBootApplication`, etiquetas controller,
-service, repository, entity, config, security… y número de endpoints), Android, Laravel, Rails, Django, .NET, Go, Rust,
-Elixir, Scala, Java/Kotlin genérico, Swift, PHP, Ruby, monorepos JS, Dart y C/C++.
+```text
+Spec2Ship-AI-Assistant/
+├── LICENSE                         # PolyForm Noncommercial 1.0.0 (Community Edition)
+├── LICENSE-COMMERCIAL.md           # Términos de Licencia Comercial (Enterprise Edition)
+├── THIRD_PARTY_NOTICES.md          # Licencias de componentes y skills de terceros
+├── install.sh / install.ps1        # Instaladores (macOS/Linux y Windows)
+├── start.sh / stop.sh              # Arranque y parada de servicios (y equivalentes .ps1)
+├── bin/
+│   ├── orch                        # Cliente CLI para agentes (Python stdlib)
+│   ├── orch-test                   # Suite aislada (PG16 temporal + pytest + node --test)
+│   ├── orch-open / orch-update     # Lanzador del panel y actualizador
+│   └── _env.sh                     # Resolución de ORCH_ROOT y ORCH_PORT
+├── docs/
+│   ├── ENTERPRISE.md               # Arquitectura empresarial, seguridad, roles y licenciamiento
+│   ├── getting-started.{es,en}.md  # Guías de inicio paso a paso
+│   └── windows-postgresql-wsl2.md  # Guía PostgreSQL 16 en Windows / WSL2
+├── defaults/                       # Reglas, skills iniciales, plantillas y registro MCP base
+├── backend/
+│   ├── alembic.ini                 # Configuración Alembic (PostgreSQL 16 por defecto)
+│   ├── requirements.txt            # FastAPI, SQLAlchemy 2, Alembic, psycopg, Tree-sitter, keyring
+│   ├── tests/                      # Pruebas unitarias e integración (pytest)
+│   └── app/
+│       ├── main.py                 # Factory FastAPI; monta enterprise solo si ORCH_EDITION=enterprise
+│       ├── core/                   # config, settings, edition, context, security, secrets, events
+│       ├── db/                     # SQLAlchemy 2 (models, session, schema, migration, migrations/)
+│       ├── shared/                 # defaults, schemas DTO/Pydantic, errors_i18n
+│       ├── modules/                # ── Núcleo Community Edition (10 dominios) ──
+│       │   ├── actions/            # Acciones nativas, propias y versionadas (.spec2ship/actions.json)
+│       │   ├── agents/             # Perfiles de agentes, hooks automáticos, instrucciones y chat
+│       │   ├── artifacts/          # Documentos, planes, specs y exportación PDF/DOCX/MD
+│       │   ├── dashboard/          # Métricas, estadísticas y búsqueda global
+│       │   ├── integrations/       # MCPs, API Managers/Swaggers, OpenAPI, GitLab/GitHub/Jira/Basecamp
+│       │   ├── memory_graph/       # Grafo cross-project, Tree-sitter, ContextBuilder, RRF y MCP (/api/mcp)
+│       │   ├── projects/           # Proyectos, miembros/roles, onboarding, analizadores y PROJECT_MAP
+│       │   ├── rules/              # Guías, reglas obligatorias, skills y plantillas de módulo
+│       │   ├── system/             # Salud, ajustes, notificaciones, emparejamiento, backups y autostart
+│       │   └── tasks/              # Tareas, subtareas, planes, QA estándar y papelera
+│       └── enterprise/             # ── Frontera Comercial (excluida de Community) ──
+│           ├── LICENSE             # Licencia propietaria Enterprise
+│           ├── auth/               # SSO/OIDC config, JWT HS256 y EnterpriseWorkspaceContextProvider
+│           ├── licensing/          # Estado de edición y esqueleto de licenciamiento (/api/enterprise/status)
+│           ├── federation/         # Gate de evaluación AGE/pgvector y consultas acotadas de solo lectura
+│           └── analytics/          # Retención por workspace y exportación/importación multi-tenant sin secretos
+└── frontend/
+    ├── tests/                      # node --test + cobertura i18n EN + límite de bundle < 500 KB
+    └── src/
+        ├── app/                    # Shell principal (App.jsx) y estilos globales
+        ├── core/                   # api, edition (<EnterpriseOnly>), i18n (ES/EN), live (SSE), settings
+        ├── features/               # ── Vistas y componentes Community por dominio ──
+        │   ├── memory-graph/       # EnterpriseMemoryGraph (react-force-graph-2d + d3-force) y ContextPreviewModal
+        │   └── ...                 # actions, agents, artifacts, dashboard, integrations, kanban, projects, rules-skills, settings, task-chat
+        ├── pages/                  # Rutas con carga diferida (React.lazy)
+        ├── shared/                 # Componentes base, modales, notificaciones y utilidades
+        └── enterprise/             # ── Frontera Comercial Frontend (oculta en Community) ──
+```
 
-Para añadir un lenguaje sin programar, crea `~/.ai-orchestrator/analyzers/<id>.json` (o usa Ajustes › Analizadores, que
-permite probarlo contra un proyecto antes de guardar). Un archivo con el mismo id que un preset lo sustituye. Formato
-documentado en `backend/app/services/analyzers.py`. API: `GET/POST /api/analyzers` · `GET/PUT/DELETE /api/analyzers/{id}` ·
-`POST /api/analyzers/test`.
+```text
+Regla de dependencia estricta:
+backend/app/enterprise/  ──▶  backend/app/modules/  ──▶  backend/app/core/  ──▶  backend/app/db/
+         ▲
+         ✖  PROHIBIDO: ningún módulo Community puede importar código Enterprise
+```
 
-## Licencia
-Distribuido bajo licencia **GNU General Public License v3.0 (GPLv3)**. Consulta [LICENSE](LICENSE) y los avisos de terceros en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+---
+
+## Seguridad y Gestión de Secretos
+
+- **Aislamiento en Community:** `LocalOnlyMiddleware` restringe el tráfico a `localhost`/`127.0.0.1`/`[::1]` y exige `X-Orchestrator-Client` más token Bearer (o cookie `HttpOnly` de navegador emparejado) en toda escritura.
+- **Secretos fuera de la base de datos:** Los tokens de integraciones y credenciales de API Managers se guardan en el almacén del sistema operativo (Keychain en macOS, Secret Service en Linux, Administrador de Credenciales en Windows) vía `keyring`, o como respaldo en `$ORCH_ROOT/config.json` con permisos `0600` (`ORCH_SECRETS=file`). Nunca se almacenan secretos en PostgreSQL ni se incluyen en exportaciones.
+
+---
+
+## Licenciamiento Dual
+
+Este repositorio **ya no se distribuye bajo licencia open-source permisiva/copyleft anterior (MIT / GPLv3)** y opera bajo un esquema de **Licenciamiento Dual**:
+
+1. **Community Edition — Gratuita para uso individual y no comercial:**
+   Licenciada bajo **[PolyForm Noncommercial License 1.0.0](LICENSE)**. Permite usar, estudiar, modificar y distribuir el núcleo Community (`backend/app/modules/`, `frontend/src/features/`, `bin/`, `defaults/`) estrictamente para fines personales y no comerciales (o entidades no comerciales permitidas por PolyForm 1.0.0).
+2. **Enterprise Edition — Licencia Comercial para empresas, equipos y uso comercial:**
+   Todo uso corporativo, comercial o multi-usuario, el despliegue centralizado en servidores/VPC y cualquier uso de `ORCH_EDITION=enterprise` o de los paquetes [`backend/app/enterprise/`](backend/app/enterprise/LICENSE) y `frontend/src/enterprise/` requieren una **Licencia Comercial Vigente** conforme a **[LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)**.
+3. **Avisos de terceros:**
+   Las habilidades y librerías de terceros incluidas mantienen sus licencias originales; consulta [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+### Solicitar una Licencia Enterprise
+
+Para licencias comerciales, evaluaciones de equipo o acuerdos a medida:
+- Consulta la guía técnica en [docs/ENTERPRISE.md](docs/ENTERPRISE.md) y los términos en [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).
+- Abre una consulta con la etiqueta `licensing` en el repositorio oficial ([Spec2Ship-AI-Assistant](https://github.com/oniereduardo/Spec2Ship-AI-Assistant)) o contacta directamente al titular de los derechos de autor indicado en [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).

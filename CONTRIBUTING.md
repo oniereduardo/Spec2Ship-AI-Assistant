@@ -1,6 +1,6 @@
 # Contribuir a Spec2Ship AI Assistant / Contributing to Spec2Ship AI Assistant
 
-¡Gracias por tu interés en contribuir! Este proyecto se distribuye bajo licencia **GNU GPLv3** ([LICENSE](LICENSE)). / Thanks for your interest in contributing! This project is licensed under **GNU GPLv3** ([LICENSE](LICENSE)).
+¡Gracias por tu interés en contribuir! Este proyecto opera bajo **Licenciamiento Dual**: **PolyForm Noncommercial 1.0.0** para la Community Edition ([LICENSE](LICENSE)) y **Licencia Comercial** para uso corporativo y paquetes Enterprise ([LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)). / Thanks for your interest in contributing! This project uses **Dual Licensing**: **PolyForm Noncommercial 1.0.0** for Community Edition ([LICENSE](LICENSE)) and a **Commercial License** for corporate use and Enterprise packages ([LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)).
 
 ---
 
@@ -8,8 +8,8 @@
 
 El repositorio separa estrictamente el **código del producto** (`APP_ROOT`) de los **datos del usuario** (`ORCH_ROOT`, por defecto `~/.ai-orchestrator`):
 
-- `backend/` — API local en FastAPI + SQLite (`backend/app/`) y pruebas (`backend/tests/`).
-- `frontend/` — Panel web Mission Control en React + Vite (`frontend/src/`) y pruebas (`frontend/tests/`).
+- `backend/` — API modular en FastAPI + SQLAlchemy 2 / PostgreSQL 16 + Alembic (`backend/app/modules/` núcleo Community, `backend/app/enterprise/` frontera comercial, `backend/app/db/`) y pruebas (`backend/tests/`).
+- `frontend/` — Panel web Mission Control en React 18 + Vite 6 (`frontend/src/features/` Community, `frontend/src/enterprise/` frontera comercial) y pruebas (`frontend/tests/`).
 - `bin/` — Cliente CLI `orch` (solo librería estándar de Python) y scripts auxiliares (`orch-open`, `orch-test`, `orch-update`).
 - `defaults/` — Contenido inicial neutro copiado en instalaciones nuevas (nunca sobrescribe archivos existentes).
 - `docs/` — Guías de usuario en español e inglés.

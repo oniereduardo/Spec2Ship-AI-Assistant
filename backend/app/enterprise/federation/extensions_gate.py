@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved. Commercial Enterprise License required.
 """Gate de evaluación Apache AGE + pgvector y motor de consultas acotadas (S2S-082)."""
 from __future__ import annotations
 
@@ -129,9 +130,11 @@ def evaluate_extensions_gate(workspace_id: str | None = None) -> dict[str, Any]:
     # Benchmark real sobre los datos actuales del workspace
     t0 = time.perf_counter()
     with repository.session() as conn:
-        n_nodes = conn.execute("SELECT COUNT(*) FROM graph_nodes WHERE workspace_id=?", (ws,)).fetchone()[0]
-        n_edges = conn.execute("SELECT COUNT(*) FROM graph_edges WHERE workspace_id=?", (ws,)).fetchone()[0]
+        node_row = conn.execute("SELECT COUNT(*) FROM graph_nodes WHERE workspace_id=?", (ws,)).fetchone()
+        edge_row = conn.execute("SELECT COUNT(*) FROM graph_edges WHERE workspace_id=?", (ws,)).fetchone()
         sample_proj = conn.execute("SELECT id FROM projects LIMIT 1").fetchone()
+        n_nodes = int(node_row[0]) if node_row else 0
+        n_edges = int(edge_row[0]) if edge_row else 0
     count_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
     t1 = time.perf_counter()
@@ -163,8 +166,8 @@ def evaluate_extensions_gate(workspace_id: str | None = None) -> dict[str, Any]:
         "thresholds_for_adoption": {
             "pgvector_node_threshold": 10000,
             "age_depth_threshold": 4,
-            "current_nodes": int(n_nodes),
-            "current_edges": int(n_edges),
+            "current_nodes": n_nodes,
+            "current_edges": n_edges,
         },
     }
 
@@ -172,8 +175,8 @@ def evaluate_extensions_gate(workspace_id: str | None = None) -> dict[str, Any]:
         "workspace_id": ws,
         **pg_info,
         "benchmarks": {
-            "nodes": int(n_nodes),
-            "edges": int(n_edges),
+            "nodes": n_nodes,
+            "edges": n_edges,
             "count_ms": count_ms,
             "traversal_2hop_ms": traversal_2hop_ms,
             "hybrid_search_ms": hybrid_ms,

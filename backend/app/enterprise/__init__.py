@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved. Commercial Enterprise License required.
 """Punto de entrada condicional para la edición Enterprise de Spec2Ship.
 
 Solo se importa y ejecuta desde `app.main` cuando `ORCH_EDITION="enterprise"`.

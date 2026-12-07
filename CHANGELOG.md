@@ -6,6 +6,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Añadido
+- **Esquema de Licenciamiento Dual y guía empresarial (`S2S-094`):**
+  - Reemplazada la licencia anterior en `LICENSE` por **PolyForm Noncommercial License 1.0.0** (aplicable exclusivamente a la **Community Edition** de uso individual no comercial).
+  - Creados `LICENSE-COMMERCIAL.md` y `backend/app/enterprise/LICENSE` junto con cabeceras de derechos reservados en `backend/app/enterprise/` y `frontend/src/enterprise/` para regular el uso corporativo, multi-usuario y comercial (**Enterprise Edition**).
+  - Creada la guía dedicada `docs/ENTERPRISE.md` detallando despliegue centralizado, modelo de seguridad, roles, metodologías y separación explícita entre cimientos actuales y `[Roadmap / Enterprise]`.
+- **Migración a PostgreSQL 16 con SQLAlchemy 2 y Alembic:**
+  - Esquema relacional unificado con migraciones Alembic (`backend/app/db/migrations/versions/0001_initial_enterprise_schema.py`), autodetección de PostgreSQL 16 en `start.sh` / `start.ps1`, bases de datos aisladas en `bin/orch-test`, soporte de migración desde SQLite (`app.db.migration`) y guía para Windows/WSL2 (`docs/windows-postgresql-wsl2.md`).
+- **Grafo de Memoria Relacional Cross-Project e Identidad Canónica (`canonical_key`):**
+  - Resolución canónica cross-project con aristas tipadas (`EXPOSES`, `CONSUMES`, `IMPLEMENTS`, `GOVERNED_BY`, `DEPENDS_ON`), extractores políglotas Tree-sitter + OpenAPI/Swagger, watcher local de Git `HEAD`, búsqueda híbrida RRF y sincronización de reglas y habilidades al grafo con protocolo *Memory-First*.
+  - Visualización de Red Neuronal 2D en `EnterpriseMemoryGraph` (`react-force-graph-2d` + `d3-force`) con anillos concéntricos, curvas Bézier, pulsos selectivos en vivo ante eventos SSE `graph.activity`, panel de impacto y modal `ContextBuilder` con recálculo en segundo plano (`S2S-089`–`S2S-092`).
+- **`ContextBuilder` relacional y Servidor MCP local (`/api/mcp`):**
+  - Construcción de contexto priorizado por profundidad (1–3 saltos) y rol con prioridad garantizada para reglas obligatorias (`mandatory_rules`) y contenido Markdown legible vía `read_memory_node` y `orch graph read` (`S2S-088`).
+  - Servidor MCP HTTP/stdio con 9 herramientas (`get_ecosystem_neighbors`, `inspect_contract`, `check_integration_compatibility`, `get_project_context`, `search_memory_graph`, `sync_api_contracts`, `test_api_endpoint`, `plan_missing_api_endpoints`, `read_memory_node`) e instalación automática con cabeceras locales en Antigravity, Claude Code y OpenCode (`S2S-084`–`S2S-086`).
+- **Integrador unificado de API Managers y Swaggers (`S2S-087`):**
+  - Conexiones configurables por proyecto a Swagger/OpenAPI, WSO2 API Manager, API Gateways y archivos locales con autenticación multi-IdP en llavero, enriquecimiento de contratos en el grafo, pruebas en vivo de endpoints y planificación automática de tareas faltantes.
+- **Metodologías y cimientos multi-tenant / por rol (`S2S-078`–`S2S-082`):**
+  - Catálogo de metodologías configurables por proyecto (`spec_driven`, `scrum`, `kanban`, `enterprise_hybrid`).
+  - Cimientos multi-tenant (`workspace_id`, `users`, `project_members`) con 7 roles (`architect`, `pm`, `backend_dev`, `frontend_dev`, `mobile_dev`, `qa_engineer`, `devops`).
+  - Frontera modular `ORCH_EDITION` (`community` por defecto | `enterprise`) con dependencia unidireccional estricta (`backend/app/enterprise/` y `frontend/src/enterprise/`), montaje condicional en `app/main.py`, cimientos de Auth SSO/JWT (`ORCH_JWT_SECRET`), Gate reproducible Apache AGE/`pgvector`, retención por workspace y exportación/importación multi-tenant sin secretos.
 - **Modularización universal de Spec2Ship (S2S-025):**
   - **Diseño de artefactos y Configurar integraciones:** separado «Reporte y Basecamp» en dos secciones independientes de Ajustes —**Diseño de artefactos** (idioma, título, acento de color, tipografía, densidad, cabecera/pie con vista previa A4 en vivo aplicada a la exportación PDF) y **Configurar integraciones** (reglas y parámetros agrupados por conector).
   - **Botón genérico «Publicar» y «Redactar tareas» en Artefactos:** «Publicar en Basecamp» pasa a **Publicar** con selector de integraciones configuradas con capacidad de publicación (deshabilitado si no hay ninguna); «Pedir redacción a Claude Code» pasa a **Redactar tareas** con selector del agente destino.
@@ -43,6 +61,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Indicador líquido con la barra contraída:** al cambiar de pantalla, el botón anterior se vacía como un envase y el nuevo se llena, con la superficie ondulada y burbujas. Respeta «reducir movimiento».
 
 ### Cambiado
+- **Cambio de licencia a Licenciamiento Dual (`S2S-094`):** sustituida la licencia anterior por **PolyForm Noncommercial License 1.0.0** (`LICENSE`, uso individual no comercial en Community Edition) y **Licencia Comercial Enterprise** (`LICENSE-COMMERCIAL.md` y `backend/app/enterprise/LICENSE`).
+- **Persistencia desacoplada con SQLAlchemy 2 y DTOs Pydantic:** reemplazo de acceso directo a `sqlite3` por `backend/app/db/session.py` sobre PostgreSQL 16 (conservando respaldo/rollback SQLite vía `ORCH_USE_SQLITE=1`), migración segura de configuración no secreta (manteniendo secretos fuera de BD en el llavero del sistema o `config.json` con permisos `0600`) y arquitectura modular por dominios (`backend/app/modules/` y `frontend/src/features/`).
 - **Interfaz sin rutas ni jerga técnica y nombres legibles:** eliminados los breadcrumbs de la barra de título (solo queda el título de la pantalla), las rutas de carpetas/archivos en Ajustes, Red de casos de uso, Guías y reglas, Paleta de comandos y el Asistente, las columnas «Comando / endpoint» y «Parámetros» en la tabla de MCPs, y las referencias visibles a archivos internos (`config.json`, `actions.json`, `mcps.json`, `start.sh`). Los nombres de habilidades en Habilidades y Paleta de comandos se muestran en lenguaje legible sin guiones ni guiones bajos (`humanSkillName`).
 - **Tablero:** las tarjetas y la lista muestran siempre el código y el número de la tarea (p. ej. «S2S-020 · #731»).
 - **El repositorio se llama ahora `Spec2Ship-AI-Assistant`** (antes `AI-Orquestor`).

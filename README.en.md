@@ -1,85 +1,74 @@
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/spec2ship-logo-dark.svg"><img alt="Spec2Ship AI Assistant" src="docs/brand/spec2ship-logo-light.svg" width="295"></picture></h1>
 
-> [Leer en español](README.md) · [Getting Started Guide (EN)](docs/getting-started.en.md) · [Guía de inicio (ES)](docs/getting-started.es.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [License (GPLv3)](LICENSE)
+> [Leer en español](README.md) · [Enterprise Architecture & Licensing](docs/ENTERPRISE.md) · [Getting Started (EN)](docs/getting-started.en.md) · [Guía de inicio (ES)](docs/getting-started.es.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Community License](LICENSE) · [Commercial License](LICENSE-COMMERCIAL.md)
 
-Local orchestrator for working with multiple AI coding agents (Claude Code, Antigravity, OpenCode, Cursor, Codex, Gemini CLI, or custom agents) across your projects: tasks, plan approvals, handoffs, messaging, rules, skills, connectors, use-case network, and a Mission Control web dashboard.
+**Spec2Ship AI Assistant** is an **Architectural Control Plane and Multi-Agent AI Orchestrator** built to coordinate coding agents (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot, or custom agents) across interconnected repositories.
 
-No login required: the backend binds strictly to `127.0.0.1`. Write requests require `X-Orchestrator-Client` and the local Bearer token stored in `config.json` (handled automatically by the dashboard and `orch`).
+Key capabilities implemented today:
+- **Cross-Project Relational Memory Graph (PostgreSQL 16 + SQLAlchemy 2 + Alembic):** connects projects, modules, operational rules, skills, and API contracts via canonical identities (`canonical_key`) and typed edges (`EXPOSES`, `CONSUMES`, `IMPLEMENTS`, `GOVERNED_BY`, `DEPENDS_ON`).
+- **Polyglot Ingestion & API Managers / Swaggers:** Tree-sitter AST extractors, OpenAPI/Swagger/WSO2 integration with multi-IdP authentication stored in your OS credential store, breaking-change detection, live endpoint probing, and automatic task planning for missing endpoints.
+- **Memory-First Local MCP Server (`/api/mcp`):** HTTP JSON-RPC 2.0 and stdio MCP server exposing 9 tools (`ContextBuilder` 1–3 hop context with guaranteed mandatory rules, hybrid RRF search, contract inspection, live endpoint testing, and node reading).
+- **Mission Control Dashboard (React 18 + Vite 6 + SSE):** 2D Neural Memory Graph (`react-force-graph-2d` + `d3-force`) with real-time selective agent traffic pulses, radial SVG view, Kanban/Gantt board, plan approval, 5-section QA reports, multi-agent chat/handoffs, and configurable methodologies (`spec_driven`, `scrum`, `kanban`, `enterprise_hybrid`).
 
-## Installation
+---
 
-Requirements: **Git**, **Python 3.11+**, and **Node.js 18+**.
+## Editions: Community Edition vs. Enterprise Edition
+
+Spec2Ship strictly separates the individual **Community Edition** core from the commercial **Enterprise Edition** boundary controlled by `ORCH_EDITION` (`community` default | `enterprise`).
+
+| Capability | Community Edition (Free · Individual / Noncommercial) | Enterprise Edition (Commercial · Teams & Organizations) |
+| :--- | :--- | :--- |
+| **License** | [PolyForm Noncommercial 1.0.0](LICENSE) | [Commercial License](LICENSE-COMMERCIAL.md) ([`backend/app/enterprise/LICENSE`](backend/app/enterprise/LICENSE)) |
+| **Deployment** | Local-first on `127.0.0.1` with no login (`workspace_id='default'`, `user_id='default'`) | Centralized deployment (Docker / Kubernetes in VPC or Cloud) `[Roadmap / Enterprise]` |
+| **Database** | Local PostgreSQL 16 (with SQLite rollback via `ORCH_USE_SQLITE=1`) | Centralized PostgreSQL 16 with per-workspace retention & secret-free multi-tenant export/import (foundations in `backend/app/enterprise/analytics/`) |
+| **Multi-Workspace & RBAC** | Single local workspace (`default`) linking multiple local repositories; 7 role profiles (`architect`, `pm`, `backend_dev`, `frontend_dev`, `mobile_dev`, `qa_engineer`, `devops`) | Multi-workspace isolation (`EnterpriseWorkspaceContextProvider`), PostgreSQL Row-Level Security (RLS) & full RBAC enforcement middleware `[Roadmap / Enterprise]` |
+| **Authentication & SSO** | Local loopback middleware (`LocalOnlyMiddleware`), `X-Orchestrator-Client`, local Bearer token & browser pairing | OIDC/SAML config & local HS256 JWT foundation (`/api/enterprise/auth/*`); external IdP JWKS handshake `[Roadmap / Enterprise]` |
+| **Memory Graph & Extensions** | 2D Neural Graph (`react-force-graph-2d` + `d3-force`), radial SVG view, `ContextBuilder` & portable RRF hybrid search | Extensions evaluation gate (`/api/enterprise/federation/extensions-gate`); native Apache AGE & `pgvector` HNSW `[Roadmap / Enterprise]` |
+| **MCP & Contract Sync** | Local MCP server (`/api/mcp`, 9 tools), local Git `HEAD` watcher & on-demand API Manager/Swagger sync | Authenticated remote TLS/mTLS federated MCP server & Git push/PR webhooks `[Roadmap / Enterprise]` |
+| **Audit & Support** | Local activity logs, task logs & QA reports | Immutable Audit Logs UI `[Roadmap / Enterprise]` & priority SLA support |
+
+See [docs/ENTERPRISE.md](docs/ENTERPRISE.md) for full details on implemented Enterprise foundations vs. `[Roadmap / Enterprise]`.
+
+---
+
+## Quick Installation (Community Edition — Local)
+
+### Prerequisites
+- **macOS** or **Linux** (Windows / WSL2 support via `install.ps1` / `start.ps1` is experimental — see [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md)).
+- **Git**, **Python 3.11+** (with `venv`), **Node.js 18+** (`npm`), and **PostgreSQL 16** on `localhost:5432` (optional SQLite fallback via `ORCH_USE_SQLITE=1`).
+
+### One-line installer (macOS & Linux)
 
 ```bash
-# macOS and Linux
 curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
 ```
 
-```powershell
-# Windows (PowerShell 5.1+)
-irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
-```
+Options: `ORCH_ROOT=<folder>`, `ORCH_REPO=<git-url>`, `ORCH_PORT=<port>` (default `8000`), `--branch <branch>`, `--no-start`, `--no-path`.
 
-The installer places application code in `~/.ai-orchestrator/app` and keeps all user data (`config.json`, SQLite database, rules, skills, artifacts, backups) in `~/.ai-orchestrator`. It adds `orch` to your `PATH`, starts the backend, and opens `http://127.0.0.1:8000` with the first-run onboarding wizard.
-
-Options: `ORCH_ROOT=<folder>`, `ORCH_PORT=<port>`, `--branch <branch>`, `--no-start`, `--no-path`.
-
-## Daily usage
+### Manual setup with PostgreSQL 16 & Alembic
 
 ```bash
-~/.ai-orchestrator/start.sh --api   # starts the backend (serves the dashboard on :8000)
-~/.ai-orchestrator/stop.sh
-orch open [folder] [--view tasks]   # starts if needed and opens the dashboard
-orch status                         # active tasks and unread messages
-orch version                        # installed and running backend version
-orch update                         # pulls updates, installs dependencies, rebuilds, and restarts
-orch-test                           # runs backend + frontend tests on an isolated temp copy
+git clone https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git
+cd Spec2Ship-AI-Assistant
+
+python3 -m venv backend/.venv
+backend/.venv/bin/pip install --upgrade pip
+backend/.venv/bin/pip install -r backend/requirements.txt
+(cd frontend && npm ci --no-audit --no-fund && npm run build)
+
+psql -d postgres -c "CREATE DATABASE spec2ship;"
+(cd backend && ORCH_DATABASE_URL="postgresql+psycopg://localhost:5432/spec2ship" .venv/bin/alembic upgrade head)
+
+./start.sh         # backend + compiled dashboard on http://127.0.0.1:8000
+./bin/orch-test    # full backend (isolated PG16) + frontend + i18n EN test suite
 ```
 
-For a complete walkthrough (first project, agent hooks & instructions, integrations, and plan approval flow), see [docs/getting-started.en.md](docs/getting-started.en.md).
+---
 
-## Automatic message delivery & instructions
+## Dual Licensing
 
-For **Claude Code**, **Antigravity**, and **OpenCode**, the dashboard can install both automatic inbox delivery and global orchestrator instructions (with a diff preview, explicit confirmation, and `.orch-bak` backup):
+Spec2Ship AI Assistant operates under a **Dual Licensing** model (replacing its prior open-source license):
 
-- **Claude Code:** hooks `SessionStart` / `UserPromptSubmit` in `~/.claude/settings.json` + instructions in `~/.claude/CLAUDE.md`.
-- **Antigravity:** hooks `SessionStart` / `PreInvocation` in `~/.gemini/config/hooks.json` + instructions in `~/.gemini/GEMINI.md`.
-- **OpenCode:** plugin `~/.config/opencode/plugins/orch-inbox.js` + instructions in `~/.config/opencode/AGENTS.md`.
-
-## Autostart
-
-Optional and disabled by default (**Settings › System** or last onboarding step). Installs a macOS LaunchAgent (`~/Library/LaunchAgents/com.ai-orchestrator.backend.plist`), a Linux systemd user service, or a Windows Startup entry.
-
-## Starter content
-
-On first start, the backend seeds missing files in your data folder from `defaults/`: protocol and role notes (`core-rules/`), 11 generic skills (`skills/`), 2 module templates (`templates/`: Flutter Clean Architecture and layered Spring Boot), `ORCHESTRATOR.md`, and an empty MCP registry. Existing files are never overwritten. Third-party skills are distributed under the MIT license — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Module templates
-
-From **MCPs › Module templates**, you can scaffold folders and files for a new module with a live preview and without ever overwriting existing files. Built-in templates cover **Flutter Clean Architecture** (`data`/`domain`/`presentation`, barrel `index.dart` files, and GetIt DI) and **layered Spring Boot** (`api`, `aplicacion`, `dominio`, `infraestructura/persistencia`, and service test), auto-detecting package names and monorepo targets. Add your own templates in `~/.ai-orchestrator/templates/<id>/` (`template.json` + `files/`). API: `GET /api/templates` · `GET /api/templates/{id}/targets?project_id=` · `POST /api/templates/{id}/preview` · `POST /api/templates/{id}/generate`.
-
-## Custom & repository actions
-
-From **Actions**, teams can create reusable shell-free commands (`~/.ai-orchestrator/actions/actions.json`) or version them inside any repository in `<repo>/.spec2ship/actions.json`:
-
-- Supports typed runtime parameters (`{param:<name>}` — text, select, boolean flag), project-relative `subdir` (monorepos), optional `env` variables with keychain references (`secret:<key>`), stack presets + automatic `package.json` / `Makefile` script suggestions, and JSON import/export.
-- Repository actions and external actions always require explicit confirmation showing the resolved command before execution.
-- Available from the CLI and agents via `orch action list` and `orch action run <id> [--param k=v ...] [--confirm]`.
-
-## Secrets
-
-Integration tokens (GitLab, GitHub, Basecamp) are stored in your OS credential store (macOS Keychain, Linux Secret Service, or Windows Credential Manager) via `keyring`. If unavailable — or when `ORCH_SECRETS=file` is set — they fall back to `config.json` (`0600`).
-
-## Use-case network & analyzers
-
-Each project uses an analyzer (`auto`, `manual`, or a specific ID). Built-in analyzers cover Flutter, JS/TS, Python (in code) plus 17 declarative JSON presets in `backend/app/analyzers/`: **Spring Boot** (Java/Kotlin), Android, Laravel, Rails, Django, .NET, Go, Rust, Elixir, Scala, generic Java/Kotlin, Swift, PHP, Ruby, JS monorepos, Dart, and C/C++.
-
-Add your own analyzer without coding in `~/.ai-orchestrator/analyzers/<id>.json` or from **Settings › Analyzers** (with live testing against a project before saving).
-
-## Testing & contributing
-
-Run `bin/orch-test` (or **Actions › selftest**) to execute the full backend (`pytest`) and frontend (`node --test`) suites against an isolated temporary `ORCH_ROOT` — your real data is never touched. See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
-
-## License
-
-Licensed under the **GNU General Public License v3.0 (GPLv3)**. See [LICENSE](LICENSE) and third-party notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Community Edition:** Licensed under **[PolyForm Noncommercial License 1.0.0](LICENSE)** for individual, local-first, strictly noncommercial use.
+- **Enterprise Edition:** Any corporate, commercial, organizational, multi-user, or centralized/VPC deployment—and any use of `ORCH_EDITION=enterprise`, [`backend/app/enterprise/`](backend/app/enterprise/LICENSE), or `frontend/src/enterprise/`—requires a valid **Commercial Enterprise License** under **[LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)**.
+- **Third-Party Notices:** See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

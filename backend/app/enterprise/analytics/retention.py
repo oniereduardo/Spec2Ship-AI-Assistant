@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved. Commercial Enterprise License required.
 """Retención avanzada configurable por workspace (S2S-082)."""
 from __future__ import annotations
 

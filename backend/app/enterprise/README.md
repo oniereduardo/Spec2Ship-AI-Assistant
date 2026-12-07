@@ -1,3 +1,5 @@
+> Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved. Commercial Enterprise License required. Ver [`LICENSE`](LICENSE) y [`LICENSE-COMMERCIAL.md`](../../../LICENSE-COMMERCIAL.md).
+
 # Paquete `app/enterprise/` — Frontera de Edición Empresarial
 
 Este paquete contiene las extensiones exclusivas de la edición **Enterprise** de Spec2Ship (multi-workspace, RBAC, SSO, licenciamiento, servidor MCP federado, webhooks y analítica multi-equipo).

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved. Commercial Enterprise License required.
 """Enterprise Analytics: retención avanzada y exportación/importación multi-tenant."""
 from .export_service import WorkspaceImportIn, export_workspace, import_workspace
 from .export_service import router as export_router
