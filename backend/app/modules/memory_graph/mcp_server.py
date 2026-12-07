@@ -163,6 +163,21 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "required": ["project_id"],
         },
     },
+    {
+        "name": "read_memory_node",
+        "description": (
+            "Lee el contenido completo Markdown y metadatos de cualquier regla (business_rule), habilidad (capability) "
+            "o nodo del Grafo Neuronal de Memoria, emitiendo trazabilidad SSE en vivo sobre ese nodo."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "node_id": {"type": "string", "description": "ID o canonical_key del nodo (ej. rule:global:02-commit-standard, cap:skill:postgresql)."},
+                "workspace_id": {"type": "string", "description": "Workspace opcional."},
+            },
+            "required": ["node_id"],
+        },
+    },
 ]
 
 
@@ -643,6 +658,79 @@ def plan_missing_api_endpoints(
     return {"project_id": project_id, "results": results}
 
 
+def read_memory_node(
+    node_id: str,
+    workspace_id: str | None = None,
+) -> dict[str, Any]:
+    """Devuelve el contenido completo Markdown y relaciones de una regla, skill o nodo de memoria."""
+    from pathlib import Path
+    from app.core import config as core_config
+
+    ws = workspace_id or current_workspace_id()
+    norm_key = normalize_canonical_key(node_id)
+    with repository.session() as conn:
+        node = repository.row(
+            conn.execute(
+                "SELECT * FROM graph_nodes WHERE workspace_id=? AND (id=? OR canonical_key=?)",
+                (ws, node_id, norm_key),
+            ).fetchone()
+        )
+        if not node:
+            raise HTTPException(404, f"Nodo '{node_id}' no encontrado en la memoria")
+        edges = repository.rows(
+            conn.execute(
+                "SELECT source, target, type, relation_label FROM graph_edges WHERE workspace_id=? AND (source=? OR target=?)",
+                (ws, node["id"], node["id"]),
+            )
+        )
+
+    meta = node.get("meta") if isinstance(node.get("meta"), dict) else {}
+    rel_path = str(meta.get("path") or "").strip()
+    content = str(meta.get("content") or "")
+    if rel_path:
+        cand = (core_config.ORCH_ROOT / rel_path).resolve()
+        try:
+            cand.relative_to(core_config.ORCH_ROOT.resolve())
+            if cand.is_file():
+                content = cand.read_text(encoding="utf-8", errors="ignore")
+        except (ValueError, OSError):
+            pass
+
+    connected_projects = sorted({
+        _pid_from_node(e["source"]) or _pid_from_node(e["target"]) or ""
+        for e in edges
+        if _pid_from_node(e["source"]) or _pid_from_node(e["target"])
+    })
+    active_ids = [node["id"], *(f"project:{pid}" for pid in connected_projects[:12])]
+    publish(
+        "graph.activity",
+        {
+            "action": "read_memory_node",
+            "project_id": node.get("project_id") or (connected_projects[0] if len(connected_projects) == 1 else ""),
+            "node_id": node["id"],
+            "node_ids": active_ids,
+        },
+    )
+
+    clean_meta = {k: v for k, v in meta.items() if k != "content"}
+    return {
+        "id": node["id"],
+        "canonical_key": node.get("canonical_key") or node["id"],
+        "workspace_id": ws,
+        "node_kind": node.get("node_kind") or node.get("type") or "use_case",
+        "project_id": node.get("project_id"),
+        "label": node.get("label") or node["id"],
+        "description": node.get("description") or "",
+        "tags": node.get("tags") if isinstance(node.get("tags"), list) else [],
+        "mandatory": bool(meta.get("mandatory")),
+        "path": rel_path,
+        "content": content,
+        "connected_projects": connected_projects,
+        "edges": edges[:40],
+        "meta": clean_meta,
+    }
+
+
 def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "get_ecosystem_neighbors":
         return get_ecosystem_neighbors(
@@ -702,6 +790,11 @@ def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             tags=arguments.get("tags"),
             signatures=arguments.get("signatures"),
             sprint=str(arguments.get("sprint", "")),
+        )
+    if name == "read_memory_node":
+        return read_memory_node(
+            node_id=str(arguments["node_id"]),
+            workspace_id=arguments.get("workspace_id"),
         )
     raise ValueError(f"Herramienta MCP desconocida: {name}")
 

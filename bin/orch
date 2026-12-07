@@ -384,6 +384,7 @@ def main():
     x = gs.add_parser("neighbors"); x.add_argument("--depth", type=int, default=2)
     x = gs.add_parser("compatibility")
     x = gs.add_parser("inspect"); x.add_argument("canonical_key"); x.add_argument("--env", default="")
+    x = gs.add_parser("read"); x.add_argument("node_id")
     x = gs.add_parser("node"); x.add_argument("label"); x.add_argument("--id"); x.add_argument("-d", "--description", default="")
     x.add_argument("--status", default="planned"); x.add_argument("--tags", default="")
     x = gs.add_parser("edge"); x.add_argument("source"); x.add_argument("target"); x.add_argument("type")
@@ -629,6 +630,11 @@ def main():
             if J:
                 return out(r)
             print(f"Contexto ({pid} · {r.get('methodology_key')}, ~{r.get('estimated_tokens')} tokens, {len(r.get('items', []))} nodos):")
+            mrules = r.get("mandatory_rules") or []
+            if mrules:
+                print(f"  Reglas obligatorias ({len(mrules)}):")
+                for mr in mrules:
+                    print(f"    * {mr['id']} — {mr['label']} ({mr.get('path') or mr.get('scope')})")
             for it in r.get("items", []):
                 n = it["node"]
                 print(f"  [{n.get('node_kind')}] {n.get('label')} ({n.get('canonical_key') or n.get('id')}) d={it['depth']} score={it['score']}")
@@ -657,6 +663,13 @@ def main():
             q = f"?env={urllib.parse.quote(a.env)}" if a.env else ""
             r = call("GET", f"/api/graph/contracts/{urllib.parse.quote(a.canonical_key, safe=':/')}" + q)
             return out(r)
+        if a.action == "read":
+            r = call("GET", f"/api/graph/node-content/{urllib.parse.quote(a.node_id, safe=':/')}")
+            if J:
+                return out(r)
+            print(f"# {r['label']} ({r['id']})\n")
+            print(r.get("content") or r.get("description") or "")
+            return
         if a.action == "node":
             r = call("POST", "/api/graph/nodes", {"id": a.id, "type": "use_case", "project_id": detect_project(project),
                                                    "label": a.label, "description": a.description, "status": a.status,

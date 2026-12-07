@@ -595,6 +595,21 @@ def _parse_asset_frontmatter(path: Path) -> tuple[dict[str, str], str]:
     return fm, raw[:900]
 
 
+_MAX_ASSET_CONTENT_CHARS = 12000
+
+
+def _read_asset_content(path: Path) -> tuple[str, int, bool]:
+    """Lee el Markdown completo de una regla/skill (hasta _MAX_ASSET_CONTENT_CHARS) para almacenarlo en el grafo."""
+    try:
+        raw = path.read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return "", 0, False
+    total = len(raw)
+    if total > _MAX_ASSET_CONTENT_CHARS:
+        return raw[:_MAX_ASSET_CONTENT_CHARS], total, True
+    return raw, total, False
+
+
 def _infer_asset_targets(
     *,
     slug: str,
@@ -605,9 +620,11 @@ def _infer_asset_targets(
     head_text: str,
     projects: list[dict[str, Any]],
     profiles: dict[str, set[str]],
+    all_projects: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[str], str]:
     """Determina a qué proyectos aplica un activo global: (target_pids, matched_stacks, scope_kind)."""
     all_pids = [p["id"] for p in projects]
+    known_projects = all_projects if all_projects is not None else projects
 
     # 1. Frontmatter explícito
     fm_scope = fm.get("scope", "").lower()
@@ -628,11 +645,11 @@ def _infer_asset_targets(
     if kind == "skill" and slug in _UNIVERSAL_SKILL_SLUGS:
         return all_pids, [], "global"
 
-    # 3. Reglas de rol/arquitectura en core-rules/ que mencionan explícitamente un proyecto concreto
+    # 3. Reglas de rol/arquitectura en core-rules/ que mencionan explícitamente un proyecto concreto del workspace
     if kind == "rule":
         head_l = f"{title}\n{head_text}".lower()
         explicit_pids: list[str] = []
-        for p in projects:
+        for p in known_projects:
             pid = p["id"]
             pname = str(p.get("name") or "").strip().lower()
             candidates = [pid.lower()]
@@ -645,7 +662,9 @@ def _infer_asset_targets(
                     explicit_pids.append(pid)
                     break
         if explicit_pids:
-            return sorted(set(explicit_pids)), [], "project"
+            # Solo devolver aquellos proyectos presentes en la sincronización actual (evita fugas al sincronizar 1 proyecto)
+            allowed = set(all_pids)
+            return sorted(p for p in set(explicit_pids) if p in allowed), [], "project"
 
     # 4. Clasificación por firma de stack en slug + título + descripción
     haystack = f"{slug} {title} {desc}".lower()
@@ -684,6 +703,10 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
         return {"rules": 0, "skills": 0}
 
     profiles = {p["id"]: _project_stack_profile(p) for p in projects}
+    all_known_projects = [
+        {"id": r[0], "name": r[1]}
+        for r in conn.execute("SELECT id, name FROM projects").fetchall()
+    ] or [{"id": p["id"], "name": p.get("name") or p["id"]} for p in projects]
     live_rule_ids: set[str] = set()
     live_skill_ids: set[str] = set()
     live_gov_edges: set[tuple[str, str]] = set()
@@ -732,17 +755,29 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
         live_rule_ids.add(nid)
         title, desc = _md_title_and_desc(rf, rf.stem)
         fm, head_txt = _parse_asset_frontmatter(rf)
+        content_md, content_chars, content_trunc = _read_asset_content(rf)
         rel = rf.relative_to(orch_root).as_posix()
         targets, stacks, scope_kind = _infer_asset_targets(
             slug=slug, title=title, desc=desc, kind="rule", fm=fm, head_text=head_txt,
-            projects=projects, profiles=profiles,
+            projects=projects, profiles=profiles, all_projects=all_known_projects,
         )
+        mandatory = slug == "orchestrator" or slug.startswith(_UNIVERSAL_RULE_PREFIXES)
         rel_lbl = "global rule" if scope_kind == "global" else (f"{scope_kind} rule")
-        tags = sorted(set([scope_kind, "rule", *stacks]))
+        tags = sorted(set([scope_kind, "rule", *(["mandatory"] if mandatory else []), *stacks]))
         _upsert_asset(
             nid, nid, "business_rule", None, title, desc or f"Regla ({rel})",
             tags,
-            {"scope": scope_kind, "kind": "rule", "path": rel, "target_stacks": stacks, "matched_projects": targets},
+            {
+                "scope": scope_kind,
+                "kind": "rule",
+                "path": rel,
+                "mandatory": mandatory,
+                "target_stacks": stacks,
+                "matched_projects": targets,
+                "content": content_md,
+                "content_chars": content_chars,
+                "content_truncated": content_trunc,
+            },
             targets, rel_lbl,
         )
 
@@ -756,18 +791,29 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
             live_skill_ids.add(nid)
             title, desc = _md_title_and_desc(sf, folder)
             fm, head_txt = _parse_asset_frontmatter(sf)
+            content_md, content_chars, content_trunc = _read_asset_content(sf)
             rel = sf.relative_to(orch_root).as_posix()
             targets, stacks, scope_kind = _infer_asset_targets(
                 slug=slug, title=title, desc=desc, kind="skill", fm=fm, head_text=head_txt,
-                projects=projects, profiles=profiles,
+                projects=projects, profiles=profiles, all_projects=all_known_projects,
             )
             rel_lbl = "global skill" if scope_kind == "global" else (f"{scope_kind} skill")
             tags = sorted(set([scope_kind, "skill", *stacks]))
             _upsert_asset(
                 nid, nid, "capability", None, title, desc or f"Skill ({rel})",
                 tags,
-                {"scope": scope_kind, "kind": "skill", "path": rel, "skill_id": f"global:{folder}",
-                 "target_stacks": stacks, "matched_projects": targets},
+                {
+                    "scope": scope_kind,
+                    "kind": "skill",
+                    "path": rel,
+                    "skill_id": f"global:{folder}",
+                    "mandatory": False,
+                    "target_stacks": stacks,
+                    "matched_projects": targets,
+                    "content": content_md,
+                    "content_chars": content_chars,
+                    "content_truncated": content_trunc,
+                },
                 targets, rel_lbl,
             )
 
@@ -780,10 +826,20 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
                 nid = f"rule:{pid}:{slug}"
                 live_rule_ids.add(nid)
                 title, desc = _md_title_and_desc(rf, rf.stem)
+                content_md, content_chars, content_trunc = _read_asset_content(rf)
                 rel = rf.relative_to(orch_root).as_posix()
                 _upsert_asset(
                     nid, nid, "business_rule", pid, title, desc or f"Regla de {pid} ({rel})",
-                    ["project", "rule"], {"scope": "project", "kind": "rule", "path": rel},
+                    ["project", "rule", "mandatory"],
+                    {
+                        "scope": "project",
+                        "kind": "rule",
+                        "path": rel,
+                        "mandatory": True,
+                        "content": content_md,
+                        "content_chars": content_chars,
+                        "content_truncated": content_trunc,
+                    },
                     [pid], "project rule",
                 )
         pskills = projects_dir / pid / "skills"
@@ -794,10 +850,21 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
                 nid = f"cap:skill:{pid}:{slug}"
                 live_skill_ids.add(nid)
                 title, desc = _md_title_and_desc(sf, folder)
+                content_md, content_chars, content_trunc = _read_asset_content(sf)
                 rel = sf.relative_to(orch_root).as_posix()
                 _upsert_asset(
                     nid, nid, "capability", pid, title, desc or f"Skill de {pid} ({rel})",
-                    ["project", "skill"], {"scope": "project", "kind": "skill", "path": rel, "skill_id": f"{pid}:{folder}"},
+                    ["project", "skill"],
+                    {
+                        "scope": "project",
+                        "kind": "skill",
+                        "path": rel,
+                        "skill_id": f"{pid}:{folder}",
+                        "mandatory": False,
+                        "content": content_md,
+                        "content_chars": content_chars,
+                        "content_truncated": content_trunc,
+                    },
                     [pid], "project skill",
                 )
 

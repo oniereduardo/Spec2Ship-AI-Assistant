@@ -302,6 +302,9 @@ def get_topology(
         pid = n.get("project_id") or ""
         pinfo = proj_map.get(pid, {})
         meta = n.get("meta") if isinstance(n.get("meta"), dict) else {}
+        meta_light = {k: v for k, v in meta.items() if k != "content"}
+        if meta.get("content") or meta.get("path"):
+            meta_light["has_content"] = True
         deg = degree.get(n["id"], 0)
         connected_projs = sorted(node_projects.get(n["id"], set()))
         shared = len(connected_projs) >= 2
@@ -321,11 +324,11 @@ def get_topology(
                 "env": n.get("env") or "",
                 "branch": n.get("branch") or "",
                 "description": n.get("description") or "",
-                "meta": meta,
+                "meta": meta_light,
                 "degree": deg,
                 "val": val,
                 "shared": shared,
-                "global_asset": bool(not pid and kind in ("business_rule", "capability")),
+                "global_asset": (not pid and kind in ("business_rule", "capability")),
                 "connected_projects": connected_projs,
                 "breaking_count": len(meta.get("breaking_changes") or []),
             }

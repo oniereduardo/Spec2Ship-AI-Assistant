@@ -107,6 +107,7 @@ def test_polyglot_java_spring_and_flutter_dart_e2e_via_mcp(client, tmp_path: Pat
         "sync_api_contracts",
         "test_api_endpoint",
         "plan_missing_api_endpoints",
+        "read_memory_node",
     }
 
     # 3a. get_ecosystem_neighbors desde Flutter encuentra a Java aguas arriba
@@ -501,6 +502,7 @@ def test_mcp_memory_tools_and_install_to_agents(client, tmp_path, monkeypatch):
         "sync_api_contracts",
         "test_api_endpoint",
         "plan_missing_api_endpoints",
+        "read_memory_node",
     }
 
     ctx_resp = client.post(
@@ -578,3 +580,101 @@ def test_mcp_memory_tools_and_install_to_agents(client, tmp_path, monkeypatch):
     cl_cfg.write_text("{broken-json", encoding="utf-8")
     r_bad = client.post("/api/mcps/spec2ship-memory-graph/install-agent", json={"agent": "Claude Code"})
     assert r_bad.status_code == 400
+
+
+def test_mandatory_rules_content_priority_and_read_memory_node(client, tmp_path):
+    """CA-01..CA-04 (S2S-088): reglas obligatorias persisten contenido completo, nunca son desplazadas por contratos y se leen vía MCP."""
+    from app.core import config as cfg
+
+    rules_dir = cfg.ORCH_ROOT / "core-rules"
+    rules_dir.mkdir(parents=True, exist_ok=True)
+    commit_md = (
+        "# Estándar Global de Commits\n\n"
+        "Formato obligatorio:\n"
+        "`<tipo>(<alcance>): [<TASK-CODE>] <resumen imperativo en minúsculas, máx. 72 caracteres>`\n"
+    )
+    plan_md = "# Estándar Global de Planificación\n\nToda tarea incluye las 5 secciones obligatorias.\n"
+    (rules_dir / "01-task-planning-standard.md").write_text(plan_md, encoding="utf-8")
+    (rules_dir / "02-commit-standard.md").write_text(commit_md, encoding="utf-8")
+    (rules_dir / "other-role.md").write_text(
+        "# Reglas para el proyecto ZetaMobile\nDirectrices exclusivas de **ZetaMobile**.\n",
+        encoding="utf-8",
+    )
+
+    # Proyecto con 35 endpoints REST + otro proyecto llamado ZetaMobile
+    busy_repo = tmp_path / "busy_api"
+    busy_repo.mkdir()
+    routes_code = ["from fastapi import FastAPI", "app = FastAPI()"]
+    for i in range(35):
+        routes_code.append(f"@app.get('/api/v1/resource-{i}')\ndef r_{i}(): return {{'i': {i}}}")
+    (busy_repo / "main.py").write_text("\n".join(routes_code) + "\n", encoding="utf-8")
+
+    zeta_repo = tmp_path / "zeta_mobile"
+    zeta_repo.mkdir()
+    (zeta_repo / "pubspec.yaml").write_text("name: zeta_mobile\n", encoding="utf-8")
+
+    assert client.post("/api/projects", json={"id": "busy-api", "name": "BusyApi", "stack": "Python · FastAPI", "path": str(busy_repo)}).status_code == 201
+    assert client.post("/api/projects", json={"id": "zeta-mobile", "name": "ZetaMobile", "stack": "Flutter", "path": str(zeta_repo)}).status_code == 201
+
+    assert client.post("/api/graph/ingest", json={"project_id": "busy-api", "scan_repo": True}).status_code == 200
+    # Sincronizar SOLO busy-api: no debe vincular other-role.md (de ZetaMobile)
+    assert client.post("/api/graph/sync", json={"project_id": "busy-api"}).status_code == 200
+
+    # CA-01: contenido completo y mandatory persistidos; aislamiento de other-role.md
+    g = client.get("/api/graph").json()
+    by_id = {n["id"]: n for n in g["nodes"]}
+    cnode = by_id["rule:global:02-commit-standard"]
+    assert cnode["meta"]["mandatory"] is True
+    assert "máx. 72 caracteres" in cnode["meta"]["content"]
+    gov_busy = {e["target"] for e in g["edges"] if e["type"] == "GOVERNED_BY" and e["source"] == "project:busy-api"}
+    assert "rule:global:02-commit-standard" in gov_busy
+    assert "rule:global:other-role" not in gov_busy
+
+    # CA-02: get_project_context sin query sobre un proyecto con 35 endpoints SIEMPRE incluye las reglas obligatorias
+    ctx = client.post(
+        "/api/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "tools/call",
+            "params": {"name": "get_project_context", "arguments": {"project_id": "busy-api", "role": "backend_dev", "max_nodes": 16}},
+        },
+    ).json()["result"]["structuredContent"]
+    mr_ids = {r["id"] for r in ctx["mandatory_rules"]}
+    item_ids = {it["node"]["id"] for it in ctx["items"]}
+    assert "rule:global:01-task-planning-standard" in mr_ids
+    assert "rule:global:02-commit-standard" in mr_ids
+    assert "rule:global:02-commit-standard" in item_ids
+    commit_mr = next(r for r in ctx["mandatory_rules"] if r["id"] == "rule:global:02-commit-standard")
+    assert "máx. 72 caracteres" in commit_mr["excerpt"]
+
+    # CA-03: read_memory_node vía MCP devuelve contenido completo Markdown
+    rd = client.post(
+        "/api/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {"name": "read_memory_node", "arguments": {"node_id": "rule:global:02-commit-standard"}},
+        },
+    ).json()["result"]
+    assert rd["isError"] is False
+    sc = rd["structuredContent"]
+    assert sc["mandatory"] is True
+    assert "máx. 72 caracteres" in sc["content"]
+    assert "busy-api" in sc["connected_projects"]
+
+    # CA-04: nodo inexistente devuelve isError=True por MCP y 404 traducido por REST
+    rd_miss = client.post(
+        "/api/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 22,
+            "method": "tools/call",
+            "params": {"name": "read_memory_node", "arguments": {"node_id": "rule:global:no-existe"}},
+        },
+    ).json()["result"]
+    assert rd_miss["isError"] is True
+    rest_miss = client.get("/api/graph/node-content/rule:global:no-existe", headers={"X-Orchestrator-Lang": "en"})
+    assert rest_miss.status_code == 404
+    assert "not found in memory" in rest_miss.json()["detail"].lower()

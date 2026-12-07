@@ -294,6 +294,7 @@ TEMPLATES = [
     ("Indica la URL de token del proveedor de identidad (https://…)", "Specify the identity provider token URL (https://…)"),
     ("Esta integración no tiene URL base configurada para probar endpoints en vivo", "This integration has no base URL configured to test live endpoints"),
     ("El proyecto '{}' no tiene ningún API Manager o Swagger configurado", "Project '{0}' has no API Manager or Swagger configured"),
+    ("Nodo '{}' no encontrado en la memoria", "Node '{0}' not found in memory"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]
