@@ -89,7 +89,7 @@ export function ConfirmProvider({ children }) {
             data-state={state}
             role="alertdialog"
             aria-modal="true"
-            aria-label={L("Confirmar ejecución", "Confirm execution")}
+            aria-label={shown?.eyebrow ?? L("Confirmar ejecución", "Confirm execution")}
             onClick={(e) => e.stopPropagation()}
             style={{
               width: "min(560px, 100%)",
@@ -114,7 +114,7 @@ export function ConfirmProvider({ children }) {
                   textTransform: "uppercase",
                 }}
               >
-                {L("Confirmar ejecución", "Confirm execution")}
+                {shown.eyebrow ?? L("Confirmar ejecución", "Confirm execution")}
               </span>
               <span style={{ fontSize: 15, fontWeight: 600 }}>{shown.title}</span>
               {shown.detail && (
@@ -196,6 +196,7 @@ export function ConfirmProvider({ children }) {
                 {shown.ok ?? L("Ejecutar", "Run")}
               </button>
             </div>
+            {!shown.always && (
             <div
               className="mono"
               style={{
@@ -211,6 +212,7 @@ export function ConfirmProvider({ children }) {
                 "You can disable this confirmation in Settings · Run safety",
               )}
             </div>
+            )}
           </div>
         </div>
       )}

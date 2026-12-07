@@ -524,7 +524,7 @@ function Dependencies({ t, allTasks, onOpenTask }) {
   return (
     <section aria-label={L('Dependencias', 'Dependencies')} style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 18, paddingBottom: 14, borderBottom: '1px solid var(--line)' }}>
       <span style={{ fontSize: 10.5, color: 'var(--muted)', letterSpacing: '.06em', textTransform: 'uppercase' }}>
-        {L('Bloqueada por', 'Blocked by')} <span className="mono">{blockedBy.filter((d) => d.status !== 'done').length}/{blockedBy.length}</span>
+        {t.status === 'done' ? L('Depende de', 'Depends on') : L('Bloqueada por', 'Blocked by')} <span className="mono">{blockedBy.filter((d) => d.status !== 'done').length}/{blockedBy.length}</span>
       </span>
       {blockedBy.map((d) => (
         <div key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 6px', margin: '0 -6px', borderRadius: 6 }}>
