@@ -234,26 +234,34 @@ export function EnterpriseMemoryGraph({
     }
   }, [initialSelected])
 
-  // Escucha eventos SSE en tiempo real para disparar ráfagas de luz en las aristas (sin re-render React).
+  // Escucha llamadas reales de agentes al orquestador vía SSE para iluminar únicamente
+  // las conexiones implicadas en tiempo real (sin animación perpetua en reposo).
   useEffect(() => {
+    const ACTIVE_PREFIXES = ['task.', 'log.', 'test.', 'message.', 'artifact.', 'graph.', 'doc.', 'action.']
     const unsub = subscribe((msg) => {
       if (!msg?.event) return
       const ev = msg.event
-      if (!ev.startsWith('graph.') && !ev.startsWith('task.')) return
+      if (!ACTIVE_PREFIXES.some((p) => ev.startsWith(p))) return
       const payload = msg.payload || {}
-      const targetNode = payload.node_id || (payload.project_id ? `project:${payload.project_id}` : null)
+      const syncedIds = ev === 'graph.synced' && payload && typeof payload === 'object' ? Object.keys(payload) : []
+      const pid = payload.project_id || payload.project || (payload.node_id?.startsWith?.('project:') ? payload.node_id.slice(8) : null)
+      const targetNodes = new Set()
+      if (payload.node_id) targetNodes.add(payload.node_id)
+      if (pid) targetNodes.add(`project:${pid}`)
+      syncedIds.forEach((id) => targetNodes.add(`project:${id}`))
       const targetKey = payload.canonical_key
+
       const links = topo?.links ?? []
-      const exp = performance.now() + 4800
+      const start = performance.now()
+      const end = start + 4200
       links.forEach((lk) => {
         const s = linkEndId(lk.source)
         const t = linkEndId(lk.target)
-        if (
-          (targetNode && (s === targetNode || t === targetNode)) ||
-          (targetKey && (s.includes(targetKey) || t.includes(targetKey))) ||
-          ev === 'graph.synced' || ev === 'graph.updated'
-        ) {
-          activeTrafficRef.current.set(lk.id, exp)
+        const hitNode = targetNodes.has(s) || targetNodes.has(t)
+        const hitProj = pid && (s.startsWith(`${pid}:`) || t.startsWith(`${pid}:`))
+        const hitKey = targetKey && (s.includes(targetKey) || t.includes(targetKey))
+        if (hitNode || hitProj || hitKey) {
+          activeTrafficRef.current.set(lk.id, { start, end })
         }
       })
     })
@@ -749,9 +757,10 @@ export function EnterpriseMemoryGraph({
     const dist = Math.hypot(dx, dy)
     if (dist < 1) return
 
-    const burstExp = activeTrafficRef.current.get(link.id)
-    const isBurst = burstExp ? burstExp > now : false
-    if (burstExp && !isBurst) activeTrafficRef.current.delete(link.id)
+    const burst = activeTrafficRef.current.get(link.id)
+    const isBurst = Boolean(burst && burst.end > now)
+    if (burst && !isBurst) activeTrafficRef.current.delete(link.id)
+    const burstFade = isBurst ? Math.min(1, (burst.end - now) / 850) : 0
 
     const focusSets = getFocusSets(hoverIdRef.current || selectedIdRef.current)
     const isD1 = !focusSets || focusSets.links1.has(link.id)
@@ -761,17 +770,17 @@ export function EnterpriseMemoryGraph({
     const rgb = hexToRgb(baseHex)
 
     const baseAlpha = isBurst
-      ? 0.55
+      ? 0.22 + 0.36 * burstFade
       : !focusSets
-        ? (isEco ? 0.28 : 0.14)
+        ? (isEco ? 0.26 : 0.14)
         : isD1
-          ? 0.45
+          ? 0.48
           : isD2
             ? 0.18
             : 0.04
 
     const scaleDamp = Math.pow(Math.max(0.5, globalScale), 0.35)
-    const baseWidth = (isBurst ? 1.7 : isD1 && focusSets ? 1.3 : isEco ? 1.0 : 0.65) / scaleDamp
+    const baseWidth = (isBurst ? 1.15 + 0.65 * burstFade : isD1 && focusSets ? 1.3 : isEco ? 1.0 : 0.65) / scaleDamp
 
     ctx.save()
     ctx.beginPath()
@@ -781,17 +790,16 @@ export function EnterpriseMemoryGraph({
     ctx.lineWidth = baseWidth
     ctx.stroke()
 
-    // Estela de luz viajando a través de la conexión
-    const shouldAnimate = isBurst || (focusSets ? isD1 : isEco)
-    if (shouldAnimate) {
+    // Estela de luz viajando a través de la conexión SOLO cuando llega actividad real de un agente vía SSE.
+    if (isBurst) {
       const seed = hashSeed(link.id)
-      const speed = isBurst ? 0.0013 : (focusSets && isD1 ? 0.00058 : 0.00036)
-      const tailLen = isBurst ? 0.36 : 0.28
-      const waves = isBurst ? 2 : 1
+      const elapsed = Math.max(0, now - burst.start)
+      const speed = 0.00125
+      const tailLen = 0.36
       ctx.lineCap = 'round'
 
-      for (let w = 0; w < waves; w += 1) {
-        const cycle = (now * speed + seed + w * 0.5) % (1 + tailLen)
+      for (let w = 0; w < 2; w += 1) {
+        const cycle = (elapsed * speed + seed * 0.35 + w * 0.5) % (1 + tailLen)
         const t0 = Math.max(0, cycle - tailLen)
         const t1 = Math.min(1, cycle)
         if (t1 - t0 < 0.015) continue
@@ -803,25 +811,25 @@ export function EnterpriseMemoryGraph({
 
         const glowGrad = ctx.createLinearGradient(sx, sy, ex, ey)
         glowGrad.addColorStop(0, `rgba(${rgb}, 0)`)
-        glowGrad.addColorStop(0.65, `rgba(${rgb}, ${isBurst ? 0.45 : 0.28})`)
-        glowGrad.addColorStop(1, `rgba(255, 255, 255, ${isBurst ? 0.65 : 0.38})`)
+        glowGrad.addColorStop(0.65, `rgba(${rgb}, ${0.46 * burstFade})`)
+        glowGrad.addColorStop(1, `rgba(255, 255, 255, ${0.65 * burstFade})`)
         ctx.beginPath()
         ctx.moveTo(sx, sy)
         ctx.lineTo(ex, ey)
         ctx.strokeStyle = glowGrad
-        ctx.lineWidth = (isBurst ? 5.2 : 3.6) / scaleDamp
+        ctx.lineWidth = 5.2 / scaleDamp
         ctx.stroke()
 
         const coreGrad = ctx.createLinearGradient(sx, sy, ex, ey)
         coreGrad.addColorStop(0, `rgba(${rgb}, 0)`)
-        coreGrad.addColorStop(0.55, `rgba(${rgb}, 0.88)`)
-        coreGrad.addColorStop(0.92, 'rgba(255, 255, 255, 0.96)')
-        coreGrad.addColorStop(1, '#FFFFFF')
+        coreGrad.addColorStop(0.55, `rgba(${rgb}, ${0.9 * burstFade})`)
+        coreGrad.addColorStop(0.92, `rgba(255, 255, 255, ${0.96 * burstFade})`)
+        coreGrad.addColorStop(1, `rgba(255, 255, 255, ${burstFade})`)
         ctx.beginPath()
         ctx.moveTo(sx, sy)
         ctx.lineTo(ex, ey)
         ctx.strokeStyle = coreGrad
-        ctx.lineWidth = (isBurst ? 2.1 : 1.45) / scaleDamp
+        ctx.lineWidth = 2.1 / scaleDamp
         ctx.stroke()
       }
     }

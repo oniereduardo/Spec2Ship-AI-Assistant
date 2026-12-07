@@ -183,7 +183,7 @@ def get_ecosystem_neighbors(
                 }
             _record_shared_contract(shared_contracts_map, cid, nodes, providers_by_contract, consumers_by_contract)
 
-    return {
+    res = {
         "project_id": project_id,
         "workspace_id": ws,
         "depth": depth,
@@ -191,6 +191,8 @@ def get_ecosystem_neighbors(
         "downstream": sorted(downstream.values(), key=lambda x: (x["depth"], x["project_id"])),
         "shared_contracts": sorted(shared_contracts_map.values(), key=lambda x: x["canonical_key"]),
     }
+    publish("graph.activity", {"action": "get_ecosystem_neighbors", "project_id": project_id, "node_id": f"project:{project_id}"})
+    return res
 
 
 def _record_shared_contract(
@@ -389,7 +391,7 @@ def check_integration_compatibility(
         )
 
     overall = "breaking" if breaking_changes else ("warning" if warnings else "compatible")
-    return {
+    res = {
         "project_id": project_id,
         "workspace_id": ws,
         "status": overall,
@@ -398,6 +400,8 @@ def check_integration_compatibility(
         "warnings": warnings,
         "details": details,
     }
+    publish("graph.activity", {"action": "check_integration_compatibility", "project_id": project_id, "node_id": f"project:{project_id}"})
+    return res
 
 
 def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
