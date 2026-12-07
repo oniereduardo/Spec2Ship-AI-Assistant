@@ -473,8 +473,205 @@ def _md_title_and_desc(path: Path, fallback: str) -> tuple[str, str]:
     return title, desc
 
 
+_UNIVERSAL_RULE_PREFIXES = ("00-", "01-", "02-", "03-", "04-", "10-")
+_UNIVERSAL_SKILL_SLUGS = {
+    "code-review",
+    "find-skills",
+    "global-workflow-standards",
+    "grill-me",
+    "task-deduplication-and-bugfix-reopen",
+    "team-handoff",
+}
+_GENERIC_PROJECT_NAMES = {"app", "api", "backend", "frontend", "web", "mobile", "core", "common", "shared", "service", "demo", "test"}
+
+# Reglas de detección de stack para activos en core-rules/ y skills/.
+# Cada entrada: (tokens_en_slug_o_encabezado, stacks_requeridos_en_proyecto)
+_STACK_ASSET_RULES: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
+    (
+        ("flutter", "dart", "bloc", "cubit", "getit", "dio", "pubspec", "pub-package", "fl-chart", "magpie", "clean-architecture-feature"),
+        ("flutter", "dart"),
+    ),
+    (("isar",), ("isar", "flutter")),
+    (("swift", "bluetooth", "ble", "proximity", "nfc"), ("ble", "nfc", "mobile", "flutter")),
+    (("mobile-app", "mobile-security", "biometric", "offline-ledger", "offline-proximity"), ("mobile", "flutter")),
+    (("postgresql", "postgres", "pgvector", "psql"), ("postgresql",)),
+    (("spring", "spring-boot", "maven", "hibernate", "jpa"), ("spring", "java")),
+    (("fastapi", "pydantic", "pytest", "sqlalchemy"), ("python", "fastapi")),
+    (("react", "vite", "tailwind", "nextjs", "vue", "svelte"), ("react", "frontend")),
+    (("motion-", "animation", "feedback-states", "stitch-ui"), ("frontend", "mobile", "flutter")),
+]
+
+
+def _project_stack_profile(project: dict[str, Any]) -> set[str]:
+    """Infiere etiquetas de stack reales del proyecto (metadatos + manifiestos en raíz/subcarpetas)."""
+    tags: set[str] = set()
+    raw = " ".join(str(project.get(k) or "") for k in ("stack", "analyzer", "description")).lower()
+    for token, mapped in (
+        ("flutter", ("flutter", "dart", "mobile", "ui")),
+        ("dart", ("dart", "flutter", "mobile")),
+        ("isar", ("isar", "flutter", "mobile")),
+        ("ble", ("ble", "mobile")),
+        ("nfc", ("nfc", "mobile")),
+        ("python", ("python", "backend")),
+        ("fastapi", ("python", "fastapi", "backend")),
+        ("django", ("python", "backend")),
+        ("java", ("java", "backend")),
+        ("spring", ("java", "spring", "backend")),
+        ("react", ("react", "js", "frontend", "web", "ui")),
+        ("vite", ("js", "frontend", "web", "ui")),
+        ("vue", ("js", "frontend", "web", "ui")),
+        ("next", ("react", "js", "frontend", "web", "ui")),
+        ("typescript", ("js", "frontend", "web")),
+        ("postgres", ("postgresql", "backend")),
+        ("pgvector", ("postgresql", "backend")),
+        ("go", ("go", "backend")),
+    ):
+        if re.search(rf"\b{re.escape(token)}\b", raw):
+            tags.update(mapped)
+
+    root = Path(str(project.get("path") or ""))
+    if root.is_dir():
+        pub = root / "pubspec.yaml"
+        if pub.is_file():
+            tags.update(("flutter", "dart", "mobile", "ui"))
+            try:
+                ptxt = pub.read_text(encoding="utf-8", errors="ignore").lower()
+                if "isar" in ptxt:
+                    tags.add("isar")
+                if any(k in ptxt for k in ("blue", "ble", "nfc")):
+                    tags.update(("ble", "nfc"))
+            except OSError:
+                pass
+        for req_f in (root / "requirements.txt", root / "backend" / "requirements.txt", root / "pyproject.toml", root / "backend" / "pyproject.toml"):
+            if req_f.is_file():
+                tags.update(("python", "backend"))
+                try:
+                    rtxt = req_f.read_text(encoding="utf-8", errors="ignore").lower()
+                    if "fastapi" in rtxt:
+                        tags.add("fastapi")
+                    if any(k in rtxt for k in ("psycopg", "asyncpg", "postgres", "pgvector")):
+                        tags.add("postgresql")
+                except OSError:
+                    pass
+        for pom_f in (root / "pom.xml", root / "backend" / "pom.xml"):
+            if pom_f.is_file():
+                tags.update(("java", "backend"))
+                try:
+                    jtxt = pom_f.read_text(encoding="utf-8", errors="ignore").lower()
+                    if "spring-boot" in jtxt:
+                        tags.add("spring")
+                    if any(k in jtxt for k in ("postgresql", "postgres")):
+                        tags.add("postgresql")
+                except OSError:
+                    pass
+        for pkg_f in (root / "package.json", root / "frontend" / "package.json"):
+            if pkg_f.is_file():
+                tags.update(("js", "frontend", "web", "ui"))
+                try:
+                    ntxt = pkg_f.read_text(encoding="utf-8", errors="ignore").lower()
+                    if "react" in ntxt:
+                        tags.add("react")
+                except OSError:
+                    pass
+    return tags
+
+
+def _parse_asset_frontmatter(path: Path) -> tuple[dict[str, str], str]:
+    """Lee metadatos básicos del frontmatter YAML y un fragmento de encabezado."""
+    fm: dict[str, str] = {}
+    try:
+        raw = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return fm, ""
+    lines = raw.splitlines()
+    if lines and lines[0].strip() == "---":
+        for line in lines[1:]:
+            s = line.strip()
+            if s == "---":
+                break
+            if ":" in s:
+                k, v = s.split(":", 1)
+                fm[k.strip().lower()] = v.strip().strip("'\"")
+    return fm, raw[:900]
+
+
+def _infer_asset_targets(
+    *,
+    slug: str,
+    title: str,
+    desc: str,
+    kind: str,
+    fm: dict[str, str],
+    head_text: str,
+    projects: list[dict[str, Any]],
+    profiles: dict[str, set[str]],
+) -> tuple[list[str], list[str], str]:
+    """Determina a qué proyectos aplica un activo global: (target_pids, matched_stacks, scope_kind)."""
+    all_pids = [p["id"] for p in projects]
+
+    # 1. Frontmatter explícito
+    fm_scope = fm.get("scope", "").lower()
+    if fm_scope == "global":
+        return all_pids, [], "global"
+    if fm.get("projects"):
+        wanted = {x.strip().lower() for x in re.split(r"[,;\[\]\s]+", fm["projects"]) if x.strip()}
+        matched = [p["id"] for p in projects if p["id"].lower() in wanted or str(p.get("name") or "").lower() in wanted]
+        return matched, [], "project"
+    if fm.get("stacks"):
+        wanted_stacks = [x.strip().lower() for x in re.split(r"[,;\[\]\s]+", fm["stacks"]) if x.strip()]
+        matched = [pid for pid in all_pids if profiles.get(pid, set()) & set(wanted_stacks)]
+        return matched, wanted_stacks, "stack"
+
+    # 2. Reglas y skills transversales obligatorias
+    if kind == "rule" and (slug == "orchestrator" or slug.startswith(_UNIVERSAL_RULE_PREFIXES)):
+        return all_pids, [], "global"
+    if kind == "skill" and slug in _UNIVERSAL_SKILL_SLUGS:
+        return all_pids, [], "global"
+
+    # 3. Reglas de rol/arquitectura en core-rules/ que mencionan explícitamente un proyecto concreto
+    if kind == "rule":
+        head_l = f"{title}\n{head_text}".lower()
+        explicit_pids: list[str] = []
+        for p in projects:
+            pid = p["id"]
+            pname = str(p.get("name") or "").strip().lower()
+            candidates = [pid.lower()]
+            if pname and pname not in candidates:
+                candidates.append(pname)
+            for cand in candidates:
+                if len(cand) < 4 or cand in _GENERIC_PROJECT_NAMES:
+                    continue
+                if re.search(rf"\b(?:proyecto|de|para|en)\s+\**{re.escape(cand)}\**\b", head_l):
+                    explicit_pids.append(pid)
+                    break
+        if explicit_pids:
+            return sorted(set(explicit_pids)), [], "project"
+
+    # 4. Clasificación por firma de stack en slug + título + descripción
+    haystack = f"{slug} {title} {desc}".lower()
+    matched_stacks: list[str] = []
+    required_sets: list[set[str]] = []
+    for tokens, req_stacks in _STACK_ASSET_RULES:
+        if any(
+            (tok in slug) if ("-" in tok) else bool(re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", haystack))
+            for tok in tokens
+        ):
+            required_sets.append(set(req_stacks))
+            for st in req_stacks:
+                if st not in matched_stacks:
+                    matched_stacks.append(st)
+
+    if required_sets:
+        union_req = set().union(*required_sets)
+        matched_pids = [pid for pid in all_pids if profiles.get(pid, set()) & union_req]
+        return matched_pids, matched_stacks, "stack"
+
+    # 5. Por defecto: transversal global
+    return all_pids, [], "global"
+
+
 def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) -> dict[str, int]:
-    """Sincroniza reglas/guías (business_rule) y habilidades (capability) con aristas GOVERNED_BY."""
+    """Sincroniza reglas/guías (business_rule) y habilidades (capability) con aristas GOVERNED_BY por stack/alcance."""
     from app.core import config as _cfg
     from app.core.context import current_workspace_id
 
@@ -486,8 +683,10 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
     if not proj_ids:
         return {"rules": 0, "skills": 0}
 
+    profiles = {p["id"]: _project_stack_profile(p) for p in projects}
     live_rule_ids: set[str] = set()
     live_skill_ids: set[str] = set()
+    live_gov_edges: set[tuple[str, str]] = set()
 
     def _upsert_asset(
         nid: str,
@@ -510,14 +709,16 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
              json.dumps(meta, ensure_ascii=False), ts),
         )
         for tpid in target_pids:
+            src = node_id_project(tpid)
             conn.execute(
                 "INSERT INTO graph_edges(workspace_id,source,target,type,relation_label,origin,updated_at) "
                 "VALUES(?,?,?,'GOVERNED_BY',?,'sync',?) "
                 "ON CONFLICT(workspace_id,source,target,type) DO UPDATE SET relation_label=excluded.relation_label, updated_at=excluded.updated_at",
-                (ws, node_id_project(tpid), nid, rel_label, ts),
+                (ws, src, nid, rel_label, ts),
             )
+            live_gov_edges.add((src, nid))
 
-    # 1. Reglas globales (core-rules/*.md + ORCHESTRATOR.md)
+    # 1. Reglas globales / por stack (core-rules/*.md + ORCHESTRATOR.md)
     global_rule_files: list[Path] = []
     orch_md = orch_root / "ORCHESTRATOR.md"
     if orch_md.is_file():
@@ -530,14 +731,22 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
         nid = f"rule:global:{slug}"
         live_rule_ids.add(nid)
         title, desc = _md_title_and_desc(rf, rf.stem)
+        fm, head_txt = _parse_asset_frontmatter(rf)
         rel = rf.relative_to(orch_root).as_posix()
+        targets, stacks, scope_kind = _infer_asset_targets(
+            slug=slug, title=title, desc=desc, kind="rule", fm=fm, head_text=head_txt,
+            projects=projects, profiles=profiles,
+        )
+        rel_lbl = "global rule" if scope_kind == "global" else (f"{scope_kind} rule")
+        tags = sorted(set([scope_kind, "rule", *stacks]))
         _upsert_asset(
-            nid, nid, "business_rule", None, title, desc or f"Regla global ({rel})",
-            ["global", "rule"], {"scope": "global", "kind": "rule", "path": rel},
-            proj_ids, "global rule",
+            nid, nid, "business_rule", None, title, desc or f"Regla ({rel})",
+            tags,
+            {"scope": scope_kind, "kind": "rule", "path": rel, "target_stacks": stacks, "matched_projects": targets},
+            targets, rel_lbl,
         )
 
-    # 2. Habilidades globales (skills/*/SKILL.md)
+    # 2. Habilidades globales / por stack (skills/*/SKILL.md)
     skills_dir = orch_root / "skills"
     if skills_dir.is_dir():
         for sf in sorted(skills_dir.glob("*/SKILL.md")):
@@ -546,11 +755,20 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
             nid = f"cap:skill:{slug}"
             live_skill_ids.add(nid)
             title, desc = _md_title_and_desc(sf, folder)
+            fm, head_txt = _parse_asset_frontmatter(sf)
             rel = sf.relative_to(orch_root).as_posix()
+            targets, stacks, scope_kind = _infer_asset_targets(
+                slug=slug, title=title, desc=desc, kind="skill", fm=fm, head_text=head_txt,
+                projects=projects, profiles=profiles,
+            )
+            rel_lbl = "global skill" if scope_kind == "global" else (f"{scope_kind} skill")
+            tags = sorted(set([scope_kind, "skill", *stacks]))
             _upsert_asset(
-                nid, nid, "capability", None, title, desc or f"Skill global ({rel})",
-                ["global", "skill"], {"scope": "global", "kind": "skill", "path": rel, "skill_id": f"global:{folder}"},
-                proj_ids, "global skill",
+                nid, nid, "capability", None, title, desc or f"Skill ({rel})",
+                tags,
+                {"scope": scope_kind, "kind": "skill", "path": rel, "skill_id": f"global:{folder}",
+                 "target_stacks": stacks, "matched_projects": targets},
+                targets, rel_lbl,
             )
 
     # 3. Reglas y habilidades propias de cada proyecto
@@ -583,7 +801,17 @@ def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) 
                     [pid], "project skill",
                 )
 
-    # Podar reglas/skills de sync borradas del disco (solo cuando se sincroniza todo o las del proyecto)
+    # 4. Podar aristas GOVERNED_BY obsoletas de los proyectos sincronizados (ej. skills de otro stack)
+    synced_pnodes = {node_id_project(pid) for pid in proj_ids}
+    old_gov = conn.execute(
+        "SELECT id, source, target FROM graph_edges WHERE workspace_id=? AND origin='sync' AND type='GOVERNED_BY'",
+        (ws,),
+    ).fetchall()
+    for eid, src, tgt in old_gov:
+        if src in synced_pnodes and (src, tgt) not in live_gov_edges:
+            conn.execute("DELETE FROM graph_edges WHERE id=?", (eid,))
+
+    # 5. Podar reglas/skills de sync borradas del disco
     live_all = live_rule_ids | live_skill_ids
     existing_assets = conn.execute(
         "SELECT id, project_id FROM graph_nodes WHERE workspace_id=? AND source='sync' AND node_kind IN ('business_rule','capability')",

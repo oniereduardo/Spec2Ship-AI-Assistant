@@ -11,6 +11,10 @@ from app.modules.memory_graph.extractors.base import BoundaryArtifact
 from app.modules.memory_graph.sync import node_id_project
 
 _PATH_PARAM_RE = re.compile(r"(\$\{[^}]+\}|\$[A-Za-z_]\w*|\{[^}]+\}|<[^>]+>|:[A-Za-z_]\w*)")
+_QUERY_SUFFIX_PLACEHOLDER_RE = re.compile(
+    r"(?<=[A-Za-z0-9_-])(?:\$\{\s*(?:qs|query|params|search|filter)\b[^}]*\}|\$(?:qs|query|params|search|filter)\b)$",
+    re.IGNORECASE,
+)
 
 
 def normalize_api_path(raw_path: str) -> str:
@@ -19,8 +23,10 @@ def normalize_api_path(raw_path: str) -> str:
     if clean.startswith(("http://", "https://")):
         m = re.match(r"https?://[^/]+(/.*)?$", clean)
         clean = (m.group(1) or "/") if m else clean
+    clean = _QUERY_SUFFIX_PLACEHOLDER_RE.sub("", clean)
     p = "/" + clean.lstrip("/")
     p = _PATH_PARAM_RE.sub("{id}", p)
+    p = re.sub(r"([A-Za-z0-9_-])\{id\}", r"\1/{id}", p)
     p = re.sub(r"/{2,}", "/", p)
     return p.rstrip("/") or "/"
 

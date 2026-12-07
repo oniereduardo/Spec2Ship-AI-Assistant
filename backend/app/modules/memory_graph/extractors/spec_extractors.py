@@ -229,6 +229,21 @@ def extract_protobuf_artifacts(proto_text: str, *, source_file: str = "service.p
     return out
 
 
+_CLIENT_ONLY_IGNORES = {"widget_preview_scaffold"}
+
+
+def _is_pure_client_repo(root: Path) -> bool:
+    """True si el repositorio es una app cliente Flutter sin servidor backend en la raíz/subcarpetas."""
+    if not (root / "pubspec.yaml").is_file():
+        return False
+    backend_markers = ("pom.xml", "build.gradle", "build.gradle.kts", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml")
+    if any((root / m).is_file() for m in backend_markers):
+        return False
+    if (root / "backend").is_dir() and any((root / "backend" / m).is_file() for m in backend_markers):
+        return False
+    return True
+
+
 class SpecExtractor(BaseExtractor):
     """Escanea especificaciones OpenAPI, AsyncAPI, Protobuf y JSON Schema en el repositorio."""
 
@@ -238,9 +253,10 @@ class SpecExtractor(BaseExtractor):
         root = Path(repo_path)
         if not root.is_dir():
             return []
+        openapi_direction = "consumes" if _is_pure_client_repo(root) else "exposes"
         out: list[BoundaryArtifact] = []
         for path in root.rglob("*"):
-            if should_skip_path(path) or not path.is_file():
+            if should_skip_path(path, root) or not path.is_file():
                 continue
             rel = path.relative_to(root).as_posix()
             name_l = path.name.lower()
@@ -276,7 +292,7 @@ class SpecExtractor(BaseExtractor):
                 if not doc:
                     continue
                 if "openapi" in doc or "swagger" in doc:
-                    out.extend(extract_openapi_artifacts(doc, direction="exposes", source_file=rel))
+                    out.extend(extract_openapi_artifacts(doc, direction=openapi_direction, source_file=rel))
                 elif "asyncapi" in doc:
                     out.extend(extract_asyncapi_artifacts(doc, source_file=rel))
         return out
@@ -293,7 +309,7 @@ class ManifestExtractor(BaseExtractor):
             return []
         out: list[BoundaryArtifact] = []
         for path in root.rglob("*"):
-            if should_skip_path(path) or not path.is_file():
+            if should_skip_path(path, root) or not path.is_file():
                 continue
             name_l = path.name.lower()
             rel = path.relative_to(root).as_posix()
@@ -313,6 +329,8 @@ class ManifestExtractor(BaseExtractor):
             return []
         out: list[BoundaryArtifact] = []
         pkg_name = str(doc.get("name") or "").strip()
+        if pkg_name.lower() in _CLIENT_ONLY_IGNORES:
+            return []
         version = str(doc.get("version") or "").strip()
         if pkg_name:
             out.append(

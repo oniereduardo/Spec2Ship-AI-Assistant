@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from . import mcps_service as _service
 from .mcps_service import (
     ImportAgentMcpsIn,
+    InstallAgentMcpIn,
     MCP_INIT,
     McpEdit,
     McpNew,
@@ -26,11 +27,15 @@ router.put("/{mcp_id}")(_service.edit_mcp)
 router.post("", status_code=201)(_service.create_mcp)
 router.delete("/{mcp_id}")(_service.delete_mcp)
 router.post("/{mcp_id}/run")(_service.run_mcp)
+router.post("/{mcp_id}/install-agent")(_service.install_mcp_to_agent)
+router.delete("/{mcp_id}/install-agent/{agent}")(_service.uninstall_mcp_from_agent)
 
 # Referencias a handlers del servicio
 list_mcps = _service.list_mcps
 list_agent_mcp_sources = _service.list_agent_mcp_sources
 import_mcps_from_agent = _service.import_mcps_from_agent
+install_mcp_to_agent = _service.install_mcp_to_agent
+uninstall_mcp_from_agent = _service.uninstall_mcp_from_agent
 get_mcp = _service.get_mcp
 toggle_mcp = _service.toggle_mcp
 edit_mcp = _service.edit_mcp

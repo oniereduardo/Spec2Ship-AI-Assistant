@@ -151,7 +151,12 @@ def build_context(
             continue
         cur_node = ws_nodes[cur]
         # 1. Vecinos por aristas (priorizando EXPOSES / CONSUMES / DEPENDS_ON)
+        # No rebotar desde reglas/skills compartidos hacia otros proyectos por GOVERNED_BY.
         for nxt, edge in adj.get(cur, []):
+            if edge.type == "GOVERNED_BY" and cur_node.node_kind in ("business_rule", "capability"):
+                nxt_node = ws_nodes[nxt]
+                if nxt_node.project_id != req.project_id:
+                    continue
             nxt_cross = via_cross or (edge.type in _CROSS_EDGE_TYPES) or (
                 ws_nodes[nxt].project_id not in (None, req.project_id)
             )

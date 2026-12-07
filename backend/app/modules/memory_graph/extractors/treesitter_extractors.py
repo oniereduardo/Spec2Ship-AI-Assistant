@@ -56,15 +56,38 @@ _SPRING_METHOD_ANN = {
     "DeleteMapping": "DELETE",
 }
 _JS_API_RE = re.compile(
-    r"""\b(?:api|axios|httpClient|client)\.(get|post|put|patch|delete|del)\s*(?:<[^>]+>)?\(\s*['"`]([^'"`\s]+)['"`]""",
+    r"""\b(api|apiClient|axios|httpClient|client|restClient)\.(get|post|put|patch|delete|del)\s*(?:<[^>]+>)?\(\s*['"`]([^'"`\s]+)['"`]""",
     re.IGNORECASE,
+)
+_JS_AXIOS_BASE_RE = re.compile(
+    r"""\b(\w+)\s*=\s*axios\.create\(\s*\{[^}]{0,500}?baseURL\s*:[^,\n}]*['"`]((?:https?://[^'"`\s]+)?/(?:api(?:/v\d+)?|v\d+)[^'"`\s]*)['"`]""",
+    re.IGNORECASE | re.DOTALL,
 )
 _JS_FETCH_RE = re.compile(
     r"""\bfetch\(\s*['"`]([^'"`\s]+)['"`]""",
     re.IGNORECASE,
 )
 _DART_HTTP_RE = re.compile(
-    r"""\b(?:dio|_dio|http|client|_client|apiClient)\.(get|post|put|patch|delete)\s*(?:<[^>]+>)?\(\s*['"`]([^'"`\s]+)['"`]""",
+    r"""\b(?:dio|_dio|http|client|_client|apiClient|_apiClient|dioClient)\.(get|post|put|patch|delete)\s*(?:<[^>]+>)?\(\s*['"`]([^'"`\s]+)['"`]""",
+    re.IGNORECASE,
+)
+_DART_HTTP_VAR_RE = re.compile(
+    r"""\b(?:dio|_dio|http|client|_client|apiClient|_apiClient|dioClient)\.(get|post|put|patch|delete)\s*(?:<[^>]+>)?\(\s*([A-Za-z_]\w*)\b""",
+    re.IGNORECASE,
+)
+_DART_LOCAL_URL_RE = re.compile(
+    r"""\b(?:final|const|var|String)\s+(?:String\s+)?([A-Za-z_]\w*)\s*=\s*['"]([^'"\n\s]+)['"]""",
+)
+_DART_BASE_VAR_PREFIX_RE = re.compile(
+    r"""^(?:\$\{[^}]*(?:base|host|server|url|origin)[^}]*\}|\$[A-Za-z_]\w*(?:base|host|server|url|origin)\w*)(?=/)""",
+    re.IGNORECASE,
+)
+_PASSTHROUGH_TEMPLATE_RE = re.compile(
+    r"""[A-Za-z0-9_-]\$\{\s*(?:path|subpath|suffix|endpoint|route|rest|url)\s*\}$""",
+    re.IGNORECASE,
+)
+_STATIC_ASSET_EXT_RE = re.compile(
+    r"""\.(?:png|jpe?g|gif|svg|ico|webp|css|scss|less|js|mjs|map|woff2?|ttf|eot|html|xml|pdf)$""",
     re.IGNORECASE,
 )
 _DART_RETROFIT_RE = re.compile(
@@ -116,13 +139,29 @@ def _join_paths(prefix: str, sub: str) -> str:
     return s
 
 
-def _looks_like_api_path(raw: str) -> bool:
+def _looks_like_api_path(raw: str, *, allow_relative: bool = False) -> bool:
     s = raw.strip()
-    if not s or len(s) > 200:
+    if not s or len(s) > 200 or _PASSTHROUGH_TEMPLATE_RE.search(s):
         return False
+    clean_no_q = s.split("?", 1)[0].split("#", 1)[0]
+    if _STATIC_ASSET_EXT_RE.search(clean_no_q):
+        return False
+    s_no_base = _DART_BASE_VAR_PREFIX_RE.sub("", s)
+    if s_no_base.startswith(("http://", "https://")):
+        return "/api" in s_no_base or "/v1" in s_no_base or "/v2" in s_no_base
+    if s_no_base.startswith(("/api/", "/api", "/v1/", "/v2/")):
+        return True
+    if allow_relative and s_no_base.startswith("/") and len(s_no_base) >= 2 and not s_no_base.startswith("//"):
+        return True
+    return False
+
+
+def _clean_base_url_prefix(raw_url: str) -> str:
+    s = (raw_url or "").strip()
     if s.startswith(("http://", "https://")):
-        return "/api" in s or "/v1" in s or "/v2" in s
-    return s.startswith(("/api/", "/api", "/v1/", "/v2/"))
+        m = re.match(r"https?://[^/]+(/.*)?$", s)
+        s = (m.group(1) or "") if m else ""
+    return s.rstrip("/")
 
 
 class TreeSitterPolyglotExtractor(BaseExtractor):
@@ -135,13 +174,14 @@ class TreeSitterPolyglotExtractor(BaseExtractor):
         if not root.is_dir():
             return []
 
-        # 1. Recolectar esquemas DTO/Model por lenguaje para enriquecer contratos.
+        # 1. Recolectar esquemas DTO/Model y baseURLs de clientes HTTP por lenguaje.
         py_models: dict[str, dict[str, Any]] = {}
         java_models: dict[str, dict[str, Any]] = {}
+        js_client_bases: dict[str, str] = {}
 
         files_by_ext: dict[str, list[tuple[Path, str]]] = {}
         for path in root.rglob("*"):
-            if should_skip_path(path) or not path.is_file():
+            if should_skip_path(path, root) or not path.is_file():
                 continue
             suf = path.suffix.lower()
             if suf in (".py", ".java", ".dart", ".ts", ".tsx", ".js", ".jsx", ".go"):
@@ -151,6 +191,9 @@ class TreeSitterPolyglotExtractor(BaseExtractor):
             self._collect_python_models(path, py_models)
         for path, _ in files_by_ext.get(".java", []):
             self._collect_java_models(path, java_models)
+        for suf in (".ts", ".tsx", ".js", ".jsx"):
+            for path, _ in files_by_ext.get(suf, []):
+                self._collect_js_client_bases(path, js_client_bases)
 
         out: list[BoundaryArtifact] = []
         for path, rel in files_by_ext.get(".py", []):
@@ -161,10 +204,30 @@ class TreeSitterPolyglotExtractor(BaseExtractor):
             out.extend(self._extract_dart(path, rel))
         for suf in (".ts", ".tsx", ".js", ".jsx"):
             for path, rel in files_by_ext.get(suf, []):
-                out.extend(self._extract_js_ts(path, rel, "typescript" if suf in (".ts", ".tsx") else "javascript"))
+                out.extend(
+                    self._extract_js_ts(
+                        path,
+                        rel,
+                        "typescript" if suf in (".ts", ".tsx") else "javascript",
+                        js_client_bases,
+                    )
+                )
         for path, rel in files_by_ext.get(".go", []):
             out.extend(self._extract_go(path, rel))
         return out
+
+    def _collect_js_client_bases(self, path: Path, bases: dict[str, str]) -> None:
+        try:
+            raw = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return
+        if "axios.create" not in raw:
+            return
+        for m in _JS_AXIOS_BASE_RE.finditer(raw):
+            cname = m.group(1).strip().lower()
+            prefix = _clean_base_url_prefix(m.group(2))
+            if cname and prefix:
+                bases[cname] = prefix
 
     # --- Python (FastAPI + Pydantic + Eventos + HTTP clients) ---
     def _collect_python_models(self, path: Path, models: dict[str, dict[str, Any]]) -> None:
@@ -455,52 +518,53 @@ class TreeSitterPolyglotExtractor(BaseExtractor):
         parser_used = "tree-sitter" if ts_tree is not None else "regex"
         out: list[BoundaryArtifact] = []
 
+        # Resolver variables locales simples de ruta (ej. final url = '$baseUrl/api/v1/...')
+        local_vars: dict[str, list[tuple[int, str]]] = {}
+        for vm in _DART_LOCAL_URL_RE.finditer(raw_text):
+            vname, vval = vm.group(1), vm.group(2)
+            local_vars.setdefault(vname, []).append((vm.start(), vval))
+
+        def _append_dart(method: str, raw_p: str, desc_prefix: str) -> None:
+            cleaned = _DART_BASE_VAR_PREFIX_RE.sub("", raw_p.strip())
+            if _looks_like_api_path(cleaned, allow_relative=True):
+                full = _join_paths("", cleaned)
+                out.append(
+                    BoundaryArtifact(
+                        artifact_kind="rest",
+                        node_kind="contract",
+                        direction="consumes",
+                        edge_type="CONSUMES",
+                        label=f"{method} {full}",
+                        description=f"{desc_prefix} ({rel})",
+                        protocol="rest",
+                        method=method,
+                        path=full,
+                        language="dart",
+                        source_file=rel,
+                        json_schema={"type": "object", "properties": {}},
+                        meta={"source": parser_used},
+                    )
+                )
+
         for m in _DART_HTTP_RE.finditer(raw_text):
-            method, raw_p = m.group(1).upper(), m.group(2)
-            if _looks_like_api_path(raw_p):
-                full = _join_paths("", raw_p)
-                out.append(
-                    BoundaryArtifact(
-                        artifact_kind="rest",
-                        node_kind="contract",
-                        direction="consumes",
-                        edge_type="CONSUMES",
-                        label=f"{method} {full}",
-                        description=f"Cliente HTTP Dart/Flutter ({rel})",
-                        protocol="rest",
-                        method=method,
-                        path=full,
-                        language="dart",
-                        source_file=rel,
-                        json_schema={"type": "object", "properties": {}},
-                        meta={"source": parser_used},
-                    )
-                )
+            _append_dart(m.group(1).upper(), m.group(2), "Cliente HTTP Dart/Flutter")
+        for m in _DART_HTTP_VAR_RE.finditer(raw_text):
+            method, var_name = m.group(1).upper(), m.group(2)
+            candidates = [val for pos, val in local_vars.get(var_name, []) if pos < m.start()]
+            if candidates:
+                _append_dart(method, candidates[-1], "Cliente HTTP Dart/Flutter")
         for m in _DART_RETROFIT_RE.finditer(raw_text):
-            method, raw_p = m.group(1).upper(), m.group(2)
-            if _looks_like_api_path(raw_p):
-                full = _join_paths("", raw_p)
-                out.append(
-                    BoundaryArtifact(
-                        artifact_kind="rest",
-                        node_kind="contract",
-                        direction="consumes",
-                        edge_type="CONSUMES",
-                        label=f"{method} {full}",
-                        description=f"Cliente Retrofit Dart ({rel})",
-                        protocol="rest",
-                        method=method,
-                        path=full,
-                        language="dart",
-                        source_file=rel,
-                        json_schema={"type": "object", "properties": {}},
-                        meta={"source": parser_used},
-                    )
-                )
+            _append_dart(m.group(1).upper(), m.group(2), "Cliente Retrofit Dart")
         return out
 
     # --- TypeScript / JavaScript (React/Axios/fetch/Express) ---
-    def _extract_js_ts(self, path: Path, rel: str, lang: str) -> list[BoundaryArtifact]:
+    def _extract_js_ts(
+        self,
+        path: Path,
+        rel: str,
+        lang: str,
+        client_bases: dict[str, str] | None = None,
+    ) -> list[BoundaryArtifact]:
         try:
             raw_bytes = path.read_bytes()
         except OSError:
@@ -509,12 +573,15 @@ class TreeSitterPolyglotExtractor(BaseExtractor):
         ts_tree = TreeSitterEngine.parse(lang, raw_bytes)
         parser_used = "tree-sitter" if ts_tree is not None else "regex"
         out: list[BoundaryArtifact] = []
+        bases = client_bases or {}
 
         for m in _JS_API_RE.finditer(raw_text):
-            method = "DELETE" if m.group(1).upper() == "DEL" else m.group(1).upper()
-            raw_p = m.group(2)
-            if _looks_like_api_path(raw_p):
-                full = _join_paths("", raw_p)
+            cname = m.group(1).strip().lower()
+            method = "DELETE" if m.group(2).upper() == "DEL" else m.group(2).upper()
+            raw_p = m.group(3)
+            base_prefix = bases.get(cname, "")
+            if _looks_like_api_path(raw_p, allow_relative=bool(base_prefix)):
+                full = _join_paths(base_prefix, raw_p)
                 out.append(
                     BoundaryArtifact(
                         artifact_kind="rest",

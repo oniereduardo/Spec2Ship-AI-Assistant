@@ -366,15 +366,23 @@ def main():
 
     g = sub.add_parser("graph"); gs = g.add_subparsers(dest="action", required=True)
     x = gs.add_parser("sync")
+    x = gs.add_parser("ingest")
     x = gs.add_parser("show")
     x = gs.add_parser("context"); x.add_argument("--role", default=""); x.add_argument("-q", "--query", default=""); x.add_argument("--depth", type=int, default=2)
     x = gs.add_parser("search"); x.add_argument("query"); x.add_argument("--role", default=""); x.add_argument("--limit", type=int, default=15)
     x = gs.add_parser("neighbors"); x.add_argument("--depth", type=int, default=2)
+    x = gs.add_parser("compatibility")
     x = gs.add_parser("inspect"); x.add_argument("canonical_key"); x.add_argument("--env", default="")
     x = gs.add_parser("node"); x.add_argument("label"); x.add_argument("--id"); x.add_argument("-d", "--description", default="")
     x.add_argument("--status", default="planned"); x.add_argument("--tags", default="")
     x = gs.add_parser("edge"); x.add_argument("source"); x.add_argument("target"); x.add_argument("type")
     x.add_argument("--label", default=""); x.add_argument("-d", "--description", default="")
+
+    mc = sub.add_parser("mcp"); mcs = mc.add_subparsers(dest="action", required=True)
+    mcs.add_parser("list")
+    x = mcs.add_parser("install"); x.add_argument("mcp_id"); x.add_argument("--agent", required=True)
+    x.add_argument("--name", dest="entry_name"); x.add_argument("--no-overwrite", action="store_true")
+    x = mcs.add_parser("uninstall"); x.add_argument("mcp_id"); x.add_argument("--agent", required=True)
 
     ac = sub.add_parser("action"); acs = ac.add_subparsers(dest="action", required=True)
     x = acs.add_parser("list"); x.add_argument("--source", choices=["all", "local", "repo"], default="all")
@@ -586,6 +594,9 @@ def main():
     if a.cmd == "graph":
         if a.action == "sync":
             return out(call("POST", "/api/graph/sync", {"project_id": project}))
+        if a.action == "ingest":
+            pid = detect_project(project)
+            return out(call("POST", "/api/graph/ingest", {"project_id": pid, "scan_repo": True}, timeout=120))
         if a.action == "show":
             q = f"?project_id={project}" if project else ""
             return out(call("GET", "/api/graph" + q)["stats"])
@@ -620,6 +631,10 @@ def main():
             pid = detect_project(project)
             r = call("GET", f"/api/graph/neighbors/{urllib.parse.quote(pid)}?depth={a.depth}")
             return out(r)
+        if a.action == "compatibility":
+            pid = detect_project(project)
+            r = call("GET", f"/api/graph/compatibility/{urllib.parse.quote(pid)}")
+            return out(r)
         if a.action == "inspect":
             q = f"?env={urllib.parse.quote(a.env)}" if a.env else ""
             r = call("GET", f"/api/graph/contracts/{urllib.parse.quote(a.canonical_key, safe=':/')}" + q)
@@ -633,6 +648,26 @@ def main():
             r = call("POST", "/api/graph/edges", {"source": a.source, "target": a.target, "type": a.type,
                                                    "relation_label": a.label, "description": a.description})
             return out(r, None if J else f"✓ arista {r['source']} -[{r['type']}]-> {r['target']}")
+    if a.cmd == "mcp":
+        if a.action == "list":
+            r = call("GET", "/api/mcps")
+            if J:
+                return out(r)
+            for s in r.get("servers", []):
+                st = "●" if s.get("status") == "active" else "○"
+                target = s.get("url") or " ".join([s.get("command") or "", *(s.get("args") or [])]).strip()
+                clients = ", ".join(s.get("clients") or [])
+                print(f"{st} {s['id']:<26} {s['type']:<10} {target}  {('[' + clients + ']') if clients else ''}")
+            return
+        if a.action == "install":
+            body = {"agent": a.agent, "overwrite": not a.no_overwrite}
+            if a.entry_name:
+                body["entry_name"] = a.entry_name
+            r = call("POST", f"/api/mcps/{urllib.parse.quote(a.mcp_id)}/install-agent", body)
+            return out(r, None if J else f"✓ MCP {r['mcp_id']} instalado en {r['agent']} → {r['config_file']}")
+        if a.action == "uninstall":
+            r = call("DELETE", f"/api/mcps/{urllib.parse.quote(a.mcp_id)}/install-agent/{urllib.parse.quote(a.agent)}")
+            return out(r, None if J else f"✓ MCP {r['mcp_id']} retirado de {r['agent']} (removed={r['removed']})")
     if a.cmd == "action":
         if a.action == "list":
             q = {"source": a.source}

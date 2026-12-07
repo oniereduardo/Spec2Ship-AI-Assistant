@@ -286,6 +286,9 @@ TEMPLATES = [
     ("Sesión SSO/JWT expirada", "Expired SSO/JWT session"),
     ("Dominio de correo no autorizado por la política SSO: {}", "Email domain not authorized by SSO policy: {0}"),
     ("Versión de esquema no soportada: {}", "Unsupported schema version: {0}"),
+    ("El agente '{}' no tiene una ruta MCP soportada", "Agent '{0}' does not have a supported MCP config path"),
+    ("Solo se pueden instalar servidores MCP stdio o http en agentes (tipo actual: {})", "Only stdio or http MCP servers can be installed in agents (current type: {0})"),
+    ("El archivo de configuración MCP del agente no es un JSON válido", "The agent MCP configuration file is not valid JSON"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]

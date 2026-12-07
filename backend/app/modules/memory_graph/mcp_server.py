@@ -70,6 +70,42 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "required": ["project_id"],
         },
     },
+    {
+        "name": "get_project_context",
+        "description": (
+            "Consulta la memoria del proyecto (módulos, contratos, reglas aplicables y skills compatibles) "
+            "priorizada por rol y query híbrida, emitiendo trazabilidad en vivo al grafo."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto a consultar."},
+                "role": {"type": "string", "description": "Rol del agente (architect, backend_dev, frontend_dev, mobile_dev, qa_engineer, pm, devops)."},
+                "query": {"type": "string", "description": "Consulta semántica/léxica opcional para priorizar resultados."},
+                "max_depth": {"type": "integer", "minimum": 1, "maximum": 3, "default": 2},
+                "max_nodes": {"type": "integer", "minimum": 1, "maximum": 100, "default": 24},
+                "max_tokens": {"type": "integer", "minimum": 100, "maximum": 16000, "default": 2000},
+            },
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "search_memory_graph",
+        "description": (
+            "Ejecuta búsqueda híbrida RRF (léxica + vectorial + relacional) sobre todos los nodos del Grafo de Memoria "
+            "(proyectos, módulos, contratos, eventos, reglas y skills)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Texto a buscar en la memoria."},
+                "project_id": {"type": "string", "description": "Proyecto opcional para priorizar resultados."},
+                "role": {"type": "string", "description": "Rol del agente opcional."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 60, "default": 20},
+            },
+            "required": ["query"],
+        },
+    },
 ]
 
 
@@ -191,7 +227,19 @@ def get_ecosystem_neighbors(
         "downstream": sorted(downstream.values(), key=lambda x: (x["depth"], x["project_id"])),
         "shared_contracts": sorted(shared_contracts_map.values(), key=lambda x: x["canonical_key"]),
     }
-    publish("graph.activity", {"action": "get_ecosystem_neighbors", "project_id": project_id, "node_id": f"project:{project_id}"})
+    active_ids = [f"project:{project_id}"]
+    active_ids.extend(f"project:{p['project_id']}" for p in res["upstream"][:8])
+    active_ids.extend(f"project:{p['project_id']}" for p in res["downstream"][:8])
+    active_ids.extend(c["node_id"] for c in res["shared_contracts"][:16])
+    publish(
+        "graph.activity",
+        {
+            "action": "get_ecosystem_neighbors",
+            "project_id": project_id,
+            "node_id": f"project:{project_id}",
+            "node_ids": active_ids,
+        },
+    )
     return res
 
 
@@ -400,8 +448,55 @@ def check_integration_compatibility(
         "warnings": warnings,
         "details": details,
     }
-    publish("graph.activity", {"action": "check_integration_compatibility", "project_id": project_id, "node_id": f"project:{project_id}"})
+    active_ids = [f"project:{project_id}", *target_ids[:20]]
+    publish(
+        "graph.activity",
+        {
+            "action": "check_integration_compatibility",
+            "project_id": project_id,
+            "node_id": f"project:{project_id}",
+            "node_ids": active_ids,
+        },
+    )
     return res
+
+
+def get_project_context(
+    project_id: str,
+    role: str | None = None,
+    query: str | None = None,
+    max_depth: int = 2,
+    max_nodes: int = 24,
+    max_tokens: int = 2000,
+) -> dict[str, Any]:
+    """Devuelve contexto priorizado del proyecto desde ContextBuilder (emite SSE graph.activity)."""
+    from app.modules.memory_graph import service as graph_service
+
+    return graph_service.get_context(
+        project_id=project_id,
+        role=role,
+        query=query,
+        max_depth=max(1, min(3, int(max_depth))),
+        max_nodes=max(1, min(100, int(max_nodes))),
+        max_tokens=max(100, min(16000, int(max_tokens))),
+    )
+
+
+def search_memory_graph(
+    query: str,
+    project_id: str | None = None,
+    role: str | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Ejecuta búsqueda híbrida RRF en el grafo (emite SSE graph.activity)."""
+    from app.modules.memory_graph import service as graph_service
+
+    return graph_service.get_hybrid_search(
+        q=query,
+        project_id=project_id,
+        role=role,
+        limit=max(1, min(60, int(limit))),
+    )
 
 
 def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -421,6 +516,22 @@ def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return check_integration_compatibility(
             project_id=str(arguments["project_id"]),
             workspace_id=arguments.get("workspace_id"),
+        )
+    if name == "get_project_context":
+        return get_project_context(
+            project_id=str(arguments["project_id"]),
+            role=arguments.get("role"),
+            query=arguments.get("query"),
+            max_depth=int(arguments.get("max_depth", 2)),
+            max_nodes=int(arguments.get("max_nodes", 24)),
+            max_tokens=int(arguments.get("max_tokens", 2000)),
+        )
+    if name == "search_memory_graph":
+        return search_memory_graph(
+            query=str(arguments["query"]),
+            project_id=arguments.get("project_id"),
+            role=arguments.get("role"),
+            limit=int(arguments.get("limit", 20)),
         )
     raise ValueError(f"Herramienta MCP desconocida: {name}")
 

@@ -363,6 +363,159 @@ def import_mcps_from_agent(body: ImportAgentMcpsIn):
     return {"imported": imported, "skipped": skipped, "agent": target["name"]}
 
 
+class InstallAgentMcpIn(BaseModel):
+    agent: str
+    entry_name: Optional[str] = None
+    overwrite: bool = True
+
+
+def _resolve_agent_target(agent_name: str) -> tuple[dict[str, Any], str, Path]:
+    from app.core import settings as _settings
+
+    configured = _settings.load().get("agents") or []
+    wanted = agent_name.strip().lower()
+    target = next((a for a in configured if str(a.get("name") or "").strip().lower() == wanted), None)
+    if not target:
+        raise HTTPException(404, "El agente indicado no está configurado")
+    fam = _agent_family(str(target.get("name") or ""), str(target.get("delivery") or ""))
+    paths = _AGENT_MCP_PATHS.get(fam, [])
+    if not fam or not paths:
+        raise HTTPException(400, f"El agente '{target['name']}' no tiene una ruta MCP soportada")
+    cfg_path = next((p for p in paths if p.is_file()), paths[0])
+    return target, fam, cfg_path
+
+
+def _format_agent_mcp_entry(family: str, server: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    stype = server.get("type")
+    if stype not in ("http", "sse", "stdio"):
+        raise HTTPException(400, f"Solo se pueden instalar servidores MCP stdio o http en agentes (tipo actual: {stype})")
+    if stype == "stdio":
+        cmd = str(server.get("command") or "").strip()
+        args = [str(x) for x in (server.get("args") or [])]
+        if not cmd:
+            raise HTTPException(400, "Un servidor stdio necesita un comando")
+        if family == "opencode":
+            return "mcp", {"type": "local", "command": [cmd, *args], "enabled": True}
+        if family == "claude":
+            return "mcpServers", {"type": "stdio", "command": cmd, "args": args}
+        return "mcpServers", {"command": cmd, "args": args}
+
+    cfg = _secret_config(server)
+    url = str(server.get("url") or cfg.get("serverUrl") or cfg.get("url") or "").strip()
+    if not url:
+        raise HTTPException(400, "Un servidor HTTP necesita una URL")
+    if family == "opencode":
+        return "mcp", {"type": "remote", "url": url, "enabled": True}
+    if family == "antigravity":
+        return "mcpServers", {"serverUrl": url}
+    if family == "claude":
+        return "mcpServers", {"type": "http", "url": url}
+    return "mcpServers", {"url": url}
+
+
+def install_mcp_to_agent(mcp_id: str, body: InstallAgentMcpIn) -> dict[str, Any]:
+    """Instala de forma idempotente un servidor MCP registrado en la configuración de un agente."""
+    reg, server = _find(mcp_id)
+    target, family, cfg_path = _resolve_agent_target(body.agent)
+    root_key, entry = _format_agent_mcp_entry(family, server)
+    entry_name = (body.entry_name or server.get("id") or _slug_mcp(server.get("name", mcp_id))).strip()
+
+    data: dict[str, Any] = {}
+    if cfg_path.is_file():
+        try:
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            raise HTTPException(400, "El archivo de configuración MCP del agente no es un JSON válido")
+        if not isinstance(loaded, dict):
+            raise HTTPException(400, "El archivo de configuración MCP del agente no es un JSON válido")
+        data = loaded
+        cfg_path.with_suffix(cfg_path.suffix + ".bak").write_text(
+            json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+    bucket = data.get(root_key)
+    if not isinstance(bucket, dict):
+        bucket = {}
+        data[root_key] = bucket
+
+    existed = entry_name in bucket
+    if existed and not body.overwrite:
+        return {
+            "installed": False,
+            "skipped": True,
+            "mcp_id": mcp_id,
+            "entry_name": entry_name,
+            "agent": target["name"],
+            "family": family,
+            "config_file": str(cfg_path),
+        }
+
+    bucket[entry_name] = entry
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    clients = list(server.get("clients") or [])
+    if target["name"] not in clients:
+        clients.append(target["name"])
+        server["clients"] = clients
+        _backup(reg)
+        _save_registry(reg)
+
+    publish("mcp.updated", {"id": mcp_id, "installed_agent": target["name"]})
+    return {
+        "installed": True,
+        "updated": existed,
+        "mcp_id": mcp_id,
+        "entry_name": entry_name,
+        "agent": target["name"],
+        "family": family,
+        "config_file": str(cfg_path),
+    }
+
+
+def uninstall_mcp_from_agent(mcp_id: str, agent: str) -> dict[str, Any]:
+    """Elimina un servidor MCP de la configuración local de un agente (sin tocar los demás MCPs)."""
+    reg, server = _find(mcp_id)
+    target, family, cfg_path = _resolve_agent_target(agent)
+    root_key = "mcp" if family == "opencode" else "mcpServers"
+    removed = False
+
+    if cfg_path.is_file():
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            raise HTTPException(400, "El archivo de configuración MCP del agente no es un JSON válido")
+        bucket = data.get(root_key) if isinstance(data, dict) else None
+        if isinstance(bucket, dict):
+            candidates = [mcp_id, str(server.get("name") or ""), _slug_mcp(str(server.get("name") or ""))]
+            for key in candidates:
+                if key and key in bucket:
+                    cfg_path.with_suffix(cfg_path.suffix + ".bak").write_text(
+                        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8",
+                    )
+                    del bucket[key]
+                    removed = True
+            if removed:
+                cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    clients = [c for c in (server.get("clients") or []) if c.lower() != target["name"].lower()]
+    if clients != (server.get("clients") or []):
+        server["clients"] = clients
+        _backup(reg)
+        _save_registry(reg)
+
+    publish("mcp.updated", {"id": mcp_id, "uninstalled_agent": target["name"]})
+    return {
+        "removed": removed,
+        "mcp_id": mcp_id,
+        "agent": target["name"],
+        "family": family,
+        "config_file": str(cfg_path),
+    }
+
+
 def _find(mcp_id: str) -> tuple[dict, dict]:
     reg = _load_registry()
     for s in reg.get("servers", []):

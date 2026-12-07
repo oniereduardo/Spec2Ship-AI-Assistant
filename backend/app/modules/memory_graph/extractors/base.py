@@ -19,7 +19,14 @@ SKIP_DIRS = {
     "build",
     "target",
     ".dart_tool",
+    ".widget_preview",
+    ".fvm",
+    ".symlinks",
+    ".pub-cache",
     ".gradle",
+    ".idea",
+    ".vscode",
+    "ephemeral",
     "ios",
     "android",
     "macos",
@@ -35,8 +42,19 @@ SKIP_DIRS = {
 }
 
 
-def should_skip_path(path: Path) -> bool:
-    if any(part in SKIP_DIRS for part in path.parts):
+def should_skip_path(path: Path, root: Path | None = None) -> bool:
+    rel_parts: tuple[str, ...]
+    if root is not None:
+        try:
+            rel_parts = path.relative_to(root).parts
+        except ValueError:
+            rel_parts = path.parts
+        # Omite cualquier carpeta oculta interna del repositorio (.widget_preview, .fvm, etc.)
+        if any(part.startswith(".") and part not in (".", "..") for part in rel_parts[:-1]):
+            return True
+    else:
+        rel_parts = path.parts
+    if any(part in SKIP_DIRS for part in rel_parts):
         return True
     name_l = path.name.lower()
     if name_l.startswith("test_") or ".test." in name_l or ".spec." in name_l or name_l.endswith("_test.dart") or name_l.endswith("_test.go"):
