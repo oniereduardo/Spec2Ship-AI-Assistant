@@ -1,4 +1,4 @@
-# Spec2Ship AI Assistant — Commercial Enterprise License
+# Spec2Ship Project Assistant — Commercial Enterprise License
 
 Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved.
 
@@ -13,13 +13,13 @@ This repository operates under a **Dual Licensing** model:
 
 A valid, written **Commercial Enterprise License** issued by the copyright holder is strictly required for any of the following activities:
 
-1. **Corporate, Commercial, or Organizational Use:** Any internal or external business use by a company, startup, agency, consultancy, sole proprietorship, or commercial team—including using Spec2Ship AI Assistant to design, orchestrate, review, test, or ship commercial software products or client deliverables.
-2. **Centralized, Server, VPC, or Cloud Deployment:** Hosting or running Spec2Ship AI Assistant on shared infrastructure, internal servers, private clouds, Kubernetes/Docker clusters, or VPC environments.
+1. **Corporate, Commercial, or Organizational Use:** Any internal or external business use by a company, startup, agency, consultancy, sole proprietorship, or commercial team—including using Spec2Ship Project Assistant to design, orchestrate, review, test, or ship commercial software products or client deliverables.
+2. **Centralized, Server, VPC, or Cloud Deployment:** Hosting or running Spec2Ship Project Assistant on shared infrastructure, internal servers, private clouds, Kubernetes/Docker clusters, or VPC environments.
 3. **Multi-User & Multi-Workspace Operation:** Enabling multi-user authentication, shared team workspaces, role-based access control (RBAC), SSO/OIDC/SAML, or cross-team federation.
 4. **Access to Enterprise Packages:** Copying, executing, modifying, linking, distributing, or activating `ORCH_EDITION=enterprise` or any source file located under:
    - `backend/app/enterprise/` (see also [`backend/app/enterprise/LICENSE`](backend/app/enterprise/LICENSE))
    - `frontend/src/enterprise/`
-5. **Commercial Redistribution or Hosted Services:** Incorporating Spec2Ship AI Assistant (in whole or in part) into a commercial product, managed service, SaaS offering, or paid consulting platform.
+5. **Commercial Redistribution or Hosted Services:** Incorporating Spec2Ship Project Assistant (in whole or in part) into a commercial product, managed service, SaaS offering, or paid consulting platform.
 
 ## 2. Proprietary Boundary (`enterprise/` Packages)
 
@@ -33,7 +33,7 @@ All files inside `backend/app/enterprise/` and `frontend/src/enterprise/` are **
 
 Depending on the executed commercial agreement, an Enterprise Edition license may include:
 
-- Right to deploy Spec2Ship AI Assistant across commercial teams, multiple workspaces, and centralized servers/VPCs.
+- Right to deploy Spec2Ship Project Assistant across commercial teams, multiple workspaces, and centralized servers/VPCs.
 - Authorized use of `ORCH_EDITION=enterprise` and all modules under `backend/app/enterprise/` and `frontend/src/enterprise/` (including Enterprise Auth/SSO, Multi-Tenant Export/Import, Retention Policies, Extensions Evaluation Gate, and future Enterprise Roadmap capabilities as released).
 - Support SLAs, onboarding assistance, security questionnaires, and custom integration agreements.
 

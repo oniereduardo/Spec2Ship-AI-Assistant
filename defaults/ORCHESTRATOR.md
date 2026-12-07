@@ -1,4 +1,4 @@
-# 🛰️ Spec2Ship AI Assistant — Regla maestra
+# 🛰️ Spec2Ship Project Assistant — Regla maestra
 
 Punto de entrada único para los agentes de IA (Claude Code, Antigravity, OpenCode u otros) en cualquier proyecto registrado.
 
@@ -24,7 +24,7 @@ Punto de entrada único para los agentes de IA (Claude Code, Antigravity, OpenCo
 | `projects/orchestrator.db` | Proyectos, tareas, mensajes, tests y red de casos de uso (SQLite). |
 | `projects/<id>/` | `context/` (mapa del código), `rules/`, `skills/` y `artifacts/` del proyecto. |
 | `artifacts/` | Artefactos generales (sin proyecto). |
-| `app/` | El programa (repositorio de Spec2Ship AI Assistant). |
+| `app/` | El programa (repositorio de Spec2Ship Project Assistant). |
 
 ## Arranque
 ```bash

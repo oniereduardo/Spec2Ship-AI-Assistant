@@ -1,4 +1,4 @@
-# Getting Started · Spec2Ship AI Assistant
+# Getting Started · Spec2Ship Project Assistant
 
 > [Leer esta guía en español](getting-started.es.md)
 

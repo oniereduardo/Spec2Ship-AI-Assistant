@@ -282,7 +282,7 @@ class TestUnixInstallerRealFlows:
         assert "import packaging" not in content, "install.sh no debe depender de packaging"
         assert 'cat > "$ORCH_ROOT/bin/org"' in content
         assert "/usr/local/bin/org" in content
-        assert "Spec2Ship AI Assistant.app" in content
+        assert "Spec2Ship Project Assistant.app" in content
         assert "Spec2Ship.command" in content
         assert "spec2ship.desktop" in content
 

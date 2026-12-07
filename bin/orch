@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""orch — cliente mínimo de Spec2Ship AI Assistant para agentes (solo stdlib).
+"""orch — cliente mínimo de Spec2Ship Project Assistant para agentes (solo stdlib).
 
 El proyecto se detecta por el directorio actual (cwd dentro de la ruta registrada);
 se puede forzar con -p <id>. Las tareas se referencian por id numérico o por código (WEB-040).
@@ -292,7 +292,7 @@ def main():
                 server = json.loads(r.read().decode()).get("version", "?")
         except (OSError, ValueError):
             server = "sin conexión"
-        print(f"Spec2Ship AI Assistant {local_version()} · backend: {server} · código: {APP_DIR}")
+        print(f"Spec2Ship Project Assistant {local_version()} · backend: {server} · código: {APP_DIR}")
         return
     if len(sys.argv) >= 2 and sys.argv[1] in ("update", "open"):
         if os.name == "nt":  # Windows: sin bash

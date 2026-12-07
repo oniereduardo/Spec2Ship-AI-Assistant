@@ -331,7 +331,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
       Notification.permission === "granted"
     ) {
       try {
-        new Notification("Spec2Ship AI Assistant", {
+        new Notification("Spec2Ship Project Assistant", {
           body,
           tag: `s2s-test-${Date.now()}`,
         });
@@ -342,7 +342,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
     }
     try {
       await api.post("/api/actions/notify", {
-        title: "Spec2Ship AI Assistant",
+        title: "Spec2Ship Project Assistant",
         message: body,
       });
       toast(
@@ -5044,7 +5044,7 @@ function SystemSection() {
                 className="mono"
                 style={{ fontSize: 11, color: "var(--muted)" }}
               >
-                Spec2Ship AI Assistant {data.version}
+                Spec2Ship Project Assistant {data.version}
               </span>
             )
           }

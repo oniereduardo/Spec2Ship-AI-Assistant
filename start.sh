@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arranca el backend de Spec2Ship AI Assistant en segundo plano (sirve también el panel compilado).
+# Arranca el backend de Spec2Ship Project Assistant en segundo plano (sirve también el panel compilado).
 #   ./start.sh                    solo backend → http://127.0.0.1:$ORCH_PORT (por defecto 8000)
 #   ./start.sh --dev              además el servidor de desarrollo del panel (Vite, :5173)
 #   ./start.sh --open             abre el panel web en el navegador al terminar
@@ -281,7 +281,7 @@ EOF
     mkdir -p "$unit_dir"
     cat > "$unit" <<EOF
 [Unit]
-Description=Spec2Ship AI Assistant One-Shot Auto-Start
+Description=Spec2Ship Project Assistant One-Shot Auto-Start
 
 [Service]
 Type=oneshot
@@ -339,7 +339,7 @@ preflight_check() {
   # 2) Bloquear arranque si hay un reinicio pendiente (wsl_pending_reboot=true)
   if [[ "$ST_WSL_PENDING" == "true" ]]; then
     printf '\n%s⚠ ARRANQUE BLOQUEADO: hay un reinicio pendiente de WSL/sistema (wsl_pending_reboot=true).%s\n' "$C_YELLOW" "$C_NC" >&2
-    printf '  Reinicia el equipo antes de iniciar Spec2Ship AI Assistant.\n' >&2
+    printf '  Reinicia el equipo antes de iniciar Spec2Ship Project Assistant.\n' >&2
     if [[ "$PREFLIGHT_ONLY" == "0" && -t 0 && -z "${CI:-}" && "${ORCH_NON_INTERACTIVE:-0}" != "1" ]]; then
       printf '  ¿Deseas reiniciar ahora y programar el auto-arranque temporal del orquestador? [S/n] '
       local ans=""

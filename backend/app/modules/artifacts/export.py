@@ -593,7 +593,7 @@ def to_docx(md: str, title: str, dest: Path, meta_line: str = "", base_dir: Path
         s.font.size = Pt(size)
         s.font.color.rgb = RGBColor(0x14, 0x17, 0x1C)
     doc.core_properties.title = title
-    doc.core_properties.author = "Spec2Ship AI Assistant"
+    doc.core_properties.author = "Spec2Ship Project Assistant"
     if meta_line:
         p = doc.add_paragraph()
         r = p.add_run(meta_line)

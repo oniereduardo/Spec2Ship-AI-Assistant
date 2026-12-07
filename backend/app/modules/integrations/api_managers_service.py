@@ -661,7 +661,7 @@ def _create_tasks_for_missing(
                 project_id=proj["id"],
                 task_id=t["id"],
                 kind="status",
-                agent="Spec2Ship AI Assistant",
+                agent="Spec2Ship Project Assistant",
                 message=f"Tarea planificada desde API Manager «{mgr['name']}» ({n} endpoint{'s' if n != 1 else ''})",
             )
             subs = []

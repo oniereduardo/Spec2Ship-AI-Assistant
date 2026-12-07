@@ -1,4 +1,4 @@
-﻿# Instalador interactivo multiplataforma de Spec2Ship AI Assistant para Windows (PowerShell 5.1+ / 7+).
+﻿# Instalador interactivo multiplataforma de Spec2Ship Project Assistant para Windows (PowerShell 5.1+ / 7+).
 #
 # No se ejecuta directamente: lo lanza el arranque install.ps1 (ASCII y sin BOM, para que funcione con irm | iex),
 # que lo ejecuta como archivo. Este script necesita el BOM UTF-8: sin él, Windows PowerShell 5.1 lo lee como ANSI.
@@ -670,7 +670,7 @@ function Get-ToolEducation([string]$Tool) {
     'git' {
       return @{
         title       = 'Git 2.x (control de versiones y análisis de repositorios)'
-        purpose     = 'Clona y actualiza Spec2Ship AI Assistant, y permite a los agentes inspeccionar ramas, diffs y commits de tus proyectos.'
+        purpose     = 'Clona y actualiza Spec2Ship Project Assistant, y permite a los agentes inspeccionar ramas, diffs y commits de tus proyectos.'
         performance = 'Imprescindible para detectar cambios incrementales y evitar re-analizar proyectos completos.'
         url         = 'https://git-scm.com'
         winget_id   = 'Git.Git'
@@ -1013,17 +1013,20 @@ function Create-VisualLauncher([hashtable]$State) {
     try {
       $shell = New-Object -ComObject WScript.Shell
       $desktop = [Environment]::GetFolderPath('Desktop')
-      $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Spec2Ship AI Assistant'
+      $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Spec2Ship Project Assistant'
       New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
+      # Accesos directos con el nombre anterior del producto (Spec2Ship AI Assistant): se sustituyen por los nuevos
+      Remove-Item -LiteralPath (Join-Path $desktop 'Spec2Ship AI Assistant.lnk') -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'Spec2Ship AI Assistant') -Recurse -Force -ErrorAction SilentlyContinue
 
       foreach ($lnkPath in @(
-        (Join-Path $desktop 'Spec2Ship AI Assistant.lnk'),
-        (Join-Path $startMenu 'Spec2Ship AI Assistant.lnk')
+        (Join-Path $desktop 'Spec2Ship Project Assistant.lnk'),
+        (Join-Path $startMenu 'Spec2Ship Project Assistant.lnk')
       )) {
         $sc = $shell.CreateShortcut($lnkPath)
         $sc.TargetPath = $launcherBat
         $sc.WorkingDirectory = $script:Root
-        $sc.Description = 'Spec2Ship AI Assistant — Orquestador de Agentes IA'
+        $sc.Description = 'Spec2Ship Project Assistant — Orquestador de Agentes IA'
         $sc.WindowStyle = 7  # Minimizado para lanzamiento limpio sin consola visible
         if (Test-Path $targetIco) { $sc.IconLocation = "$targetIco,0" }
         $sc.Save()
@@ -1043,7 +1046,7 @@ function Create-VisualLauncher([hashtable]$State) {
 
 function Install-Orch {
   Show-S2SBanner
-  Write-Host "🛰  Spec2Ship AI Assistant — Instalador interactivo para Windows" -ForegroundColor Cyan
+  Write-Host "🛰  Spec2Ship Project Assistant — Instalador interactivo para Windows" -ForegroundColor Cyan
   Write-Host "   Carpeta de datos: $script:Root"
   Write-Host "   Estado:           $script:StateFile"
   if ($WhatIf) { Write-Host '   Modo:             SIMULACIÓN (-WhatIf, sin cambios en disco)' -ForegroundColor DarkGray }
@@ -1193,7 +1196,7 @@ function Install-Orch {
 
   $verLabel = if (Test-Path (Join-Path $script:App 'VERSION')) { (Get-Content (Join-Path $script:App 'VERSION') -Raw).Trim() } else { '' }
   Write-Host ''
-  Write-Ok "Spec2Ship AI Assistant $verLabel instalado correctamente"
+  Write-Ok "Spec2Ship Project Assistant $verLabel instalado correctamente"
   Write-Info "  Código: $script:App"
   Write-Info "  Datos:  $script:Root"
 

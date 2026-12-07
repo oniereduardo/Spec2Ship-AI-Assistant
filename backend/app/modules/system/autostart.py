@@ -2,7 +2,7 @@
 
 - macOS:   ~/Library/LaunchAgents/com.ai-orchestrator.backend.plist (launchd, RunAtLoad).
 - Linux:   ~/.config/systemd/user/ai-orchestrator.service (systemctl --user enable).
-- Windows: «Spec2Ship AI Assistant.cmd» en la carpeta Inicio del usuario (ejecuta start.ps1 oculto).
+- Windows: «Spec2Ship Project Assistant.cmd» en la carpeta Inicio del usuario (ejecuta start.ps1 oculto).
 
 Activarlo no arranca un segundo backend ahora: surte efecto en el próximo inicio de sesión.
 """
@@ -32,7 +32,7 @@ def target() -> Path | None:
     if s == "Linux":
         return _home() / ".config" / "systemd" / "user" / "ai-orchestrator.service"
     if s == "Windows":
-        return _startup() / "Spec2Ship AI Assistant.cmd"
+        return _startup() / "Spec2Ship Project Assistant.cmd"
     return None
 
 
@@ -43,7 +43,9 @@ def _startup() -> Path:
 
 def _legacy() -> list[Path]:
     """Lanzadores con el nombre anterior del producto (se reconocen y se retiran al activar/desactivar)."""
-    return [_startup() / "AI Orchestrator.cmd"] if system() == "Windows" else []
+    if system() != "Windows":
+        return []
+    return [_startup() / name for name in ("AI Orchestrator.cmd", "Spec2Ship AI Assistant.cmd")]
 
 
 def _uvicorn() -> Path:
@@ -62,7 +64,7 @@ def render() -> str:
         args = "".join(f"\n    <string>{escape(a)}</string>" for a in _args())
         return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Creado por Spec2Ship AI Assistant: arranca el backend al iniciar sesión. Se quita desde Ajustes › Sistema. -->
+<!-- Creado por Spec2Ship Project Assistant: arranca el backend al iniciar sesión. Se quita desde Ajustes › Sistema. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -90,9 +92,9 @@ def render() -> str:
 """
     if s == "Linux":
         cmd = " ".join(f'"{a}"' if " " in a else a for a in _args())
-        return f"""# Creado por Spec2Ship AI Assistant: arranca el backend al iniciar sesión. Se quita desde Ajustes › Sistema.
+        return f"""# Creado por Spec2Ship Project Assistant: arranca el backend al iniciar sesión. Se quita desde Ajustes › Sistema.
 [Unit]
-Description=Spec2Ship AI Assistant (backend local)
+Description=Spec2Ship Project Assistant (backend local)
 
 [Service]
 WorkingDirectory={APP_ROOT / "backend"}
@@ -106,7 +108,7 @@ StandardError=append:{logs / "backend.log"}
 WantedBy=default.target
 """
     if s == "Windows":
-        return ("@echo off\r\nrem Creado por Spec2Ship AI Assistant: arranca el backend al iniciar sesión.\r\n"
+        return ("@echo off\r\nrem Creado por Spec2Ship Project Assistant: arranca el backend al iniciar sesión.\r\n"
                 f'set "ORCH_ROOT={ORCH_ROOT}"\r\n'
                 f'powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{APP_ROOT / "start.ps1"}"\r\n')
     raise ValueError(f"El arranque automático no está disponible en {s}")

@@ -1,4 +1,4 @@
-# Guía de inicio · Spec2Ship AI Assistant
+# Guía de inicio · Spec2Ship Project Assistant
 
 > [Read this guide in English](getting-started.en.md)
 

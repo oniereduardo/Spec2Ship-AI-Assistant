@@ -1,4 +1,4 @@
-# Guía de Arquitectura Empresarial y Licenciamiento — Spec2Ship AI Assistant
+# Guía de Arquitectura Empresarial y Licenciamiento — Spec2Ship Project Assistant
 
 > **Aviso de Licenciamiento:** El uso corporativo, multi-usuario, el despliegue en servidores centrales/VPC y cualquier acceso o ejecución de `ORCH_EDITION=enterprise`, `backend/app/enterprise/` o `frontend/src/enterprise/` requieren una **Licencia Comercial Vigente** emitida por el titular de los derechos de autor. Consulta [`LICENSE-COMMERCIAL.md`](../LICENSE-COMMERCIAL.md) y [`backend/app/enterprise/LICENSE`](../backend/app/enterprise/LICENSE).
 
@@ -8,7 +8,7 @@
 
 ## 1. Visión General: Community vs. Enterprise
 
-**Spec2Ship AI Assistant** comparte un núcleo modular sobre **PostgreSQL 16 + SQLAlchemy 2 + Alembic** y **FastAPI + React 18**, pero separa estrictamente la operación individual local (**Community Edition**) de la operación corporativa centralizada (**Enterprise Edition**) mediante la variable `ORCH_EDITION` (`community` por defecto | `enterprise`).
+**Spec2Ship Project Assistant** comparte un núcleo modular sobre **PostgreSQL 16 + SQLAlchemy 2 + Alembic** y **FastAPI + React 18**, pero separa estrictamente la operación individual local (**Community Edition**) de la operación corporativa centralizada (**Enterprise Edition**) mediante la variable `ORCH_EDITION` (`community` por defecto | `enterprise`).
 
 - En modo `community`, `app/main.py` **nunca importa ni monta** el paquete `backend/app/enterprise/` y `CommunityWorkspaceContextProvider` resuelve siempre `workspace_id='default'` y `user_id='default'` sin login.
 - En modo `enterprise`, `register_enterprise(app)` inyecta `EnterpriseWorkspaceContextProvider` en `app/core/context.py` y monta los endpoints bajo `/api/enterprise/*`, respetando la frontera unidireccional estricta:
@@ -116,7 +116,7 @@ Cada proyecto define su `methodology_key`:
 
 Una **Licencia Comercial Enterprise** emitida por el titular de los derechos de autor (ver [`LICENSE-COMMERCIAL.md`](../LICENSE-COMMERCIAL.md)) autoriza:
 
-- Uso de **Spec2Ship AI Assistant** dentro de empresas, startups, consultoras u organizaciones con fines comerciales.
+- Uso de **Spec2Ship Project Assistant** dentro de empresas, startups, consultoras u organizaciones con fines comerciales.
 - Despliegue en infraestructura compartida, servidores internos, nubes privadas o entornos VPC.
 - Activación y uso en producción de `ORCH_EDITION=enterprise` y de los módulos propietarios bajo `backend/app/enterprise/` y `frontend/src/enterprise/`.
 - Acceso a futuras entregas del `[Roadmap / Enterprise]` según el plan contratado, junto con soporte técnico prioritario y acompañamiento de integración.

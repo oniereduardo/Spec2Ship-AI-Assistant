@@ -908,7 +908,7 @@ export default function Onboarding({
             borderBottom: "1px solid var(--line)",
           }}
         >
-          <span title="Spec2Ship AI Assistant">
+          <span title="Spec2Ship Project Assistant">
             <Logo size={28} />
           </span>
 

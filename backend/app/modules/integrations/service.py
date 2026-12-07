@@ -34,7 +34,7 @@ CATALOG = {
     **pv.PROVIDER_SPECS,
 }
 _last_test: dict[str, dict] = {}
-UA = "Spec2Ship AI Assistant (local)"
+UA = "Spec2Ship Project Assistant (local)"
 
 
 def basecamp_credentials() -> dict[str, str]:

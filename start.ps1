@@ -1,4 +1,4 @@
-﻿# Arranca el backend de Spec2Ship AI Assistant en segundo plano (Windows). Sirve también el panel compilado.
+﻿# Arranca el backend de Spec2Ship Project Assistant en segundo plano (Windows). Sirve también el panel compilado.
 #   .\start.ps1                 solo backend → http://127.0.0.1:$env:ORCH_PORT (por defecto 8000)
 #   .\start.ps1 -Dev            además el servidor de desarrollo del panel (Vite, :5173)
 #   .\start.ps1 -Open           abre el panel web al terminar de arrancar
@@ -327,7 +327,7 @@ function Invoke-PreflightCheck {
   if ($state.wsl_pending_reboot -eq $true) {
     Write-Host ''
     Write-Host '⚠ ARRANQUE BLOQUEADO: WSL 2 está pendiente de reinicio (wsl_pending_reboot=true).' -ForegroundColor Yellow
-    Write-Host '  Debes reiniciar Windows antes de iniciar Spec2Ship AI Assistant para evitar errores de virtualización y red.'
+    Write-Host '  Debes reiniciar Windows antes de iniciar Spec2Ship Project Assistant para evitar errores de virtualización y red.'
     $interactive = (-not $PreflightOnly) -and (-not $env:CI) -and ($env:ORCH_NON_INTERACTIVE -ne '1')
     try { if ([Console]::IsInputRedirected) { $interactive = $false } } catch { }
 

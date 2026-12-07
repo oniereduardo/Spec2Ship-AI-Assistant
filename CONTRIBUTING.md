@@ -1,4 +1,4 @@
-# Contribuir a Spec2Ship AI Assistant / Contributing to Spec2Ship AI Assistant
+# Contribuir a Spec2Ship Project Assistant / Contributing to Spec2Ship Project Assistant
 
 ¡Gracias por tu interés en contribuir! Este proyecto opera bajo **Licenciamiento Dual**: **PolyForm Noncommercial 1.0.0** para la Community Edition ([LICENSE](LICENSE)) y **Licencia Comercial** para uso corporativo y paquetes Enterprise ([LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)). / Thanks for your interest in contributing! This project uses **Dual Licensing**: **PolyForm Noncommercial 1.0.0** for Community Edition ([LICENSE](LICENSE)) and a **Commercial License** for corporate use and Enterprise packages ([LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)).
 

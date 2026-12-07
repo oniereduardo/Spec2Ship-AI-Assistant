@@ -1,4 +1,4 @@
-# Marca · Spec2Ship AI Assistant
+# Marca · Spec2Ship Project Assistant
 
 Marca v2. Los agentes de IA son los que llevan cada *spec* hasta dejarla lista, así que el isotipo es un agente: un robot en el centro de una red neuronal. Sus conexiones salen como sinapsis hacia otros nodos, igual que en la vista de red de la app. El «2» del nombre lleva el color de acento porque marca el paso de la spec al envío.
 
@@ -15,7 +15,7 @@ Marca v2. Los agentes de IA son los que llevan cada *spec* hasta dejarla lista, 
 En los SVG del logotipo el texto está convertido a trazos (Inter), así que no dependen de fuentes instaladas.
 
 ## Reglas
-- **Tipografía:** «Spec2Ship» en Inter SemiBold, −1,5 %; «AI Assistant» en Inter Medium, +2 %.
+- **Tipografía:** «Spec2Ship» en Inter SemiBold, −1,5 %; «Project Assistant» en Inter Medium, +2 %.
 - **Isotipo:** esquinas r = 8/32. Desde 24 px se usa el completo; por debajo de 20 px las sinapsis se funden, así que el favicon y los iconos diminutos usan la versión simple. Logotipo: mínimo 120 px de ancho.
 - **Espacio libre:** alrededor del logotipo, al menos un tercio de la altura del isotipo. Sin sombras, sin contornos y sin cambiar los colores del degradado.
 - **En la interfaz** el «2» usa el acento del tema (`--acc`), así cambia solo entre oscuro y claro (`frontend/src/components/Brand.jsx`).

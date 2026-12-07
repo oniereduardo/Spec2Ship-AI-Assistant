@@ -1,5 +1,5 @@
 @echo off
-REM Lanzador de Spec2Ship AI Assistant para Windows con pre-flight check (CA-06).
+REM Lanzador de Spec2Ship Project Assistant para Windows con pre-flight check (CA-06).
 REM   start.bat                    arranca el backend en segundo plano
 REM   start.bat --dev              arranca backend + servidor Vite (:5173)
 REM   start.bat --open             arranca y abre el panel web en el navegador
@@ -35,7 +35,7 @@ if exist "%STATE_FILE%" (
   if not errorlevel 1 (
     echo.
     echo [AVISO] ARRANQUE BLOQUEADO: WSL 2 requiere reiniciar Windows ^(wsl_pending_reboot=true^).
-    echo Reinicia el equipo antes de iniciar Spec2Ship AI Assistant.
+    echo Reinicia el equipo antes de iniciar Spec2Ship Project Assistant.
     set "CHOICE="
     set /p "CHOICE=Deseas reiniciar Windows ahora? [S/n]: "
     if "%CHOICE%"=="" set "CHOICE=S"
@@ -53,5 +53,5 @@ exit /b 1
 
 :DO_REBOOT
 echo Reiniciando Windows en 5 segundos...
-shutdown /r /t 5 /c "Reinicio requerido para completar WSL 2 antes de iniciar Spec2Ship AI Assistant"
+shutdown /r /t 5 /c "Reinicio requerido para completar WSL 2 antes de iniciar Spec2Ship Project Assistant"
 exit /b 0

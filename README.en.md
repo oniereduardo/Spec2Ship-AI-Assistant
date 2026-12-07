@@ -1,8 +1,8 @@
-<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/spec2ship-logo-dark.svg"><img alt="Spec2Ship AI Assistant" src="docs/brand/spec2ship-logo-light.svg" width="295"></picture></h1>
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/spec2ship-logo-dark.svg"><img alt="Spec2Ship Project Assistant" src="docs/brand/spec2ship-logo-light.svg" width="295"></picture></h1>
 
 > [Leer en español](README.md) · [Enterprise Architecture & Licensing](docs/ENTERPRISE.md) · [Getting Started (EN)](docs/getting-started.en.md) · [Guía de inicio (ES)](docs/getting-started.es.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Community License](LICENSE) · [Commercial License](LICENSE-COMMERCIAL.md)
 
-**Spec2Ship AI Assistant** is an **Architectural Control Plane and Multi-Agent AI Orchestrator** built to coordinate coding agents (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot, or custom agents) across interconnected repositories.
+**Spec2Ship Project Assistant** is an **Architectural Control Plane and Multi-Agent AI Orchestrator** built to coordinate coding agents (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot, or custom agents) across interconnected repositories.
 
 Key capabilities implemented today:
 - **Cross-Project Relational Memory Graph (PostgreSQL 16 + SQLAlchemy 2 + Alembic):** connects projects, modules, operational rules, skills, and API contracts via canonical identities (`canonical_key`) and typed edges (`EXPOSES`, `CONSUMES`, `IMPLEMENTS`, `GOVERNED_BY`, `DEPENDS_ON`).
@@ -79,7 +79,7 @@ psql -d postgres -c "CREATE DATABASE spec2ship;"
 
 ## Dual Licensing
 
-Spec2Ship AI Assistant operates under a **Dual Licensing** model (replacing its prior open-source license):
+Spec2Ship Project Assistant operates under a **Dual Licensing** model (replacing its prior open-source license):
 
 - **Community Edition:** Licensed under **[PolyForm Noncommercial License 1.0.0](LICENSE)** for individual, local-first, strictly noncommercial use.
 - **Enterprise Edition:** Any corporate, commercial, organizational, multi-user, or centralized/VPC deployment—and any use of `ORCH_EDITION=enterprise`, [`backend/app/enterprise/`](backend/app/enterprise/LICENSE), or `frontend/src/enterprise/`—requires a valid **Commercial Enterprise License** under **[LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)**.

@@ -62,7 +62,7 @@ def block(agent: str, lang: str | None = None) -> str:
     start_cmd = f"{root}\\start.ps1" if is_win else f"{root}/start.sh --api"
     lang = lang or settings.load().get("language", "es")
     if lang == "en":
-        body = f"""## Spec2Ship AI Assistant
+        body = f"""## Spec2Ship Project Assistant
 
 You are **{agent}**. In the projects registered in the orchestrator (`{orch_projects}`):
 
@@ -76,7 +76,7 @@ You are **{agent}**. In the projects registered in the orchestrator (`{orch_proj
 
 Outside those projects, this block does not apply."""
     else:
-        body = f"""## Spec2Ship AI Assistant
+        body = f"""## Spec2Ship Project Assistant
 
 Eres **{agent}**. En los proyectos registrados en el orquestador (`{orch_projects}`):
 

@@ -1,8 +1,8 @@
-<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/spec2ship-logo-dark.svg"><img alt="Spec2Ship AI Assistant" src="docs/brand/spec2ship-logo-light.svg" width="295"></picture></h1>
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/spec2ship-logo-dark.svg"><img alt="Spec2Ship Project Assistant" src="docs/brand/spec2ship-logo-light.svg" width="295"></picture></h1>
 
 > [Read in English](README.en.md) · [Guía Enterprise y Licenciamiento](docs/ENTERPRISE.md) · [Guía de inicio (ES)](docs/getting-started.es.md) · [Getting Started (EN)](docs/getting-started.en.md) · [Changelog](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) · [Licencia Community](LICENSE) · [Licencia Comercial](LICENSE-COMMERCIAL.md)
 
-**Spec2Ship AI Assistant** es un **Plano de Control Arquitectónico y Orquestador Multi-Agente de IA** diseñado para coordinar agentes de desarrollo (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot o agentes propios) sobre uno o varios repositorios interconectados.
+**Spec2Ship Project Assistant** es un **Plano de Control Arquitectónico y Orquestador Multi-Agente de IA** diseñado para coordinar agentes de desarrollo (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot o agentes propios) sobre uno o varios repositorios interconectados.
 
 Resuelve la fragmentación entre agentes mediante:
 - **Grafo de Memoria Relacional Cross-Project (PostgreSQL 16 + SQLAlchemy 2 + Alembic):** conecta proyectos, módulos, reglas operativas, habilidades y contratos API bajo identidades canónicas (`canonical_key`) y relaciones tipadas (`EXPOSES`, `CONSUMES`, `IMPLEMENTS`, `GOVERNED_BY`, `DEPENDS_ON`).

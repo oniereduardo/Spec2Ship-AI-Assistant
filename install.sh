@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instalador interactivo multiplataforma de Spec2Ship AI Assistant para macOS y Linux.
+# Instalador interactivo multiplataforma de Spec2Ship Project Assistant para macOS y Linux.
 #
 #   curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
 #
@@ -42,7 +42,7 @@ while [[ $# -gt 0 ]]; do
     --no-pause) NO_PAUSE=1; shift ;;
     -h|--help)
       cat <<'HELP'
-Instalador interactivo de Spec2Ship AI Assistant para macOS y Linux.
+Instalador interactivo de Spec2Ship Project Assistant para macOS y Linux.
 Opciones:
   ORCH_ROOT=~/.ai-orchestrator   carpeta de datos (el código va en $ORCH_ROOT/app)
   ORCH_REPO=<url git>            repositorio a clonar
@@ -475,7 +475,7 @@ show_tool_education() {
   case "$tool" in
     git)
       printf '  %s┌─ Git 2.x (%s)%s\n' "$C_YELLOW" "$reason" "$C_NC"
-      printf '  │  ¿Para qué sirve?: Clona y actualiza Spec2Ship AI Assistant, y permite analizar ramas, commits y diffs.\n'
+      printf '  │  ¿Para qué sirve?: Clona y actualiza Spec2Ship Project Assistant, y permite analizar ramas, commits y diffs.\n'
       printf '  │  Rendimiento:      Detecta cambios incrementales en tus repositorios sin re-escanear todo el código.\n'
       printf '  %s└─ Descarga manual:  https://git-scm.com%s\n' "$C_DIM" "$C_NC"
       ;;
@@ -544,7 +544,7 @@ create_cli_launchers() {
   # Comando global principal 'org' (CA-03) -> apunta al CLI de Spec2Ship
   cat > "$ORCH_ROOT/bin/org" <<EOF
 #!/usr/bin/env bash
-# Lanzador global 'org': el código vive en $APP (Spec2Ship AI Assistant).
+# Lanzador global 'org': el código vive en $APP (Spec2Ship Project Assistant).
 ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
 export ORCH_ROOT="\${ORCH_ROOT:-\$ROOT}"
 exec "\$ROOT/app/bin/orch" "\$@"
@@ -554,7 +554,7 @@ EOF
   for f in orch orch-open orch-test orch-update; do
     cat > "$ORCH_ROOT/bin/$f" <<EOF
 #!/usr/bin/env bash
-# Lanzador: el código vive en $APP (repositorio de Spec2Ship AI Assistant).
+# Lanzador: el código vive en $APP (repositorio de Spec2Ship Project Assistant).
 ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
 export ORCH_ROOT="\${ORCH_ROOT:-\$ROOT}"
 exec "\$ROOT/app/bin/$f" "\$@"
@@ -565,7 +565,7 @@ EOF
   for f in start.sh stop.sh; do
     cat > "$ORCH_ROOT/$f" <<EOF
 #!/usr/bin/env bash
-# Lanzador: el código vive en $APP (repositorio de Spec2Ship AI Assistant).
+# Lanzador: el código vive en $APP (repositorio de Spec2Ship Project Assistant).
 ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 export ORCH_ROOT="\${ORCH_ROOT:-\$ROOT}"
 exec "\$ROOT/app/$f" "\$@"
@@ -607,11 +607,11 @@ register_org_in_path() {
   fi
 
   # 2) Añadir $ORCH_ROOT/bin al perfil de shell del usuario (sin duplicar)
-  local line="export PATH=\"$ORCH_ROOT/bin:\$PATH\"  # Spec2Ship AI Assistant"
+  local line="export PATH=\"$ORCH_ROOT/bin:\$PATH\"  # Spec2Ship Project Assistant"
   local added="" rc
   for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
     [[ -f "$rc" ]] || continue
-    if ! grep -qE "# (AI Orchestrator|Spec2Ship AI Orquestor|Spec2Ship AI Assistant)" "$rc" 2>/dev/null; then
+    if ! grep -qE "# (AI Orchestrator|Spec2Ship AI Orquestor|Spec2Ship AI Assistant|Spec2Ship Project Assistant)" "$rc" 2>/dev/null; then
       printf '\n%s\n' "$line" >> "$rc"
       added="$added $rc"
     fi
@@ -661,7 +661,7 @@ create_visual_launcher() {
 
   if [[ "$WHAT_IF" == "1" ]]; then
     if [[ "$OS_NAME" == "Darwin" ]]; then
-      printf '  %s[WHATIF] Crearía ~/Applications/Spec2Ship AI Assistant.app (con spec2ship.icns) y %s/Spec2Ship.command%s\n' "$C_DIM" "$ORCH_ROOT" "$C_NC"
+      printf '  %s[WHATIF] Crearía ~/Applications/Spec2Ship Project Assistant.app (con spec2ship.icns) y %s/Spec2Ship.command%s\n' "$C_DIM" "$ORCH_ROOT" "$C_NC"
     else
       printf '  %s[WHATIF] Crearía ~/.local/share/applications/spec2ship.desktop (con spec2ship-isotipo-512.png)%s\n' "$C_DIM" "$C_NC"
     fi
@@ -673,7 +673,9 @@ create_visual_launcher() {
   local source_png="$APP/docs/brand/spec2ship-isotipo-512.png"
 
   if [[ "$OS_NAME" == "Darwin" ]]; then
-    local app_dir="$HOME/Applications/Spec2Ship AI Assistant.app"
+    local app_dir="$HOME/Applications/Spec2Ship Project Assistant.app"
+    # App con el nombre anterior del producto: se sustituye por la nueva
+    rm -rf "$HOME/Applications/Spec2Ship AI Assistant.app"
     local macos_dir="$app_dir/Contents/MacOS"
     local res_dir="$app_dir/Contents/Resources"
     mkdir -p "$macos_dir" "$res_dir"
@@ -690,9 +692,9 @@ create_visual_launcher() {
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>Spec2Ship AI Assistant</string>
+  <string>Spec2Ship Project Assistant</string>
   <key>CFBundleDisplayName</key>
-  <string>Spec2Ship AI Assistant</string>
+  <string>Spec2Ship Project Assistant</string>
   <key>CFBundleIdentifier</key>
   <string>com.spec2ship.ai-assistant</string>
   <key>CFBundleVersion</key>
@@ -738,7 +740,7 @@ EOF
     cat > "$desktop_file" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Spec2Ship AI Assistant
+Name=Spec2Ship Project Assistant
 Comment=Plano de control arquitectónico y orquestador de agentes IA
 Exec=bash -lc 'export ORCH_ROOT="$ORCH_ROOT"; "$ORCH_ROOT/start.sh" && source "$APP/bin/_env.sh" && open_url "\$ORCH_API/"'
 Icon=$icon_target
@@ -762,7 +764,7 @@ EOF
 
 s2s_banner
 export ORCH_BANNER_SHOWN=1  # start.sh no la repite al arrancar desde el instalador
-say "🛰  Instalando Spec2Ship AI Assistant en $ORCH_ROOT ($OS_NAME)"
+say "🛰  Instalando Spec2Ship Project Assistant en $ORCH_ROOT ($OS_NAME)"
 [[ "$WHAT_IF" == "1" ]] && printf '  %sModo simulación (--what-if): sin cambios en disco%s\n' "$C_DIM" "$C_NC"
 
 # --- Paso 1: Escaneo inicial de requisitos (CA-01) --------------------------
@@ -929,7 +931,7 @@ save_state
 VER_STR=""
 [[ -f "$APP/VERSION" ]] && VER_STR="$(cat "$APP/VERSION" 2>/dev/null || true)"
 printf '\n'
-ok "Spec2Ship AI Assistant ${VER_STR} instalado"
+ok "Spec2Ship Project Assistant ${VER_STR} instalado"
 say "  Código: $APP"
 say "  Datos:  $ORCH_ROOT"
 

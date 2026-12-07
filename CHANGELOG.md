@@ -1,6 +1,6 @@
 # Changelog
 
-Todos los cambios relevantes de **Spec2Ship AI Assistant** se documentan en este archivo.
+Todos los cambios relevantes de **Spec2Ship Project Assistant** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado usa [Semantic Versioning](https://semver.org/).
 
 ## [Sin publicar]

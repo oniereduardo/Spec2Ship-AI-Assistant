@@ -1,4 +1,4 @@
-"""Spec2Ship AI Assistant — API local (solo 127.0.0.1; escrituras con token Bearer y X-Orchestrator-Client)."""
+"""Spec2Ship Project Assistant — API local (solo 127.0.0.1; escrituras con token Bearer y X-Orchestrator-Client)."""
 import asyncio
 import os
 from contextlib import asynccontextmanager
@@ -70,7 +70,7 @@ async def lifespan(_: FastAPI):
 def create_app() -> FastAPI:
     """Factory FastAPI: monta routers Community y, solo si ORCH_EDITION='enterprise', hooks Enterprise."""
     application = FastAPI(
-        title="Spec2Ship AI Assistant",
+        title="Spec2Ship Project Assistant",
         version=app_version(),
         lifespan=lifespan,
         description="Estado, reglas, skills, MCPs y grafo de conocimiento del orquestador multi-agente.",

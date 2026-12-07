@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arranca el backend de Spec2Ship AI Assistant si no está corriendo y abre el panel en el navegador,
+# Arranca el backend de Spec2Ship Project Assistant si no está corriendo y abre el panel en el navegador,
 # filtrado por el proyecto de la carpeta indicada. Si el frontend de desarrollo (:5173) está abierto, usa ese.
 #
 #   orch-open [carpeta-del-proyecto] [--view dashboard|tasks|artifacts|…] [--no-browser]
@@ -22,7 +22,7 @@ done
 
 up() { curl -fsS -m 2 "$1" >/dev/null 2>&1; }
 
-echo "🛰  Spec2Ship AI Assistant"
+echo "🛰  Spec2Ship Project Assistant"
 if up "$API/api/health"; then
   echo "• El backend ya estaba corriendo"
 else

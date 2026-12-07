@@ -43,9 +43,9 @@ def notify_desktop(title: str, message: str) -> bool:
     system = platform.system()
     try:
         if system == "Darwin" and shutil.which("osascript"):
-            cmd = ["osascript", "-e", f'display notification "{message}" with title "{title}" subtitle "Spec2Ship AI Assistant" sound name "Glass"']
+            cmd = ["osascript", "-e", f'display notification "{message}" with title "{title}" subtitle "Spec2Ship Project Assistant" sound name "Glass"']
         elif system == "Linux" and shutil.which("notify-send"):
-            cmd = ["notify-send", "--app-name=Spec2Ship AI Assistant", title, message]
+            cmd = ["notify-send", "--app-name=Spec2Ship Project Assistant", title, message]
         elif system == "Windows" and shutil.which("powershell"):
             esc = lambda x: x.replace("'", "''")  # noqa: E731
             cmd = ["powershell", "-NoProfile", "-Command",

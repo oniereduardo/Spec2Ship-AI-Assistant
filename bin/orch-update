@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Actualiza Spec2Ship AI Assistant: descarga la última versión de la rama actual, reinstala dependencias,
+# Actualiza Spec2Ship Project Assistant: descarga la última versión de la rama actual, reinstala dependencias,
 # recompila el panel y reinicia el backend si estaba corriendo. Los datos del usuario no se tocan.
 set -euo pipefail
 APP="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,4 +30,4 @@ if [[ -n "$running_app" && "$(cd "$running_app" 2>/dev/null && pwd -P)" == "$(pw
   "$APP/stop.sh" >/dev/null 2>&1 || true
   "$APP/start.sh" --api >/dev/null
 fi
-echo "✓ Spec2Ship AI Assistant $before → $after"
+echo "✓ Spec2Ship Project Assistant $before → $after"

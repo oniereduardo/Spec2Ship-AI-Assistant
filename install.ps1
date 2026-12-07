@@ -1,4 +1,4 @@
-# Spec2Ship AI Assistant - Windows installer bootstrap (PowerShell 5.1+ / 7+).
+# Spec2Ship Project Assistant - Windows installer bootstrap (PowerShell 5.1+ / 7+).
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex

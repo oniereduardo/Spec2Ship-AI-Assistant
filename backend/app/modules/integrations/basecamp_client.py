@@ -18,7 +18,7 @@ import urllib.request
 TOKEN_URL = "https://launchpad.37signals.com/authorization/token"
 API_BASE = "https://3.basecampapi.com"
 # Basecamp exige un User-Agent con el nombre de la aplicación y un contacto: el del producto si no se configura otro.
-DEFAULT_USER_AGENT = "Spec2Ship AI Assistant (https://github.com/oniereduardo/Spec2Ship-AI-Assistant)"
+DEFAULT_USER_AGENT = "Spec2Ship Project Assistant (https://github.com/oniereduardo/Spec2Ship-AI-Assistant)"
 TIMEOUT = 30
 
 
