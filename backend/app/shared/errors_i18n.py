@@ -304,6 +304,8 @@ TEMPLATES = [
     ("El proyecto '{}' no tiene ningún API Manager o Swagger configurado", "Project '{0}' has no API Manager or Swagger configured"),
     ("Nodo '{}' no encontrado en la memoria", "Node '{0}' not found in memory"),
     ("No se pudo copiar PostgreSQL con pg_dump: {}", "Could not back up PostgreSQL with pg_dump: {0}"),
+    ("No se puede cerrar: depende de tareas abiertas ({}). Ciérralas antes o indica el motivo para cerrarla igualmente.",
+     "Cannot close: it depends on open tasks ({0}). Close them first or give a reason to close it anyway."),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]

@@ -8,6 +8,7 @@ import { ResizeHandle, usePanelWidth } from '@/shared/components/Resizable'
 import { COLUMNS, COLUMN_TARGET, PRIORITY, STATUS, TASK_TYPE, ago, tint } from '@/shared/utils/util'
 import { columnLabel, priorityLabel, statusLabel, taskTypeLabel, useT } from '@/core/i18n'
 import { DEFAULT_FILTERS, countActiveFilters, filterTasks } from '@/features/kanban/utils/taskFilters'
+import { useTaskPatch } from '@/features/kanban/utils/useTaskPatch'
 import Icon from '@/shared/components/Icons'
 import OverlayPortal from '@/shared/components/OverlayPortal'
 import Markdown from '@/shared/components/Markdown'
@@ -84,6 +85,10 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
     try {
       const r = await api.post('/api/tasks/bulk', body)
       toast(L(`${r.updated} tarea${r.updated === 1 ? '' : 's'} actualizada${r.updated === 1 ? '' : 's'}`, `${r.updated} task${r.updated === 1 ? '' : 's'} updated`))
+      if (r.skipped?.length) {
+        const refs = r.skipped.map((x) => x.code || `#${x.id}`).join(', ')
+        toast(L('Sin cerrar por dependencias abiertas', 'Not closed: open dependencies'), L(`${refs}: ciérralas una a una para confirmarlo.`, `${refs}: close them one by one to confirm.`), true)
+      }
       setSelected(new Set()); setBulkStatus(''); setBulkAgent('__keep__')
     } catch (e) { toast(L('No se pudo actualizar', 'Could not update'), e.message, true) } finally { setBulkBusy(false) }
   }
@@ -122,6 +127,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
   const [dragCol, setDragCol] = useState(null)
   const [droppedId, setDroppedId] = useState(null)
 
+  const patchTask = useTaskPatch()
   const drop = async (e, col) => {
     e.preventDefault()
     const id = Number(e.dataTransfer.getData('text/task'))
@@ -131,7 +137,9 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
     if (t && !col.statuses.includes(t.status)) {
       setDroppedId(id)
       setTimeout(() => setDroppedId((cur) => (cur === id ? null : cur)), 380)
-      await api.patch(`/api/tasks/${id}`, { status: COLUMN_TARGET[col.id], note: L('Movida desde el tablero', 'Moved from board') })
+      try {
+        await patchTask(id, { status: COLUMN_TARGET[col.id], note: L('Movida desde el tablero', 'Moved from board') })
+      } catch (err) { toast(L('No se pudo mover', 'Could not move'), err.message, true) }
     }
   }
 
@@ -278,6 +286,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                               {t.blocked_by?.length ? `${L('bloqueada por', 'blocked by')} ${t.blocked_by.slice(0, 2).map((d) => d.code || `#${d.id}`).join(', ')}${t.blocked_by.length > 2 ? ` +${t.blocked_by.length - 2}` : ''}` : L('bloqueada', 'blocked')}
                             </span>
                           )}
+                          {t.reopened_deps?.length > 0 && <ReopenedDepsBadge deps={t.reopened_deps} L={L} />}
                           <PrioBars t={t} lang={lang} />
                           <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.code ? <>{t.code} <span style={{ opacity: 0.65 }}>· #{t.id}</span></> : `#${t.id}`}</span>
                         </span>
@@ -322,6 +331,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                     <span className="trunc">{t.title}</span>
                     {t.estimated_hours != null && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none' }}>{t.estimated_hours} h</span>}
                     {t.blocked_by?.length > 0 && <span className="mono" style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, color: '#F05252', border: '1px solid rgba(240,82,82,.35)', flex: 'none' }}>{L('bloqueada por', 'blocked by')} {t.blocked_by.map((d) => d.code || `#${d.id}`).join(', ')}</span>}
+                    {t.reopened_deps?.length > 0 && <ReopenedDepsBadge deps={t.reopened_deps} L={L} />}
                   </span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><ProjectIcon project={t.p} size={22} /></span>
                   <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, minWidth: 0 }}><Dot c={STATUS[t.status].color} /><span className="trunc">{statusLabel(t.status, lang)}</span></span>
@@ -389,6 +399,16 @@ function EmptyBoard({ project, projects, go, onNew }) {
   )
 }
 
+function ReopenedDepsBadge({ deps, L }) {
+  const refs = deps.map((d) => d.code || `#${d.id}`)
+  return (
+    <span className="mono" title={`${L('Cerrada con dependencias reabiertas', 'Closed with reopened dependencies')}: ${deps.map((d) => `${d.code || '#' + d.id} ${d.title}`).join(', ')}`}
+      style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, color: '#D29922', border: '1px solid rgba(210,153,34,.4)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: 'none' }}>
+      {L('dep. reabierta', 'dep. reopened')} {refs.slice(0, 2).join(', ')}{refs.length > 2 ? ` +${refs.length - 2}` : ''}
+    </span>
+  )
+}
+
 export function Dot({ c, s = 6 }) {
   return <span style={{ width: s, height: s, borderRadius: '50%', background: c, flex: 'none', display: 'inline-block' }} />
 }
@@ -445,7 +465,8 @@ function Subtasks({ t }) {
     setBusy(true)
     try { await api.post(`/api/tasks/${t.id}/subtasks`, { title: title.trim() }); setTitle('') } catch (e2) { toast(L('No se pudo añadir', 'Could not add'), e2.message, true) } finally { setBusy(false) }
   }
-  const toggle = (s) => api.patch(`/api/tasks/${s.id}`, { status: s.status === 'done' ? 'pending' : 'done', note: L('Marcada desde el panel', 'Toggled from dashboard') }).catch((e) => toast(L('No se pudo cambiar', 'Could not update'), e.message, true))
+  const patchTask = useTaskPatch()
+  const toggle = (s) => patchTask(s.id, { status: s.status === 'done' ? 'pending' : 'done', note: L('Marcada desde el panel', 'Toggled from dashboard') }).catch((e) => toast(L('No se pudo cambiar', 'Could not update'), e.message, true))
   const done = t.subtasks.filter((s) => s.status === 'done').length
   return (
     <section aria-label={L('Subtareas', 'Subtasks')} style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 18, paddingBottom: 14, borderBottom: '1px solid var(--line)' }}>
@@ -654,11 +675,15 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
               {t.review_state === 'approved' && <span style={{ color: '#2FB67C' }}>✓ {L('plan aprobado', 'plan approved')}</span>}
             </div>
           )}
-          {t && (t.blocked_by ?? []).some((d) => d.status !== 'done') && (
+          {t && (t.blocked_by ?? []).some((d) => d.status !== 'done') && (t.status === 'done' ? (
+            <div className="mono" role="note" style={{ fontSize: 11.5, padding: '7px 10px', borderRadius: 7, border: '1px solid rgba(210,153,34,.4)', background: 'rgba(210,153,34,.08)', color: '#D29922' }}>
+              {L('Cerrada con dependencias reabiertas:', 'Closed with reopened dependencies:')} {(t.blocked_by ?? []).filter((d) => d.status !== 'done').map((d) => `${d.code || `#${d.id}`} (${statusLabel(d.status, lang)})`).join(', ')}
+            </div>
+          ) : (
             <div className="mono" style={{ fontSize: 11.5, padding: '7px 10px', borderRadius: 7, border: '1px solid rgba(240,82,82,.4)', background: 'rgba(240,82,82,.08)', color: '#F05252' }}>
               {L('Bloqueada por', 'Blocked by')} {(t.blocked_by ?? []).filter((d) => d.status !== 'done').map((d) => d.code || `#${d.id}`).join(', ')}
             </div>
-          )}
+          ))}
           {t?.review_state === 'pending_review' && (
             <div className="fade" role="region" aria-label={L('Revisión del plan', 'Plan review')} style={{ border: '1px solid rgba(124,124,240,.45)', background: 'rgba(124,124,240,.08)', borderRadius: 9, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

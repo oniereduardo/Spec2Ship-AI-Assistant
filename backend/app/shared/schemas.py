@@ -161,6 +161,8 @@ class TaskPatch(BaseModel):
     estimated_hours: Optional[float] = Field(None, ge=0, le=2000)
     commits: Optional[list[str]] = None
     note: Optional[str] = Field(None, description="mensaje que se guarda en el log junto al cambio")
+    force_reason: Optional[str] = Field(None, max_length=1000,
+                                        description="motivo para cerrar (done) con dependencias abiertas; queda en el log")
 
     @field_validator("task_type", mode="before")
     @classmethod

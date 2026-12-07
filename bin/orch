@@ -12,6 +12,7 @@ se puede forzar con -p <id>. Las tareas se referencian por id numérico o por c�
   orch task new "Título" [-c WEB-050] [--priority high] [--agent "Claude Code"] [-d "desc"]
   orch task sub WEB-050 "Subtarea" [--agent Antigravity]
   orch task status WEB-050 in_progress [-m "nota"]
+  orch task status WEB-050 done --force "motivo"   # cerrar aunque tenga dependencias abiertas
   orch plan WEB-050 -f plan.md            | orch plan WEB-050 -m "1. …"
   orch log WEB-050 "mensaje" [--level success|warn|error] [--kind log|decision|note]
   orch test WEB-050 passed --suite unit --passed 42 [--failed 0] [--cmd "npm test"] [--output-file out.txt]
@@ -342,6 +343,7 @@ def main():
     x = ts.add_parser("sub"); x.add_argument("ref"); x.add_argument("title"); x.add_argument("--agent", default=""); x.add_argument("-c", "--code"); x.add_argument("--validation", default=""); x.add_argument("--hours", type=float, dest="estimated_hours")
     x = ts.add_parser("status"); x.add_argument("ref"); x.add_argument("status"); x.add_argument("-m", "--message")
     x.add_argument("--files", default=""); x.add_argument("--commits", default="")
+    x.add_argument("--force", default="", metavar="MOTIVO", help="cerrar (done) aunque tenga dependencias abiertas; el motivo queda en el log")
     x = ts.add_parser("delete"); x.add_argument("ref")
 
     x = sub.add_parser("plan"); x.add_argument("ref"); x.add_argument("-f", "--file"); x.add_argument("-m", "--message")
@@ -504,6 +506,8 @@ def main():
             return out(r, None if J else f"✓ subtarea {r['id']} creada")
         if a.action == "status":
             patch: dict = {"status": a.status, "note": a.message}
+            if a.force.strip():
+                patch["force_reason"] = a.force.strip()
             new_files = [x.strip() for x in a.files.split(",") if x.strip()]
             if new_files:
                 cur = call("GET", f"/api/tasks/{tid}")
