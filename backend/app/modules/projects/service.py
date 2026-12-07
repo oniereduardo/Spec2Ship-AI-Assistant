@@ -491,13 +491,77 @@ def update_project(project_id: str, body: ProjectPatch):
 
 
 def delete_project(project_id: str, purge_files: bool = False):
+    """Elimina un proyecto y su conocimiento privado en BD, preservando contratos canónicos compartidos."""
+    from app.core import settings as _settings
+
+    pnode = f"project:{project_id}"
+    preserved_shared = 0
     with session() as conn:
         get_project_or_404(conn, project_id)
+
+        # Preservar nodos canónicos compartidos (contratos/eventos/paquetes) vinculados a otros proyectos activos
+        # para evitar que ON DELETE CASCADE destruya trazabilidad cross-project o alertas orphaned_consumer.
+        owned_nodes = rows(
+            conn.execute(
+                "SELECT id, type, node_kind, direction FROM graph_nodes WHERE project_id=? AND type != 'project'",
+                (project_id,),
+            )
+        )
+        for n in owned_nodes:
+            nid = n["id"]
+            edges = rows(
+                conn.execute(
+                    "SELECT source, target, type FROM graph_edges WHERE source=? OR target=?",
+                    (nid, nid),
+                )
+            )
+            other_exposers: list[str] = []
+            other_consumers: list[str] = []
+            for e in edges:
+                other = e["target"] if e["source"] == nid else e["source"]
+                if other == pnode:
+                    continue
+                if other.startswith("project:"):
+                    opid = other[8:]
+                    if opid != project_id:
+                        if e["type"] == "EXPOSES":
+                            other_exposers.append(opid)
+                        elif e["type"] == "CONSUMES":
+                            other_consumers.append(opid)
+                        else:
+                            other_consumers.append(opid)
+                else:
+                    onode = row(conn.execute("SELECT project_id FROM graph_nodes WHERE id=?", (other,)).fetchone())
+                    opid = onode.get("project_id") if onode else None
+                    if opid and opid != project_id:
+                        other_consumers.append(opid)
+
+            if other_exposers or other_consumers:
+                new_owner = other_exposers[0] if other_exposers else other_consumers[0]
+                new_dir = "exposes" if other_exposers else "consumes"
+                conn.execute(
+                    "UPDATE graph_nodes SET project_id=?, direction=?, updated_at=? WHERE id=?",
+                    (new_owner, new_dir, now(), nid),
+                )
+                preserved_shared += 1
+
         conn.execute("DELETE FROM projects WHERE id=?", (project_id,))
+
+    # Limpia referencias residuales en hidden_projects si el proyecto estaba oculto
+    cfg = _settings.load()
+    hidden = list(cfg.get("hidden_projects") or [])
+    if project_id in hidden:
+        _settings.update({"hidden_projects": [h for h in hidden if h != project_id]})
+
     if purge_files:
         shutil.rmtree(PROJECTS_DIR / project_id, ignore_errors=True)
-    publish("project.deleted", {"id": project_id})
-    return {"deleted": project_id, "files_purged": purge_files}
+    publish("project.deleted", {"id": project_id, "preserved_shared_nodes": preserved_shared})
+    publish("graph.updated", {"project_id": project_id, "deleted": True})
+    return {
+        "deleted": project_id,
+        "files_purged": purge_files,
+        "preserved_shared_nodes": preserved_shared,
+    }
 
 
 class BootstrapIn(BaseModel):
@@ -506,10 +570,12 @@ class BootstrapIn(BaseModel):
 
 
 def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
-    """Prepara un proyecto recién añadido sin scripts manuales: PROJECT_MAP, red de casos de uso e instrucciones/hooks de agentes."""
+    """Prepara un proyecto recién añadido sin scripts manuales: PROJECT_MAP, grafo + contratos, MCP e instrucciones/hooks."""
     from app.core import settings as _settings
     from app.shared.schemas import ProjectMapIn
+    from app.modules.memory_graph import ingest as graph_ingest
     from app.modules.memory_graph import sync as graph_sync
+    from app.modules.integrations import mcps_service
     from app.modules.agents import hooks
     from app.modules.agents import instructions
     from app.modules.actions.handlers_service import regenerate_project_map
@@ -520,6 +586,8 @@ def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
     warnings: list[str] = []
     map_ok = False
     graph_ok = False
+    contracts_ingested = 0
+    mcp_bootstrap: dict | None = None
     agents_configured: list[dict] = []
 
     try:
@@ -536,13 +604,32 @@ def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
     except Exception as e:  # noqa: BLE001
         warnings.append(f"graph_sync: {e}")
 
+    try:
+        ing = graph_ingest.ingest_contracts(graph_ingest.IngestIn(project_id=project_id, scan_repo=True))
+        contracts_ingested = int(ing.get("contracts_detected") or 0)
+    except Exception as e:  # noqa: BLE001
+        warnings.append(f"graph_ingest: {e}")
+
     if body.install_agents:
+        try:
+            mcp_bootstrap = mcps_service.ensure_memory_graph_mcp(
+                mcps_service.BootstrapMemoryMcpIn(install_agents=False)
+            )
+        except Exception as e:  # noqa: BLE001
+            warnings.append(f"mcp_bootstrap: {e}")
+
         for ag in _settings.load().get("agents") or []:
             name = ag.get("name") or ""
             delivery = ag.get("delivery") or "manual"
             if not name or delivery in ("manual", "none"):
                 continue
-            entry: dict[str, object] = {"name": name, "delivery": delivery, "instructions": None, "hook": None}
+            entry: dict[str, object] = {
+                "name": name,
+                "delivery": delivery,
+                "instructions": None,
+                "hook": None,
+                "mcp": None,
+            }
             try:
                 res_i = instructions.apply(delivery, name, install=True, force=False)
                 entry["instructions"] = res_i.get("status")
@@ -555,6 +642,15 @@ def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
                 entry["hook"] = "installed" if res_h.get("changes") or hooks.is_installed(delivery, name) else "unchanged"
             except (ValueError, OSError) as e:
                 warnings.append(f"{name} hook: {e}")
+            try:
+                res_m = mcps_service.install_mcp_to_agent(
+                    "spec2ship-memory-graph",
+                    mcps_service.InstallAgentMcpIn(agent=name, overwrite=True),
+                )
+                entry["mcp"] = "installed" if res_m.get("installed") else "skipped"
+            except (HTTPException, ValueError, OSError) as e:
+                detail = e.detail if isinstance(e, HTTPException) else str(e)
+                warnings.append(f"{name} mcp: {detail}")
             agents_configured.append(entry)
 
     from app.core.config import DEFAULT_METHODOLOGY_KEY, METHODOLOGY_CATALOG
@@ -579,12 +675,19 @@ def bootstrap_project(project_id: str, body: BootstrapIn = BootstrapIn()):
             encoding="utf-8",
         )
         meth_rule_created = True
+        try:
+            with session() as conn:
+                graph_sync.sync_knowledge_assets(conn, [p])
+        except Exception as e:  # noqa: BLE001
+            warnings.append(f"knowledge_sync: {e}")
 
     publish("project.updated", {"id": project_id, "bootstrapped": True})
     return {
         "project_id": project_id,
         "project_map": map_ok,
         "graph_synced": graph_ok,
+        "contracts_ingested": contracts_ingested,
+        "mcp_memory_graph": mcp_bootstrap,
         "methodology": methodology,
         "methodology_rule_created": meth_rule_created,
         "agents_configured": agents_configured,

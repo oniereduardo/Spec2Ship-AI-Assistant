@@ -26,8 +26,8 @@ def _load_structured(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _resolve_ref(spec: dict[str, Any], schema: Any) -> dict[str, Any]:
-    if not isinstance(schema, dict):
+def _resolve_ref(spec: dict[str, Any], schema: Any, _depth: int = 0) -> dict[str, Any]:
+    if not isinstance(schema, dict) or _depth > 4:
         return {}
     ref = schema.get("$ref")
     if isinstance(ref, str) and ref.startswith("#/"):
@@ -35,8 +35,56 @@ def _resolve_ref(spec: dict[str, Any], schema: Any) -> dict[str, Any]:
         for part in ref[2:].split("/"):
             cur = cur.get(part) if isinstance(cur, dict) else None
         if isinstance(cur, dict):
-            return cur
-    return schema
+            return _resolve_ref(spec, cur, _depth + 1)
+    out = dict(schema)
+    if isinstance(out.get("properties"), dict) and _depth < 3:
+        out["properties"] = {
+            k: (_resolve_ref(spec, v, _depth + 1) if isinstance(v, dict) and "$ref" in v else v)
+            for k, v in out["properties"].items()
+        }
+    if isinstance(out.get("items"), dict) and "$ref" in out["items"] and _depth < 3:
+        out["items"] = _resolve_ref(spec, out["items"], _depth + 1)
+    return out
+
+
+def _spec_base_url(spec: dict[str, Any], fallback: str = "") -> str:
+    if fallback:
+        return fallback.rstrip("/")
+    servers = spec.get("servers")
+    if isinstance(servers, list) and servers:
+        first = servers[0]
+        if isinstance(first, dict) and isinstance(first.get("url"), str) and first["url"].strip():
+            return first["url"].strip().rstrip("/")
+    host = str(spec.get("host") or "").strip()
+    if host:
+        schemes = spec.get("schemes") or ["https"]
+        scheme = schemes[0] if isinstance(schemes, list) and schemes else "https"
+        bp = str(spec.get("basePath") or "").rstrip("/")
+        return f"{scheme}://{host}{bp}"
+    return ""
+
+
+def _extract_parameters(spec: dict[str, Any], raw_params: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for p in raw_params or []:
+        rp = _resolve_ref(spec, p) if isinstance(p, dict) else {}
+        name = str(rp.get("name") or "").strip()
+        loc = str(rp.get("in") or "").strip()
+        if not name or not loc or (name, loc) in seen:
+            continue
+        seen.add((name, loc))
+        sch = _resolve_ref(spec, rp.get("schema") or {}) if isinstance(rp.get("schema"), dict) else {}
+        out.append(
+            {
+                "name": name,
+                "in": loc,
+                "required": bool(rp.get("required") or loc == "path"),
+                "type": str(sch.get("type") or rp.get("type") or "string"),
+                "description": str(rp.get("description") or "").strip()[:160],
+            }
+        )
+    return out
 
 
 def extract_openapi_artifacts(
@@ -44,25 +92,34 @@ def extract_openapi_artifacts(
     *,
     direction: str = "exposes",
     source_file: str = "openapi",
+    base_url: str = "",
+    extra_meta: dict[str, Any] | None = None,
+    state_by_signature: dict[str, str] | None = None,
 ) -> list[BoundaryArtifact]:
-    """Extrae contratos REST y JSON Schema completo desde OpenAPI 3.x / Swagger 2.x."""
+    """Extrae contratos REST y JSON Schema completo (request/response/params/URL) desde OpenAPI 3.x / Swagger 2.x."""
     paths = spec.get("paths") or {}
     if not isinstance(paths, dict):
         return []
     out: list[BoundaryArtifact] = []
     edge_type = "EXPOSES" if direction == "exposes" else "CONSUMES"
     version = str((spec.get("info") or {}).get("version") or "")
+    resolved_base = _spec_base_url(spec, base_url)
+    extra = dict(extra_meta or {})
+    states = state_by_signature or {}
 
     for raw_path, ops in paths.items():
         if not isinstance(ops, dict):
             continue
+        path_params = ops.get("parameters") if isinstance(ops.get("parameters"), list) else []
         for method, op in ops.items():
             ml = str(method).lower()
             if ml not in HTTP_METHODS or not isinstance(op, dict):
                 continue
             mu = ml.upper()
+            op_params = op.get("parameters") if isinstance(op.get("parameters"), list) else []
+            params = _extract_parameters(spec, [*path_params, *op_params])
 
-            # Request JSON Schema
+            # Request JSON Schema (OpenAPI 3 requestBody o Swagger 2 in: body)
             req_schema: dict[str, Any] = {}
             examples: list[dict[str, Any]] = []
             req_body = op.get("requestBody") or {}
@@ -73,8 +130,14 @@ def extract_openapi_artifacts(
                     req_schema = _resolve_ref(spec, app_json.get("schema") or {})
                     if "example" in app_json and isinstance(app_json["example"], dict):
                         examples.append({"kind": "request", "payload": app_json["example"]})
+            if not req_schema:
+                for p in [*path_params, *op_params]:
+                    rp = _resolve_ref(spec, p) if isinstance(p, dict) else {}
+                    if rp.get("in") == "body" and isinstance(rp.get("schema"), dict):
+                        req_schema = _resolve_ref(spec, rp["schema"])
+                        break
 
-            # Responses & Errors
+            # Responses & Errors (OpenAPI 3 content o Swagger 2 schema)
             resp_schema: dict[str, Any] = {}
             errors: list[dict[str, Any]] = []
             for code, resp in (op.get("responses") or {}).items():
@@ -84,10 +147,12 @@ def extract_openapi_artifacts(
                 if code_s.startswith("2"):
                     content = resp.get("content") or {}
                     app_json = content.get("application/json") or next(iter(content.values()), {}) if isinstance(content, dict) else {}
-                    if isinstance(app_json, dict) and not resp_schema:
+                    if isinstance(app_json, dict) and not resp_schema and app_json.get("schema"):
                         resp_schema = _resolve_ref(spec, app_json.get("schema") or {})
                         if "example" in app_json and isinstance(app_json["example"], dict):
                             examples.append({"kind": f"response_{code_s}", "payload": app_json["example"]})
+                    elif not resp_schema and isinstance(resp.get("schema"), dict):
+                        resp_schema = _resolve_ref(spec, resp["schema"])
                 elif code_s.startswith(("4", "5")):
                     errors.append({"code": code_s, "description": str(resp.get("description") or "")})
 
@@ -98,6 +163,19 @@ def extract_openapi_artifacts(
                 "properties": req_schema.get("properties") or resp_schema.get("properties") or {},
                 "required": req_schema.get("required") or resp_schema.get("required") or [],
             }
+            full_url = f"{resolved_base}{raw_path}" if resolved_base and str(raw_path).startswith("/") else str(raw_path)
+            sig = f"{mu} {raw_path}"
+            art_meta: dict[str, Any] = {
+                "source": "openapi",
+                "operation_id": op.get("operationId") or "",
+                "tags": [str(t) for t in (op.get("tags") or [])],
+                "parameters": params,
+                "base_url": resolved_base,
+                "full_url": full_url,
+                **extra,
+            }
+            if sig in states:
+                art_meta["implementation_state"] = states[sig]
 
             out.append(
                 BoundaryArtifact(
@@ -105,7 +183,7 @@ def extract_openapi_artifacts(
                     node_kind="contract",
                     direction="exposes" if direction == "exposes" else "consumes",
                     edge_type=edge_type,
-                    label=f"{mu} {raw_path}",
+                    label=sig,
                     description=str(op.get("summary") or op.get("description") or "").strip()[:240],
                     protocol="rest",
                     method=mu,
@@ -116,7 +194,7 @@ def extract_openapi_artifacts(
                     json_schema=normalized_schema,
                     examples=examples,
                     errors=errors,
-                    meta={"source": "openapi", "operation_id": op.get("operationId") or ""},
+                    meta=art_meta,
                 )
             )
     return out
@@ -229,6 +307,21 @@ def extract_protobuf_artifacts(proto_text: str, *, source_file: str = "service.p
     return out
 
 
+_CLIENT_ONLY_IGNORES = {"widget_preview_scaffold"}
+
+
+def _is_pure_client_repo(root: Path) -> bool:
+    """True si el repositorio es una app cliente Flutter sin servidor backend en la raíz/subcarpetas."""
+    if not (root / "pubspec.yaml").is_file():
+        return False
+    backend_markers = ("pom.xml", "build.gradle", "build.gradle.kts", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml")
+    if any((root / m).is_file() for m in backend_markers):
+        return False
+    if (root / "backend").is_dir() and any((root / "backend" / m).is_file() for m in backend_markers):
+        return False
+    return True
+
+
 class SpecExtractor(BaseExtractor):
     """Escanea especificaciones OpenAPI, AsyncAPI, Protobuf y JSON Schema en el repositorio."""
 
@@ -238,9 +331,10 @@ class SpecExtractor(BaseExtractor):
         root = Path(repo_path)
         if not root.is_dir():
             return []
+        openapi_direction = "consumes" if _is_pure_client_repo(root) else "exposes"
         out: list[BoundaryArtifact] = []
         for path in root.rglob("*"):
-            if should_skip_path(path) or not path.is_file():
+            if should_skip_path(path, root) or not path.is_file():
                 continue
             rel = path.relative_to(root).as_posix()
             name_l = path.name.lower()
@@ -276,7 +370,7 @@ class SpecExtractor(BaseExtractor):
                 if not doc:
                     continue
                 if "openapi" in doc or "swagger" in doc:
-                    out.extend(extract_openapi_artifacts(doc, direction="exposes", source_file=rel))
+                    out.extend(extract_openapi_artifacts(doc, direction=openapi_direction, source_file=rel))
                 elif "asyncapi" in doc:
                     out.extend(extract_asyncapi_artifacts(doc, source_file=rel))
         return out
@@ -293,7 +387,7 @@ class ManifestExtractor(BaseExtractor):
             return []
         out: list[BoundaryArtifact] = []
         for path in root.rglob("*"):
-            if should_skip_path(path) or not path.is_file():
+            if should_skip_path(path, root) or not path.is_file():
                 continue
             name_l = path.name.lower()
             rel = path.relative_to(root).as_posix()
@@ -313,6 +407,8 @@ class ManifestExtractor(BaseExtractor):
             return []
         out: list[BoundaryArtifact] = []
         pkg_name = str(doc.get("name") or "").strip()
+        if pkg_name.lower() in _CLIENT_ONLY_IGNORES:
+            return []
         version = str(doc.get("version") or "").strip()
         if pkg_name:
             out.append(

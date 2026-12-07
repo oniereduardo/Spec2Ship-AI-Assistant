@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved. Commercial Enterprise License required.
 """Esqueleto Enterprise Licensing: estado de edición y verificación de capacidades."""
 from __future__ import annotations
 

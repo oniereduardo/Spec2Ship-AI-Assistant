@@ -99,7 +99,7 @@ const DICT_EN = {
   'Artefactos': 'Artifacts',
   'Habilidades': 'Skills',
   'Habilidades globales': 'Global skills',
-  'MCPs y conectores': 'MCPs & connectors',
+  'MCPs': 'MCPs',
   'Red de casos de uso': 'Use-case network',
   'Grafo de memoria': 'Memory graph',
   'Acciones': 'Actions',

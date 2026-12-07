@@ -81,7 +81,12 @@ def read_doc(path: str):
     p = _safe(path)
     if not p.is_file():
         raise HTTPException(404, "No existe")
-    return {**_meta(p), "content": p.read_text(encoding="utf-8")}
+    m = _meta(p)
+    import re as _re
+    slug = _re.sub(r"[^a-z0-9]+", "-", p.stem.lower()).strip("-") or "item"
+    nid = f"rule:{m['project_id']}:{slug}" if m.get("project_id") else f"rule:global:{slug}"
+    publish("graph.activity", {"action": "read_rule", "node_id": nid, "project_id": m.get("project_id"), "path": m["path"]})
+    return {**m, "content": p.read_text(encoding="utf-8")}
 
 
 @router.put("/file")

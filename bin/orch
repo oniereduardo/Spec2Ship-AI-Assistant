@@ -31,8 +31,11 @@ se puede forzar con -p <id>. Las tareas se referencian por id numérico o por c�
   orch action list [--source all|local|repo]
   orch action run <id> [--param clave=valor ...]   (las externas y las del repo se confirman en el panel)
 """
+from __future__ import annotations
+
 import argparse
 import json
+from typing import Literal, overload
 import os
 import sys
 import urllib.error
@@ -92,7 +95,15 @@ def call(method: str, path: str, body: Any = None, timeout: int = 60) -> Any:
         sys.exit(f"✗ Backend no disponible en {API}. Arráncalo con {os.path.join(ROOT, 'start.ps1' if os.name == 'nt' else 'start.sh')}")
 
 
-def detect_project(explicit, required=True):
+@overload
+def detect_project(explicit: str | None, required: Literal[True] = True) -> str: ...
+
+
+@overload
+def detect_project(explicit: str | None, required: Literal[False]) -> str | None: ...
+
+
+def detect_project(explicit: str | None, required: bool = True) -> str | None:
     if explicit:
         return explicit
     cwd = os.path.realpath(os.getcwd())
@@ -106,7 +117,7 @@ def detect_project(explicit, required=True):
         if not required:
             return None
         sys.exit("✗ No se pudo detectar el proyecto por el directorio actual; usa -p <id>")
-    return best[0]
+    return str(best[0])
 
 
 def task_id(ref, project):
@@ -366,11 +377,31 @@ def main():
 
     g = sub.add_parser("graph"); gs = g.add_subparsers(dest="action", required=True)
     x = gs.add_parser("sync")
+    x = gs.add_parser("ingest")
     x = gs.add_parser("show")
+    x = gs.add_parser("context"); x.add_argument("--role", default=""); x.add_argument("-q", "--query", default=""); x.add_argument("--depth", type=int, default=2)
+    x = gs.add_parser("search"); x.add_argument("query"); x.add_argument("--role", default=""); x.add_argument("--limit", type=int, default=15)
+    x = gs.add_parser("neighbors"); x.add_argument("--depth", type=int, default=2)
+    x = gs.add_parser("compatibility")
+    x = gs.add_parser("inspect"); x.add_argument("canonical_key"); x.add_argument("--env", default="")
+    x = gs.add_parser("read"); x.add_argument("node_id")
     x = gs.add_parser("node"); x.add_argument("label"); x.add_argument("--id"); x.add_argument("-d", "--description", default="")
     x.add_argument("--status", default="planned"); x.add_argument("--tags", default="")
     x = gs.add_parser("edge"); x.add_argument("source"); x.add_argument("target"); x.add_argument("type")
     x.add_argument("--label", default=""); x.add_argument("-d", "--description", default="")
+
+    mc = sub.add_parser("mcp"); mcs = mc.add_subparsers(dest="action", required=True)
+    mcs.add_parser("list")
+    x = mcs.add_parser("install"); x.add_argument("mcp_id"); x.add_argument("--agent", required=True)
+    x.add_argument("--name", dest="entry_name"); x.add_argument("--no-overwrite", action="store_true")
+    x = mcs.add_parser("uninstall"); x.add_argument("mcp_id"); x.add_argument("--agent", required=True)
+
+    am = sub.add_parser("api-manager"); ams = am.add_subparsers(dest="action", required=True)
+    ams.add_parser("list")
+    x = ams.add_parser("sync"); x.add_argument("manager_id"); x.add_argument("--auto-plan", action="store_true"); x.add_argument("--allow-dcr", action="store_true")
+    x = ams.add_parser("plan"); x.add_argument("manager_id"); x.add_argument("--sprint", default="")
+    x = ams.add_parser("probe"); x.add_argument("manager_id"); x.add_argument("method"); x.add_argument("path"); x.add_argument("--body", default="")
+    ams.add_parser("migrate")
 
     ac = sub.add_parser("action"); acs = ac.add_subparsers(dest="action", required=True)
     x = acs.add_parser("list"); x.add_argument("--source", choices=["all", "local", "repo"], default="all")
@@ -582,9 +613,63 @@ def main():
     if a.cmd == "graph":
         if a.action == "sync":
             return out(call("POST", "/api/graph/sync", {"project_id": project}))
+        if a.action == "ingest":
+            pid = detect_project(project)
+            return out(call("POST", "/api/graph/ingest", {"project_id": pid, "scan_repo": True}, timeout=120))
         if a.action == "show":
             q = f"?project_id={project}" if project else ""
             return out(call("GET", "/api/graph" + q)["stats"])
+        if a.action == "context":
+            pid = detect_project(project)
+            params = {"project_id": pid, "max_depth": a.depth}
+            if a.role:
+                params["role"] = a.role
+            if a.query:
+                params["query"] = a.query
+            r = call("GET", "/api/graph/context?" + urllib.parse.urlencode(params))
+            if J:
+                return out(r)
+            print(f"Contexto ({pid} · {r.get('methodology_key')}, ~{r.get('estimated_tokens')} tokens, {len(r.get('items', []))} nodos):")
+            mrules = r.get("mandatory_rules") or []
+            if mrules:
+                print(f"  Reglas obligatorias ({len(mrules)}):")
+                for mr in mrules:
+                    print(f"    * {mr['id']} — {mr['label']} ({mr.get('path') or mr.get('scope')})")
+            for it in r.get("items", []):
+                n = it["node"]
+                print(f"  [{n.get('node_kind')}] {n.get('label')} ({n.get('canonical_key') or n.get('id')}) d={it['depth']} score={it['score']}")
+            return
+        if a.action == "search":
+            params = {"q": a.query, "limit": a.limit}
+            if project:
+                params["project_id"] = project
+            if a.role:
+                params["role"] = a.role
+            r = call("GET", "/api/graph/hybrid-search?" + urllib.parse.urlencode(params))
+            if J:
+                return out(r)
+            for it in r.get("items", []):
+                print(f"  [{it['node_kind']}] {it['label']} ({it['canonical_key'] or it['id']}) score={it['score']}")
+            return
+        if a.action == "neighbors":
+            pid = detect_project(project)
+            r = call("GET", f"/api/graph/neighbors/{urllib.parse.quote(pid)}?depth={a.depth}")
+            return out(r)
+        if a.action == "compatibility":
+            pid = detect_project(project)
+            r = call("GET", f"/api/graph/compatibility/{urllib.parse.quote(pid)}")
+            return out(r)
+        if a.action == "inspect":
+            q = f"?env={urllib.parse.quote(a.env)}" if a.env else ""
+            r = call("GET", f"/api/graph/contracts/{urllib.parse.quote(a.canonical_key, safe=':/')}" + q)
+            return out(r)
+        if a.action == "read":
+            r = call("GET", f"/api/graph/node-content/{urllib.parse.quote(a.node_id, safe=':/')}")
+            if J:
+                return out(r)
+            print(f"# {r['label']} ({r['id']})\n")
+            print(r.get("content") or r.get("description") or "")
+            return
         if a.action == "node":
             r = call("POST", "/api/graph/nodes", {"id": a.id, "type": "use_case", "project_id": detect_project(project),
                                                    "label": a.label, "description": a.description, "status": a.status,
@@ -594,6 +679,58 @@ def main():
             r = call("POST", "/api/graph/edges", {"source": a.source, "target": a.target, "type": a.type,
                                                    "relation_label": a.label, "description": a.description})
             return out(r, None if J else f"✓ arista {r['source']} -[{r['type']}]-> {r['target']}")
+    if a.cmd == "mcp":
+        if a.action == "list":
+            r = call("GET", "/api/mcps")
+            if J:
+                return out(r)
+            for s in r.get("servers", []):
+                st = "●" if s.get("status") == "active" else "○"
+                target = s.get("url") or " ".join([s.get("command") or "", *(s.get("args") or [])]).strip()
+                clients = ", ".join(s.get("clients") or [])
+                print(f"{st} {s['id']:<26} {s['type']:<10} {target}  {('[' + clients + ']') if clients else ''}")
+            return
+        if a.action == "install":
+            body = {"agent": a.agent, "overwrite": not a.no_overwrite}
+            if a.entry_name:
+                body["entry_name"] = a.entry_name
+            r = call("POST", f"/api/mcps/{urllib.parse.quote(a.mcp_id)}/install-agent", body)
+            return out(r, None if J else f"✓ MCP {r['mcp_id']} instalado en {r['agent']} → {r['config_file']}")
+        if a.action == "uninstall":
+            r = call("DELETE", f"/api/mcps/{urllib.parse.quote(a.mcp_id)}/install-agent/{urllib.parse.quote(a.agent)}")
+            return out(r, None if J else f"✓ MCP {r['mcp_id']} retirado de {r['agent']} (removed={r['removed']})")
+    if a.cmd == "api-manager":
+        if a.action == "list":
+            q = f"?project_id={urllib.parse.quote(project)}" if project else ""
+            r = call("GET", "/api/api-managers" + q)
+            if J:
+                return out(r)
+            for m in r.get("managers", []):
+                sec = (m.get("security") or {}).get("type") or "none"
+                print(f"● {m['id']:<24} [{m.get('project_id','')}] {m.get('platform',''):<12} auth={sec:<24} {m.get('base_url') or m.get('spec_url') or ''}")
+            if r.get("legacy_count"):
+                print(f"! {r['legacy_count']} conector(es) OpenAPI heredados en mcps.json (ejecuta: orch api-manager migrate)")
+            return
+        if a.action == "migrate":
+            r = call("POST", "/api/api-managers/migrate-legacy", {})
+            return out(r, None if J else f"✓ Migrados {len(r['migrated'])} API Managers ({', '.join(r['migrated']) or 'ninguno'})")
+        if a.action == "sync":
+            r = call("POST", f"/api/api-managers/{urllib.parse.quote(a.manager_id)}/sync",
+                     {"auto_plan": bool(a.auto_plan), "allow_dcr": bool(a.allow_dcr)}, timeout=180)
+            return out(r)
+        if a.action == "plan":
+            r = call("POST", f"/api/api-managers/{urllib.parse.quote(a.manager_id)}/plan", {"sprint": a.sprint}, timeout=120)
+            return out(r)
+        if a.action == "probe":
+            payload = None
+            if a.body:
+                try:
+                    payload = json.loads(a.body)
+                except json.JSONDecodeError:
+                    payload = a.body
+            r = call("POST", f"/api/api-managers/{urllib.parse.quote(a.manager_id)}/probe-endpoint",
+                     {"method": a.method.upper(), "path": a.path, "body": payload}, timeout=60)
+            return out(r)
     if a.cmd == "action":
         if a.action == "list":
             q = {"source": a.source}

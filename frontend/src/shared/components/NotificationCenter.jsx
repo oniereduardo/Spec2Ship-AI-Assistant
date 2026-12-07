@@ -6,6 +6,7 @@ import { ago } from '@/shared/utils/util'
 import { useT } from '@/core/i18n'
 import Icon from '@/shared/components/Icons'
 import { AgentAvatar } from '@/shared/components/Shared'
+import { isOutsideElement } from '@/shared/utils/outsideClick'
 
 const LEVEL_COLOR = {
   success: '#2FB67C',
@@ -63,15 +64,19 @@ export default function NotificationCenter({ go }) {
     return () => window.removeEventListener('spec2ship:web-notification', onWeb)
   }, [])
 
-  // Cerrar al hacer clic fuera o pulsar Escape.
+  // Cerrar al hacer clic fuera (fase de captura en window para adelantarse a Canvas/d3-zoom) o pulsar Escape.
   useEffect(() => {
     if (!open) return undefined
-    const onDown = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false) }
+    const onOutside = (e) => { if (isOutsideElement(wrapRef.current, e)) setOpen(false) }
     const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDown)
+    window.addEventListener('pointerdown', onOutside, true)
+    window.addEventListener('mousedown', onOutside, true)
+    window.addEventListener('touchstart', onOutside, true)
     window.addEventListener('keydown', onKey)
     return () => {
-      document.removeEventListener('mousedown', onDown)
+      window.removeEventListener('pointerdown', onOutside, true)
+      window.removeEventListener('mousedown', onOutside, true)
+      window.removeEventListener('touchstart', onOutside, true)
       window.removeEventListener('keydown', onKey)
     }
   }, [open])
@@ -99,10 +104,11 @@ export default function NotificationCenter({ go }) {
   }, [merged, filter])
 
   // Mantiene el panel montado durante el barrido de salida. El tiempo cubre la
-  // última tarjeta de la lista, así el panel no desaparece antes que sus filas.
+  // última tarjeta de la lista y la animación de minimizar el panel hacia la campana.
+  const panelExitMs = 260
   const exitMs = visible.length
-    ? NOTIF_OUT_MS + Math.min(visible.length - 1, NOTIF_STAGGER_MAX) * NOTIF_OUT_STEP + 40
-    : 120
+    ? Math.max(panelExitMs, NOTIF_OUT_MS + Math.min(visible.length - 1, NOTIF_STAGGER_MAX) * NOTIF_OUT_STEP + 40)
+    : panelExitMs
   const { mounted, state } = usePresence(open, exitMs)
 
   const markRead = async (n) => {
@@ -154,6 +160,8 @@ export default function NotificationCenter({ go }) {
         reload()
       } catch { /* ignore */ }
       setClearing(false)
+      // Tras limpiar la lista, ocultar la barra minimizándose hacia la campana.
+      setOpen(false)
     }, total)
   }
 
@@ -224,6 +232,7 @@ export default function NotificationCenter({ go }) {
             flexDirection: 'column',
             overflow: 'hidden',
             boxShadow: '0 22px 54px rgba(0,0,0,.38)',
+            transformOrigin: 'top right',
           }}
         >
           {/* Indicador superior estilo barra de notificaciones iOS/Android */}

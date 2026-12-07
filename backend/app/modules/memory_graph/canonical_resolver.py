@@ -11,16 +11,22 @@ from app.modules.memory_graph.extractors.base import BoundaryArtifact
 from app.modules.memory_graph.sync import node_id_project
 
 _PATH_PARAM_RE = re.compile(r"(\$\{[^}]+\}|\$[A-Za-z_]\w*|\{[^}]+\}|<[^>]+>|:[A-Za-z_]\w*)")
+_QUERY_SUFFIX_PLACEHOLDER_RE = re.compile(
+    r"(?<=[A-Za-z0-9_-])(?:\$\{\s*(?:qs|query|params|search|filter)\b[^}]*\}|\$(?:qs|query|params|search|filter)\b)$",
+    re.IGNORECASE,
+)
 
 
 def normalize_api_path(raw_path: str) -> str:
     """Traduce parámetros de ruta de cualquier lenguaje ({id}, :id, $id, <int:id>) a {id}."""
-    clean = str(raw_path or "").strip().split("?", 1)[0].split("#", 1)[0]
+    clean = (raw_path or "").strip().split("?", 1)[0].split("#", 1)[0]
     if clean.startswith(("http://", "https://")):
         m = re.match(r"https?://[^/]+(/.*)?$", clean)
         clean = (m.group(1) or "/") if m else clean
+    clean = _QUERY_SUFFIX_PLACEHOLDER_RE.sub("", clean)
     p = "/" + clean.lstrip("/")
     p = _PATH_PARAM_RE.sub("{id}", p)
+    p = re.sub(r"([A-Za-z0-9_-])\{id\}", r"\1/{id}", p)
     p = re.sub(r"/{2,}", "/", p)
     return p.rstrip("/") or "/"
 
@@ -221,8 +227,24 @@ def resolve_and_persist(
                 meta["errors"] = art.errors
             if art.business_rules:
                 meta["business_rules"] = sorted(set(meta.get("business_rules") or []) | set(art.business_rules))
+            for mk in (
+                "base_url",
+                "full_url",
+                "parameters",
+                "tags",
+                "api_manager_id",
+                "api_manager_name",
+                "platform",
+                "security_type",
+                "idp_name",
+                "implementation_state",
+                "operation_id",
+            ):
+                if art.meta.get(mk) not in (None, "", []):
+                    meta[mk] = art.meta[mk]
 
-            if art.direction == "exposes" and _has_schema_props(art.json_schema):
+            is_auth_spec = bool(art.meta.get("authoritative_spec"))
+            if (art.direction == "exposes" or is_auth_spec) and _has_schema_props(art.json_schema):
                 meta["provider_schema"] = art.json_schema
                 meta["json_schema"] = art.json_schema
             elif art.direction == "consumes" and _has_schema_props(art.json_schema):
@@ -265,7 +287,7 @@ def resolve_and_persist(
                 "business_rules": art.business_rules,
                 "breaking_changes": [],
             }
-            if art.direction == "exposes" and _has_schema_props(art.json_schema):
+            if (art.direction == "exposes" or bool(art.meta.get("authoritative_spec"))) and _has_schema_props(art.json_schema):
                 meta["provider_schema"] = art.json_schema
             elif art.direction == "consumes" and _has_schema_props(art.json_schema):
                 meta["consumer_schemas"] = {project_id: art.json_schema}

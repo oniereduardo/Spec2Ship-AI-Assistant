@@ -47,6 +47,7 @@ class ContextRequest(BaseModel):
     workspace_id: str = DEFAULT_WORKSPACE_ID
     role: str | None = None
     methodology_key: str | None = None
+    query: str | None = None
     max_depth: int = Field(default=2, ge=1, le=3)
     max_nodes: int = Field(default=24, ge=1, le=200)
     max_tokens: int = Field(default=2000, ge=100, le=32000)
@@ -59,12 +60,22 @@ class ContextItemDTO(BaseModel):
     via_cross_project: bool = False
 
 
+class MandatoryRuleDTO(BaseModel):
+    id: str
+    label: str
+    path: str = ""
+    scope: str = "global"
+    summary: str = ""
+    excerpt: str = ""
+
+
 class ContextResponse(BaseModel):
     project_id: str
     workspace_id: str
     role: str | None = None
     methodology_key: str = DEFAULT_METHODOLOGY_KEY
     methodology: dict[str, Any] = Field(default_factory=dict)
+    mandatory_rules: list[MandatoryRuleDTO] = Field(default_factory=list)
     items: list[ContextItemDTO] = Field(default_factory=list)
     edges: list[ContextEdgeDTO] = Field(default_factory=list)
     cross_project_links: list[str] = Field(default_factory=list)
@@ -90,6 +101,26 @@ def _estimate_node_tokens(node: ContextNodeDTO) -> int:
     return max(12, text_len // 4 + 10)
 
 
+def _is_mandatory_rule(node: ContextNodeDTO, project_id: str) -> bool:
+    if node.node_kind != "business_rule":
+        return False
+    if node.meta.get("mandatory") is True:
+        return True
+    if "mandatory" in (node.tags or []):
+        return True
+    if node.project_id == project_id:
+        return True
+    return False
+
+
+def _strip_heavy_meta(node: ContextNodeDTO) -> ContextNodeDTO:
+    if "content" not in node.meta:
+        return node
+    light_meta = {k: v for k, v in node.meta.items() if k != "content"}
+    light_meta["has_content"] = True
+    return node.model_copy(update={"meta": light_meta})
+
+
 def _score_node(
     node: ContextNodeDTO,
     depth: int,
@@ -97,8 +128,11 @@ def _score_node(
     role: str | None,
     methodology_key: str,
     via_cross: bool,
+    project_id: str = "",
 ) -> float:
     base = 10.0 / (depth + 1)
+    if _is_mandatory_rule(node, project_id):
+        base += 12.0
     if via_cross:
         base += 2.5
     if node.direction in ("exposes", "consumes"):
@@ -150,7 +184,12 @@ def build_context(
             continue
         cur_node = ws_nodes[cur]
         # 1. Vecinos por aristas (priorizando EXPOSES / CONSUMES / DEPENDS_ON)
+        # No rebotar desde reglas/skills compartidos hacia otros proyectos por GOVERNED_BY.
         for nxt, edge in adj.get(cur, []):
+            if edge.type == "GOVERNED_BY" and cur_node.node_kind in ("business_rule", "capability"):
+                nxt_node = ws_nodes[nxt]
+                if nxt_node.project_id != req.project_id:
+                    continue
             nxt_cross = via_cross or (edge.type in _CROSS_EDGE_TYPES) or (
                 ws_nodes[nxt].project_id not in (None, req.project_id)
             )
@@ -164,18 +203,73 @@ def build_context(
                     visited[peer] = (depth + 1, True)
                     queue.append((peer, depth + 1, True))
 
-    candidates: list[ContextItemDTO] = []
-    for nid, (depth, via_cross) in visited.items():
-        node = ws_nodes[nid]
-        score = _score_node(node, depth, role=req.role, methodology_key=mkey, via_cross=via_cross)
-        candidates.append(ContextItemDTO(node=node, depth=depth, score=score, via_cross_project=via_cross))
+    hybrid_boost: dict[str, float] = {}
+    if req.query and req.query.strip():
+        from app.modules.memory_graph.hybrid_search import hybrid_search_nodes
 
-    candidates.sort(key=lambda it: (-it.score, it.depth, it.node.id))
+        hs = hybrid_search_nodes(
+            [n.model_dump() for n in ws_nodes.values()],
+            [e.model_dump() for e in ws_edges],
+            req.query.strip(),
+            project_id=req.project_id,
+            role=req.role,
+            limit=max(40, req.max_nodes * 2),
+        )
+        for item in hs["items"]:
+            hybrid_boost[item["id"]] = float(item["score"])
+
+    mandatory_candidates: list[ContextItemDTO] = []
+    mandatory_rules_out: list[MandatoryRuleDTO] = []
+    other_candidates: list[ContextItemDTO] = []
+    for nid, (depth, via_cross) in visited.items():
+        raw_node = ws_nodes[nid]
+        score = _score_node(
+            raw_node,
+            depth,
+            role=req.role,
+            methodology_key=mkey,
+            via_cross=via_cross,
+            project_id=req.project_id,
+        )
+        if nid in hybrid_boost:
+            score = round(score + hybrid_boost[nid], 3)
+        light_node = _strip_heavy_meta(raw_node)
+        item = ContextItemDTO(node=light_node, depth=depth, score=score, via_cross_project=via_cross)
+        if _is_mandatory_rule(raw_node, req.project_id):
+            mandatory_candidates.append(item)
+            raw_content = str(raw_node.meta.get("content") or "").strip()
+            mandatory_rules_out.append(
+                MandatoryRuleDTO(
+                    id=raw_node.id,
+                    label=raw_node.label,
+                    path=str(raw_node.meta.get("path") or ""),
+                    scope=str(raw_node.meta.get("scope") or ("project" if raw_node.project_id else "global")),
+                    summary=raw_node.description,
+                    excerpt=raw_content[:900],
+                )
+            )
+        else:
+            other_candidates.append(item)
+
+    mandatory_candidates.sort(key=lambda it: (it.node.id,))
+    mandatory_rules_out.sort(key=lambda r: r.id)
+    other_candidates.sort(key=lambda it: (-it.score, it.depth, it.node.id))
 
     selected: list[ContextItemDTO] = []
     used_tokens = 0
     truncated = False
-    for it in candidates:
+
+    # Reservar primero las reglas obligatorias (hasta la mitad del presupuesto de nodos) para que nunca queden desplazadas
+    mandatory_cap = max(1, min(len(mandatory_candidates), max(8, req.max_nodes // 2)))
+    for it in mandatory_candidates[:mandatory_cap]:
+        tok = _estimate_node_tokens(it.node)
+        if selected and used_tokens + tok > req.max_tokens:
+            truncated = True
+            continue
+        selected.append(it)
+        used_tokens += tok
+
+    for it in [*mandatory_candidates[mandatory_cap:], *other_candidates]:
         if len(selected) >= req.max_nodes:
             truncated = True
             break
@@ -200,6 +294,7 @@ def build_context(
         role=req.role,
         methodology_key=mkey,
         methodology=methodology,
+        mandatory_rules=mandatory_rules_out,
         items=selected,
         edges=selected_edges,
         cross_project_links=cross_projects,

@@ -336,7 +336,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
         </div>
       )}
 
-      {drawerMounted && lastDrawerArg && <TaskDrawer id={parseInt(lastDrawerArg, 10)} initialTab={lastDrawerArg.split(':')[1]} state={drawerState} byId={byId} allTasks={allTasks} agentsList={agentsList} onOpenTask={(tid) => go('tasks', String(tid))} onClose={() => go('tasks')} onEdit={(task) => setForm({ task })} go={go} />}
+      {drawerMounted && lastDrawerArg && <TaskDrawer id={parseInt(lastDrawerArg, 10)} initialTab={lastDrawerArg.split(':')[1]} state={drawerState} byId={byId} allTasks={allTasks} agentsList={agentsList} onOpenTask={(tid) => go('tasks', String(tid))} onClose={() => go('tasks')} onEdit={(task) => { go('tasks'); setForm({ task }) }} go={go} />}
       {form && <TaskForm task={form.task} projects={projects} agentsList={agentsList} defaultProject={project !== 'all' ? project : undefined}
         onClose={() => setForm(null)} onSaved={(t) => { if (!form.task) go('tasks', String(t.id)) }} onDeleted={() => go('tasks')} />}
     </section>

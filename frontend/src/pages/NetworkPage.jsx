@@ -5,7 +5,7 @@ import { useData, useToast } from '@/core/live'
 import { usePresence } from '@/shared/utils/motion'
 import { STATUS, UCST, tint } from '@/shared/utils/util'
 import { ucStatusLabel, useT } from '@/core/i18n'
-import Icon from '@/shared/components/Icons'
+import Icon, { Spinner } from '@/shared/components/Icons'
 import OverlayPortal from '@/shared/components/OverlayPortal'
 import { Btn } from '@/shared/components/Form'
 import { ErrorLine, ProjectIcon, StackBadges } from '@/shared/components/Shared'
@@ -13,6 +13,8 @@ import { ResizeHandle, usePanelWidth } from '@/shared/components/Resizable'
 import { useConfirm } from '@/shared/components/Confirm'
 import { EdgeForm, NodeForm } from '@/features/memory-graph/components/GraphForms'
 import { ContextPreviewModal } from '@/features/memory-graph/components/ContextPreviewModal'
+import { EnterpriseMemoryGraph } from '@/features/memory-graph/components/EnterpriseMemoryGraph'
+import { createContextRecalculator } from '@/features/memory-graph/utils/contextRecalc'
 import {
   ECOSYSTEM_EDGES,
   EDGE_COLORS,
@@ -111,8 +113,62 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const { lang, en, L } = useT()
   const [form, setForm] = useState(null)
   const [showCtx, setShowCtx] = useState(false)
+  const [ctxProj, setCtxProj] = useState(null)
+  const [recalculatingCtx, setRecalculatingCtx] = useState(false)
+  const [ctxParams, setCtxParams] = useState({ role: 'architect', maxDepth: 2 })
+  const [ctxCache, setCtxCache] = useState(null)
+  const ctxRecalcRef = useRef(null)
+  if (!ctxRecalcRef.current) {
+    ctxRecalcRef.current = createContextRecalculator({
+      fetcher: (path) => api.get(path),
+      minDurationMs: 650,
+    })
+  }
+  useEffect(() => {
+    const ctrl = ctxRecalcRef.current
+    ctrl.mount()
+    return () => ctrl.unmount()
+  }, [])
+  const [mode, setMode] = useState(() => {
+    try { return localStorage.getItem('memory-graph-mode') || 'neural' } catch { return 'neural' }
+  })
+  const toggleMode = useCallback(() => {
+    setMode((m) => {
+      const next = m === 'neural' ? 'radial' : 'neural'
+      try { localStorage.setItem('memory-graph-mode', next) } catch { /* */ }
+      return next
+    })
+  }, [])
   const confirmDel = useConfirm()
   const toast = useToast()
+
+  const recalculateContext = useCallback(({ projectId, role, maxDepth }) => {
+    return ctxRecalcRef.current.run(
+      { projectId, role, maxDepth, maxNodes: 24 },
+      {
+        onStart: ({ projectId: pid, role: r, maxDepth: d }) => {
+          setShowCtx(false)
+          setCtxProj(pid)
+          setCtxParams({ role: r, maxDepth: d })
+        },
+        onRecalculatingChange: setRecalculatingCtx,
+        onSuccess: ({ projectId: pid, role: r, maxDepth: d, data: res }) => {
+          setCtxCache({ projectId: pid, role: r, maxDepth: d, data: res })
+          toast(
+            L('Contexto IA recalculado', 'AI Context refreshed'),
+            `${res.items?.length ?? 0} ${L('nodos', 'nodes')} · ~${res.estimated_tokens ?? 0} tokens`,
+          )
+        },
+        onError: (e) => {
+          toast(
+            L('No se pudo recalcular el contexto', 'Could not refresh context'),
+            e?.message || '',
+            true,
+          )
+        },
+      },
+    )
+  }, [L, toast])
 
   const removeSel = async (what) => {
     const isEdge = what.startsWith('e:')
@@ -130,7 +186,7 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
     } catch (e) { toast(L('No se pudo eliminar', 'Could not delete'), e.message, true) }
   }
 
-  const { data, error, reload } = useData('/api/graph', ['graph'])
+  const { data, error, reload } = useData('/api/graph', ['graph.synced', 'graph.updated', 'graph.node', 'graph.edge'])
   const { data: tasks } = useData('/api/tasks?limit=2000', ['task'])
   const [view, setView] = useState({ z: 0.6, px: 40, py: 10 })
   const [hover, setHover] = useState(null)
@@ -300,6 +356,38 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const MW = 220, f = MW / W, MH = Math.round(H * f)
   const { w: vw, h: vh } = size()
 
+  if (mode === 'neural') {
+    return (
+      <>
+        <EnterpriseMemoryGraph
+          project={project}
+          projects={projects}
+          initialSelected={arg}
+          onSwitchMode={toggleMode}
+          onOpenContext={(pid) => { if (recalculatingCtx) return; setCtxProj(pid || project); setShowCtx(true) }}
+          recalculatingContext={recalculatingCtx}
+          onEditNode={(n) => setForm({ kind: 'node', node: nodeById[n.id] || n })}
+          onConnectNode={(nid) => setForm({ kind: 'edge', source: nid })}
+          onGoTask={(id) => go('tasks', String(id))}
+        />
+        {form?.kind === 'node' && <NodeForm node={form.node} projects={projects} defaultProject={project !== 'all' ? project : undefined} onClose={() => setForm(null)} onSaved={(n) => setSel(n.id)} />}
+        {form?.kind === 'edge' && <EdgeForm source={form.source} edge={form.edge} nodes={nodes} pOf={pOf} onClose={() => setForm(null)} onSaved={(e) => setSel(`e:${e.id}`)} />}
+        {showCtx && (
+          <ContextPreviewModal
+            projects={projects}
+            initialProject={ctxProj || project}
+            initialRole={ctxParams.role}
+            initialMaxDepth={ctxParams.maxDepth}
+            cachedContext={ctxCache}
+            onClose={() => setShowCtx(false)}
+            onSelectNode={(nid) => setSel(nid)}
+            onRecalculate={recalculateContext}
+          />
+        )}
+      </>
+    )
+  }
+
   return (
     <section ref={netRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onWheel={onWheel}
       className="fill-view" style={{ position: 'relative', minHeight: 0, overflow: 'hidden', cursor: dragging ? 'grabbing' : 'grab', backgroundColor: 'transparent', backgroundImage: 'radial-gradient(var(--line) 1.2px, transparent 1.2px)', backgroundSize: `${24 * view.z}px ${24 * view.z}px`, backgroundPosition: `${view.px}px ${view.py}px`, touchAction: 'none' }}>
@@ -416,15 +504,29 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <button type="button" className="hv" onClick={toggleMode} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid rgba(56,189,248,.45)', background: 'rgba(56,189,248,.1)', color: '#38BDF8', fontSize: 12, fontWeight: 500 }}>
+            <Icon name="network" size={13} stroke={2} />{L('Red neuronal 2D', '2D Neural Graph')}
+          </button>
           <Btn type="button" onClick={sync} loading={syncing} style={{ padding: '6px 10px', background: 'var(--elev)', fontSize: 12 }}>
             <Icon name="refresh" size={13} stroke={2} />{L('Sincronizar módulos', 'Sync modules')}
           </Btn>
           <Btn type="button" onClick={ingest} loading={ingesting} style={{ padding: '6px 10px', background: 'var(--elev)', fontSize: 12 }}>
             <Icon name="plug" size={13} stroke={2} />{L('Ingestar contratos', 'Ingest contracts')}
           </Btn>
-          <button className="hv" onClick={() => setShowCtx(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid rgba(124,124,240,.45)', background: 'rgba(124,124,240,.08)', color: 'var(--acc)', fontSize: 12, fontWeight: 500 }}>
-            <Icon name="spark" size={13} stroke={2} />{L('Contexto IA (ContextBuilder)', 'AI Context (ContextBuilder)')}
-          </button>
+          {recalculatingCtx ? (
+            <span
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid rgba(56,189,248,.45)', background: 'rgba(56,189,248,.12)', color: '#38BDF8', fontSize: 12, fontWeight: 500 }}
+            >
+              <Spinner size={12} />{L('Recalculando…', 'Recalculating…')}
+            </span>
+          ) : (
+            <button className="hv" onClick={() => setShowCtx(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid rgba(124,124,240,.45)', background: 'rgba(124,124,240,.08)', color: 'var(--acc)', fontSize: 12, fontWeight: 500 }}>
+              <Icon name="spark" size={13} stroke={2} />{L('Contexto IA (ContextBuilder)', 'AI Context (ContextBuilder)')}
+            </button>
+          )}
           <button className="hv" onClick={() => setForm({ kind: 'node' })} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}>
             <Icon name="plus" size={13} stroke={2} />{L('Nuevo nodo', 'New node')}
           </button>
@@ -491,7 +593,18 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
         }} syncing={syncing} />}
       {form?.kind === 'node' && <NodeForm node={form.node} projects={projects} defaultProject={project !== 'all' ? project : undefined} onClose={() => setForm(null)} onSaved={(n) => setSel(n.id)} />}
       {form?.kind === 'edge' && <EdgeForm source={form.source} edge={form.edge} nodes={nodes} pOf={pOf} onClose={() => setForm(null)} onSaved={(e) => setSel(`e:${e.id}`)} />}
-      {showCtx && <ContextPreviewModal projects={projects} initialProject={sel?.startsWith('project:') ? sel.slice(8) : project} onClose={() => setShowCtx(false)} onSelectNode={(nid) => setSel(nid)} />}
+      {showCtx && (
+        <ContextPreviewModal
+          projects={projects}
+          initialProject={sel?.startsWith('project:') ? sel.slice(8) : project}
+          initialRole={ctxParams.role}
+          initialMaxDepth={ctxParams.maxDepth}
+          cachedContext={ctxCache}
+          onClose={() => setShowCtx(false)}
+          onSelectNode={(nid) => setSel(nid)}
+          onRecalculate={recalculateContext}
+        />
+      )}
     </section>
   )
 }
@@ -591,7 +704,7 @@ function Inspector({ panel, sel, state = 'open', nodes, nodeById, edges, tasks, 
   return (
     <OverlayPortal>
     <div className="panel-backdrop panel-backdrop--fixed" data-panel data-state={state} onClick={onClose} aria-hidden="true" />
-    <aside data-panel className="liquid-glass panel-overlay" data-state={state} style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: panel.width, display: 'flex', flexDirection: 'column', overflow: 'hidden', cursor: 'default' }}>
+    <aside data-panel className="liquid-glass panel-overlay panel-overlay--notif" data-state={state} style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: panel.width, display: 'flex', flexDirection: 'column', overflow: 'hidden', cursor: 'default', transformOrigin: 'top right' }}>
       <ResizeHandle panel={panel} offset={0} label={L('Cambiar el ancho del inspector', 'Resize inspector')} />
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: 14, borderBottom: '1px solid var(--line)' }}>
         <span style={{ width: 10, height: 10, borderRadius: '50%', background: insp.color, marginTop: 5, flex: 'none', boxShadow: `0 0 12px ${insp.color}` }} />

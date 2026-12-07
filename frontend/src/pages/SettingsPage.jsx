@@ -12,7 +12,10 @@ import { Isotype } from "@/shared/components/Brand";
 import Icon, { PlayIcon } from "@/shared/components/Icons";
 import InfoNote from "@/shared/components/InfoNote";
 import ConnectorModal from "@/features/integrations/components/ConnectorModal";
+import ApiManagersPanel from "@/features/integrations/components/ApiManagersPanel";
 import AddProjectModal from "@/features/projects/components/AddProjectModal";
+import DeleteProjectModal from "@/features/projects/components/DeleteProjectModal";
+import TeamRolesPanel from "@/features/projects/components/TeamRolesPanel";
 import ProjectInfoModal from "@/features/projects/components/ProjectInfoModal";
 import { UpdateCard } from "@/features/settings/components/UpdateManager";
 import { AgentModal, HookPreviewModal } from "@/features/agents/components/AgentModals";
@@ -303,6 +306,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
   const [testingNotif, setTestingNotif] = useState(false);
   const [inspectProject, setInspectProject] = useState(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
+  const [deleteProjectTarget, setDeleteProjectTarget] = useState(null);
   const toggleNotif = async () => {
     if (!notif.enabled && perm !== "granted" && perm !== "unsupported") {
       const r = await Notification.requestPermission();
@@ -833,6 +837,31 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
               >
                 {L("Detalles", "Details")}
               </button>
+              <button
+                type="button"
+                className="hv"
+                onClick={() => setDeleteProjectTarget(p)}
+                title={L(
+                  `Eliminar ${p.name} del orquestador`,
+                  `Delete ${p.name} from orchestrator`,
+                )}
+                aria-label={L(
+                  `Eliminar ${p.name}`,
+                  `Delete ${p.name}`,
+                )}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 28,
+                  height: 28,
+                  borderRadius: 6,
+                  border: "1px solid rgba(240, 82, 82, 0.35)",
+                  color: "#F05252",
+                }}
+              >
+                <Icon name="trash" size={13} stroke={2} />
+              </button>
               <Switch
                 on={visible}
                 label={L(
@@ -882,6 +911,24 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
           onClose={() => setAddProjectOpen(false)}
         />
       )}
+      {deleteProjectTarget && (
+        <DeleteProjectModal
+          project={deleteProjectTarget}
+          onClose={() => setDeleteProjectTarget(null)}
+          onDeleted={() => reload?.()}
+        />
+      )}
+
+      <Card>
+        <CardHead
+          title={L("Equipo y roles por proyecto", "Team & project roles")}
+          sub={L(
+            "Asigna roles (arquitecto, backend, frontend, QA, PM…) para adaptar el contexto de ContextBuilder.",
+            "Assign roles (architect, backend, frontend, QA, PM…) to tailor ContextBuilder context.",
+          )}
+        />
+        <TeamRolesPanel projects={allProjects} />
+      </Card>
 
       <Card>
         <CardHead
@@ -2691,6 +2738,8 @@ function IntegrationsSection() {
           onSaved={reload}
         />
       )}
+
+      <ApiManagersPanel />
     </>
   );
 }

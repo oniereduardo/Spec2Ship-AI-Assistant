@@ -24,11 +24,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Any, TypeGuard
 
 from app.core.config import PROJECTS_DIR
 from app.core import secrets
 from app.modules.memory_graph import sync as graph_sync
-SECRET_FIELDS = ("token", "username", "password", "client_id", "client_secret")
+SECRET_FIELDS = ("token", "api_key", "username", "password", "client_id", "client_secret")
 DCR_FIELDS = ("dcr_client_id", "dcr_client_secret")
 METHODS = ("get", "post", "put", "patch", "delete")
 TIMEOUT = 30
@@ -101,7 +102,7 @@ def _json(body: bytes):
         return None
 
 
-def is_spec(data) -> bool:
+def is_spec(data: Any) -> TypeGuard[dict[str, Any]]:
     return isinstance(data, dict) and bool(data.get("openapi") or data.get("swagger")) and isinstance(data.get("paths"), dict)
 
 

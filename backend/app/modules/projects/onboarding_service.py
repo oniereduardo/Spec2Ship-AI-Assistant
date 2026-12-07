@@ -212,5 +212,18 @@ def apply_rule_pack(body: PackIn):
         else:
             target.write_text(f["preview"], encoding="utf-8")
             created.append(target.relative_to(ORCH_ROOT).as_posix())
+    if created:
+        try:
+            from app.modules.memory_graph import sync as graph_sync
+
+            with session() as conn:
+                if body.project_id:
+                    projs = rows(conn.execute("SELECT * FROM projects WHERE id=?", (body.project_id,)))
+                else:
+                    projs = rows(conn.execute("SELECT * FROM projects"))
+                if projs:
+                    graph_sync.sync_knowledge_assets(conn, projs)
+        except Exception:  # noqa: BLE001
+            pass
     publish("doc.updated", {"created": created})
     return {"pack": body.pack, "created": created, "skipped": skipped}

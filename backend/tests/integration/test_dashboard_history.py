@@ -20,7 +20,7 @@ def test_dashboard_history_metrics(client, root):
     t_start = now - timedelta(hours=8)
     with get_conn() as conn:
         conn.execute("DELETE FROM task_logs WHERE task_id=?", (t1["id"],))
-        conn.execute("UPDATE tasks SET status='done', completed_at=? WHERE id=?", (iso(now - timedelta(hours=1)), t1["id"]))
+        conn.execute("UPDATE tasks SET status='done', completed_at=? WHERE id=?", (iso(now - timedelta(seconds=30)), t1["id"]))
         conn.execute("UPDATE tasks SET status='done', completed_at=? WHERE id=?", (iso(now - timedelta(days=7)), t2["id"]))
         entries = [
             (t_start, "Tarea creada en estado planning", {}),

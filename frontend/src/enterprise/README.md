@@ -1,3 +1,5 @@
+> Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved. Commercial Enterprise License required. Ver [`LICENSE-COMMERCIAL.md`](../../../LICENSE-COMMERCIAL.md) y [`backend/app/enterprise/LICENSE`](../../../backend/app/enterprise/LICENSE).
+
 # `frontend/src/enterprise/`
 
 Carpeta aislada para vistas, modales y controles exclusivos de la edición **Enterprise** (gestión multi-workspace, SSO, RBAC, licenciamiento y analítica de equipos).

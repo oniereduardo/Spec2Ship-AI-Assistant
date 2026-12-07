@@ -3,6 +3,7 @@ import { api } from '@/core/api'
 import { useT } from '@/core/i18n'
 import { Btn, Field, Modal, inputStyle } from '@/shared/components/Form'
 import { NODE_KINDS, nodeKindLabel, directionBadge } from '@/features/memory-graph/utils/kinds'
+import { buildContextRequestPath, matchesCachedContext } from '@/features/memory-graph/utils/contextRecalc'
 
 const ROLES = [
   ['', 'Todos / General', 'All / General'],
@@ -15,25 +16,36 @@ const ROLES = [
   ['devops', 'DevOps', 'DevOps'],
 ]
 
-export function ContextPreviewModal({ projects, initialProject, onClose, onSelectNode }) {
+export function ContextPreviewModal({
+  projects,
+  initialProject,
+  initialRole = 'architect',
+  initialMaxDepth = 2,
+  cachedContext = null,
+  onClose,
+  onSelectNode,
+  onRecalculate,
+}) {
   const { en, L } = useT()
-  const [projectId, setProjectId] = useState(
-    initialProject && initialProject !== 'all' ? initialProject : (projects[0]?.id ?? ''),
-  )
-  const [role, setRole] = useState('architect')
-  const [maxDepth, setMaxDepth] = useState(2)
+  const initialPid = initialProject && initialProject !== 'all' ? initialProject : (projects[0]?.id ?? '')
+  const [projectId, setProjectId] = useState(initialPid)
+  const [role, setRole] = useState(initialRole)
+  const [maxDepth, setMaxDepth] = useState(initialMaxDepth)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [ctx, setCtx] = useState(null)
+  const [ctx, setCtx] = useState(() => (
+    matchesCachedContext(cachedContext, { projectId: initialPid, role: initialRole, maxDepth: initialMaxDepth })
+      ? cachedContext.data
+      : null
+  ))
 
   const load = async (pid = projectId, r = role, d = maxDepth) => {
-    if (!pid) return
+    const path = buildContextRequestPath({ projectId: pid, role: r, maxDepth: d, maxNodes: 24 })
+    if (!path) return
     setLoading(true)
     setError('')
     try {
-      const qs = new URLSearchParams({ project_id: pid, max_depth: String(d), max_nodes: '24' })
-      if (r) qs.set('role', r)
-      const res = await api.get(`/api/graph/context?${qs.toString()}`)
+      const res = await api.get(path)
       setCtx(res)
     } catch (e) {
       setError(e.message || L('No se pudo calcular el contexto', 'Could not build context'))
@@ -44,8 +56,23 @@ export function ContextPreviewModal({ projects, initialProject, onClose, onSelec
   }
 
   useEffect(() => {
-    if (projectId) load(projectId, role, maxDepth)
+    if (!projectId) return
+    if (matchesCachedContext(cachedContext, { projectId, role, maxDepth })) {
+      setCtx(cachedContext.data)
+      setError('')
+      return
+    }
+    load(projectId, role, maxDepth)
   }, [projectId, role, maxDepth]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleRecalculate = () => {
+    if (!projectId) return
+    if (typeof onRecalculate === 'function') {
+      onRecalculate({ projectId, role, maxDepth })
+      return
+    }
+    load(projectId, role, maxDepth)
+  }
 
   return (
     <Modal
@@ -61,7 +88,7 @@ export function ContextPreviewModal({ projects, initialProject, onClose, onSelec
               : L('GET /api/graph/context', 'GET /api/graph/context')}
           </span>
           <span style={{ marginLeft: 'auto' }} />
-          <Btn type="button" onClick={() => load()} loading={loading}>{L('Recalcular', 'Refresh')}</Btn>
+          <Btn type="button" onClick={handleRecalculate} loading={loading} disabled={!projectId}>{L('Recalcular', 'Refresh')}</Btn>
           <Btn primary type="button" onClick={onClose}>{L('Cerrar', 'Close')}</Btn>
         </>
       }

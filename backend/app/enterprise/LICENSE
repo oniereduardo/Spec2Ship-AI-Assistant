@@ -1,0 +1,17 @@
+Copyright (c) 2026 Onier Eduardo Dip Fajardo. All rights reserved.
+Commercial Enterprise License required.
+
+All source code, modules, schemas, and documentation located within
+`backend/app/enterprise/` and `frontend/src/enterprise/` are proprietary
+components of **Spec2Ship AI Assistant — Enterprise Edition**.
+
+These directories are explicitly EXCLUDED from the PolyForm Noncommercial
+License 1.0.0 (`LICENSE` in the repository root).
+
+No license is granted to execute, deploy, modify, distribute, sublicense,
+or use any file in `backend/app/enterprise/` or `frontend/src/enterprise/`
+in production or commercial environments without a valid written Commercial
+Enterprise License issued by Onier Eduardo Dip Fajardo.
+
+Full commercial licensing terms and contact details are provided in
+`LICENSE-COMMERCIAL.md` at the root of this repository.

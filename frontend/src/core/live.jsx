@@ -141,15 +141,20 @@ export function LiveProvider({ children, mockData }) {
     }
   }, [health, backOnline])
 
-  // Cuenta atrás de reintentos mientras no hay conexión (estable: no se reinicia al cambiar latency).
+  // Cuenta atrás de reintentos mientras no hay conexión (sincronizando siempre offlineRef y estado).
   useEffect(() => {
     if (!offline) return undefined
     const t = setInterval(() => {
       if (retryingRef.current) return
       const o = offlineRef.current
       if (!o) return
-      if (o.retryIn <= 1) retryNow()
-      else setOffline((prev) => (prev ? { ...prev, retryIn: Math.max(1, prev.retryIn - 1) } : prev))
+      if (o.retryIn <= 1) {
+        retryNow()
+      } else {
+        const next = { ...o, retryIn: Math.max(1, o.retryIn - 1) }
+        offlineRef.current = next
+        setOffline(next)
+      }
     }, 1000)
     return () => clearInterval(t)
   }, [Boolean(offline), retryNow]) // eslint-disable-line react-hooks/exhaustive-deps

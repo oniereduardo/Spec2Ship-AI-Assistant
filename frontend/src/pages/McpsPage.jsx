@@ -15,6 +15,10 @@ import ImportAgentMcpsModal from "@/features/integrations/components/ImportAgent
 import InfoNote from "@/shared/components/InfoNote";
 import { OpenApiForm, OpenApiPanel, sourceOf } from "@/features/integrations/components/OpenApi";
 import ModuleTemplates from "@/features/rules-skills/components/ModuleTemplates";
+import {
+  isInstalledInAgent,
+  normalizeAgentNames,
+} from "@/features/integrations/utils/mcpAgents";
 
 const GRID = "140px minmax(260px, 1fr) 110px 116px";
 const isScript = (s) => s.type === "external-script";
@@ -71,6 +75,41 @@ export default function Mcps({
   const confirm = useConfirm();
   const [form, setForm] = useState(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [installingKey, setInstallingKey] = useState("");
+  const agentNames = normalizeAgentNames(configuredAgents);
+  const toggleInstallAgent = async (s, agentName) => {
+    const key = `${s.id}:${agentName}`;
+    setInstallingKey(key);
+    const already = isInstalledInAgent(s.clients, agentName);
+    try {
+      if (already) {
+        await api.del(
+          `/api/mcps/${encodeURIComponent(s.id)}/install-agent/${encodeURIComponent(agentName)}`,
+        );
+        toast(
+          L(`Retirado de ${agentName}`, `Removed from ${agentName}`),
+          s.name,
+        );
+      } else {
+        const r = await api.post(
+          `/api/mcps/${encodeURIComponent(s.id)}/install-agent`,
+          { agent: agentName, overwrite: true },
+        );
+        toast(
+          L(`Instalado en ${agentName}`, `Installed in ${agentName}`),
+          r.config_file || s.name,
+        );
+      }
+    } catch (e) {
+      toast(
+        L("No se pudo actualizar el agente", "Could not update agent"),
+        e.message,
+        true,
+      );
+    } finally {
+      setInstallingKey("");
+    }
+  };
   const remove = async (s) => {
     const ok = await confirm({
       always: true,
@@ -592,6 +631,64 @@ export default function Mcps({
                             {L("Quitar", "Remove")}
                           </button>
                         </div>
+                        {(s.type === "http" || s.type === "sse" || s.type === "stdio") &&
+                          agentNames.length > 0 && (
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 6,
+                                flexWrap: "wrap",
+                                padding: "8px 10px",
+                                borderRadius: 7,
+                                border: "1px solid var(--line)",
+                                background: "var(--bg)",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: 11.5,
+                                  color: "var(--muted)",
+                                  marginRight: 4,
+                                }}
+                              >
+                                {L("Instalar en agentes:", "Install in agents:")}
+                              </span>
+                              {agentNames.map((agName) => {
+                                const installed = isInstalledInAgent(
+                                  s.clients,
+                                  agName,
+                                );
+                                const busy =
+                                  installingKey === `${s.id}:${agName}`;
+                                return (
+                                  <button
+                                    key={agName}
+                                    type="button"
+                                    className="hv mono"
+                                    disabled={busy}
+                                    onClick={() => toggleInstallAgent(s, agName)}
+                                    style={{
+                                      fontSize: 11,
+                                      padding: "3px 8px",
+                                      borderRadius: 5,
+                                      border: `1px solid ${installed ? "rgba(47,182,124,.5)" : "var(--line)"}`,
+                                      background: installed
+                                        ? "rgba(47,182,124,.12)"
+                                        : "var(--elev)",
+                                      color: installed
+                                        ? "#2FB67C"
+                                        : "var(--txt)",
+                                    }}
+                                  >
+                                    {busy
+                                      ? "…"
+                                      : `${installed ? "✓ " : "+ "}${agName}`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         {script && (
                           <div
                             style={{

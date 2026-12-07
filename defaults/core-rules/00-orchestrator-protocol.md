@@ -20,8 +20,9 @@ Usa siempre tu nombre tal cual aparece allí, en `ORCH_AGENT`.
 3. **Proyecto.** `orch` lo detecta por el directorio actual. Si el repo no está registrado, regístralo desde
    el panel (Ajustes → Añadir proyecto) o con:
    `curl -X POST localhost:8000/api/projects -H 'content-type: application/json' -H 'X-Orchestrator-Client: curl' -H "Authorization: Bearer $(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.ai-orchestrator/config.json')))['token'])")" -d '{"name":"<Nombre>","path":"<ruta absoluta>"}'`.
-4. **Map-First.** Lee `~/.ai-orchestrator/projects/<id>/context/PROJECT_MAP.md` antes de abrir código.
-   Prohibido explorar a ciegas (`glob`, `find`, escaneos recursivos). Si falta o está desactualizado: `orch map`.
+4. **Map-First y Memory-First (obligatorio).**
+   - Lee `~/.ai-orchestrator/projects/<id>/context/PROJECT_MAP.md` antes de abrir código (si falta o está desactualizado: `orch map`). Prohibido explorar a ciegas (`glob`, `find`, escaneos recursivos).
+   - **Consulta el Grafo de Memoria antes de planificar o implementar:** ejecuta `orch -p <id> graph context --query "<tema>"` o `orch -p <id> graph search "<tema>"` (o vía MCP `spec2ship-memory-graph`: `get_ecosystem_neighbors`, `inspect_contract`, `check_integration_compatibility`) para obtener reglas de negocio (`business_rule`), habilidades (`capability`), contratos cross-project (`EXPOSES`/`CONSUMES`) y dependencias vivas — además ilumina en tiempo real la Red Neuronal en el panel del usuario.
 5. **Reglas y skills.** Carga, en este orden (lo posterior prevalece):
    - `~/.ai-orchestrator/core-rules/*.md` — incluye obligatoriamente `01-task-planning-standard.md` (`GLOBAL_TASK_PLANNING_STANDARD`), `02-commit-standard.md` (`GLOBAL_COMMIT_STANDARD`), `03-qa-report-standard.md` (`GLOBAL_QA_REPORT_STANDARD`) y la de tu herramienta (`claude-code.md`, `antigravity.md`, `opencode.md`…).
    - `~/.ai-orchestrator/projects/<id>/rules/*.md` (diferencias propias del proyecto).

@@ -31,7 +31,7 @@ const NAV = [
   ['docs', 'Guías y reglas', 'Guides & rules'],
   ['artifacts', 'Artefactos', 'Artifacts'],
   ['skills', 'Habilidades', 'Skills'],
-  ['mcp', 'MCPs y conectores', 'MCPs & connectors'],
+  ['mcp', 'MCPs', 'MCPs'],
   ['network', 'Red de casos de uso', 'Use-case network'],
   ['actions', 'Acciones', 'Actions'],
 ]

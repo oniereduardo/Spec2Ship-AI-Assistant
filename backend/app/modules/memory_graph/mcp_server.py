@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from app.core.context import current_workspace_id
+from app.core.events import publish
 from app.db.models import normalize_canonical_key
 from app.modules.memory_graph import canonical_resolver, repository
 from app.modules.memory_graph.sync import node_id_project
@@ -69,6 +70,114 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "required": ["project_id"],
         },
     },
+    {
+        "name": "get_project_context",
+        "description": (
+            "Consulta la memoria del proyecto (módulos, contratos, reglas aplicables y skills compatibles) "
+            "priorizada por rol y query híbrida, emitiendo trazabilidad en vivo al grafo."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto a consultar."},
+                "role": {"type": "string", "description": "Rol del agente (architect, backend_dev, frontend_dev, mobile_dev, qa_engineer, pm, devops)."},
+                "query": {"type": "string", "description": "Consulta semántica/léxica opcional para priorizar resultados."},
+                "max_depth": {"type": "integer", "minimum": 1, "maximum": 3, "default": 2},
+                "max_nodes": {"type": "integer", "minimum": 1, "maximum": 100, "default": 24},
+                "max_tokens": {"type": "integer", "minimum": 100, "maximum": 16000, "default": 2000},
+            },
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "search_memory_graph",
+        "description": (
+            "Ejecuta búsqueda híbrida RRF (léxica + vectorial + relacional) sobre todos los nodos del Grafo de Memoria "
+            "(proyectos, módulos, contratos, eventos, reglas y skills)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Texto a buscar en la memoria."},
+                "project_id": {"type": "string", "description": "Proyecto opcional para priorizar resultados."},
+                "role": {"type": "string", "description": "Rol del agente opcional."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 60, "default": 20},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "sync_api_contracts",
+        "description": (
+            "Sincroniza los contratos OpenAPI/Swagger desde los API Managers configurados del proyecto hacia el "
+            "Grafo Neuronal de Memoria (request/response JSON Schema, URLs, parámetros y estado de implementación) "
+            "y opcionalmente planifica tareas para endpoints nuevos."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto a sincronizar."},
+                "manager_id": {"type": "string", "description": "ID de integración API Manager opcional (si se omite, sincroniza todas las del proyecto)."},
+                "auto_plan": {"type": "boolean", "default": False, "description": "Si es true, crea tareas para endpoints nuevos detectados."},
+                "allow_dcr": {"type": "boolean", "default": False, "description": "WSO2: permitir registro dinámico de cliente si no hay uno guardado."},
+            },
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "test_api_endpoint",
+        "description": (
+            "Ejecuta una prueba HTTP real contra un endpoint del API Manager o Swagger configurado para el proyecto "
+            "(usando automáticamente su seguridad/IdP: WSO2 IS, OAuth2, Bearer, API Key o Basic sin exponer secretos)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto."},
+                "method": {"type": "string", "description": "Método HTTP (GET, POST, PUT, PATCH, DELETE).", "default": "GET"},
+                "path": {"type": "string", "description": "Ruta del endpoint (ej. /api/v1/transfers o URL completa)."},
+                "manager_id": {"type": "string", "description": "ID de integración API Manager opcional."},
+                "path_params": {"type": "object", "description": "Valores para parámetros de ruta {id}."},
+                "query_params": {"type": "object", "description": "Parámetros de query string."},
+                "headers": {"type": "object", "description": "Cabeceras adicionales no secretas."},
+                "body": {"description": "Payload JSON o texto para POST/PUT/PATCH."},
+            },
+            "required": ["project_id", "path"],
+        },
+    },
+    {
+        "name": "plan_missing_api_endpoints",
+        "description": (
+            "Planifica tareas y subtareas en Spec2Ship para endpoints nuevos/pendientes detectados en el API Manager "
+            "o Swagger del proyecto respecto al código implementado."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "ID del proyecto."},
+                "manager_id": {"type": "string", "description": "ID de integración API Manager opcional."},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "Etiquetas OpenAPI opcionales a planificar."},
+                "signatures": {"type": "array", "items": {"type": "string"}, "description": "Firmas específicas 'METHOD /path' a planificar."},
+                "sprint": {"type": "string", "default": ""},
+            },
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "read_memory_node",
+        "description": (
+            "Lee el contenido completo Markdown y metadatos de cualquier regla (business_rule), habilidad (capability) "
+            "o nodo del Grafo Neuronal de Memoria, emitiendo trazabilidad SSE en vivo sobre ese nodo."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "node_id": {"type": "string", "description": "ID o canonical_key del nodo (ej. rule:global:02-commit-standard, cap:skill:postgresql)."},
+                "workspace_id": {"type": "string", "description": "Workspace opcional."},
+            },
+            "required": ["node_id"],
+        },
+    },
 ]
 
 
@@ -95,7 +204,7 @@ def get_ecosystem_neighbors(
 ) -> dict[str, Any]:
     """Devuelve proyectos vecinos aguas arriba/abajo y sus contratos compartidos."""
     ws = workspace_id or current_workspace_id()
-    depth = max(1, min(4, int(depth)))
+    depth = max(1, min(4, depth))
     with repository.session() as conn:
         proj = repository.row(conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone())
         if not proj:
@@ -182,7 +291,7 @@ def get_ecosystem_neighbors(
                 }
             _record_shared_contract(shared_contracts_map, cid, nodes, providers_by_contract, consumers_by_contract)
 
-    return {
+    res = {
         "project_id": project_id,
         "workspace_id": ws,
         "depth": depth,
@@ -190,6 +299,20 @@ def get_ecosystem_neighbors(
         "downstream": sorted(downstream.values(), key=lambda x: (x["depth"], x["project_id"])),
         "shared_contracts": sorted(shared_contracts_map.values(), key=lambda x: x["canonical_key"]),
     }
+    active_ids = [f"project:{project_id}"]
+    active_ids.extend(f"project:{p['project_id']}" for p in res["upstream"][:8])
+    active_ids.extend(f"project:{p['project_id']}" for p in res["downstream"][:8])
+    active_ids.extend(c["node_id"] for c in res["shared_contracts"][:16])
+    publish(
+        "graph.activity",
+        {
+            "action": "get_ecosystem_neighbors",
+            "project_id": project_id,
+            "node_id": f"project:{project_id}",
+            "node_ids": active_ids,
+        },
+    )
+    return res
 
 
 def _record_shared_contract(
@@ -268,7 +391,7 @@ def inspect_contract(
     for rn in rule_nodes:
         rules.append(f"{rn.get('label')}: {rn.get('description') or ''}".strip(": "))
 
-    return {
+    res = {
         "canonical_key": node.get("canonical_key") or norm_key,
         "node_id": node["id"],
         "workspace_id": ws,
@@ -280,6 +403,15 @@ def inspect_contract(
         "env": node.get("env") or env,
         "branch": node.get("branch") or "",
         "languages": meta.get("languages") or [],
+        "base_url": meta.get("base_url") or "",
+        "full_url": meta.get("full_url") or "",
+        "parameters": meta.get("parameters") or [],
+        "tags": meta.get("tags") or [],
+        "api_manager_id": meta.get("api_manager_id") or "",
+        "api_manager_name": meta.get("api_manager_name") or "",
+        "security_type": meta.get("security_type") or "",
+        "idp_name": meta.get("idp_name") or "",
+        "implementation_state": meta.get("implementation_state") or "",
         "providers": providers,
         "consumers": consumers,
         "json_schema": meta.get("provider_schema") or meta.get("json_schema") or {},
@@ -290,6 +422,8 @@ def inspect_contract(
         "business_rules": rules,
         "breaking_changes": meta.get("breaking_changes") or [],
     }
+    publish("graph.activity", {"action": "inspect_contract", "node_id": node["id"], "canonical_key": res["canonical_key"]})
+    return res
 
 
 def check_integration_compatibility(
@@ -386,7 +520,7 @@ def check_integration_compatibility(
         )
 
     overall = "breaking" if breaking_changes else ("warning" if warnings else "compatible")
-    return {
+    res = {
         "project_id": project_id,
         "workspace_id": ws,
         "status": overall,
@@ -394,6 +528,206 @@ def check_integration_compatibility(
         "breaking_changes": breaking_changes,
         "warnings": warnings,
         "details": details,
+    }
+    active_ids = [f"project:{project_id}", *target_ids[:20]]
+    publish(
+        "graph.activity",
+        {
+            "action": "check_integration_compatibility",
+            "project_id": project_id,
+            "node_id": f"project:{project_id}",
+            "node_ids": active_ids,
+        },
+    )
+    return res
+
+
+def get_project_context(
+    project_id: str,
+    role: str | None = None,
+    query: str | None = None,
+    max_depth: int = 2,
+    max_nodes: int = 24,
+    max_tokens: int = 2000,
+) -> dict[str, Any]:
+    """Devuelve contexto priorizado del proyecto desde ContextBuilder (emite SSE graph.activity)."""
+    from app.modules.memory_graph import service as graph_service
+
+    return graph_service.get_context(
+        project_id=project_id,
+        role=role,
+        query=query,
+        max_depth=max(1, min(3, max_depth)),
+        max_nodes=max(1, min(100, max_nodes)),
+        max_tokens=max(100, min(16000, max_tokens)),
+    )
+
+
+def search_memory_graph(
+    query: str,
+    project_id: str | None = None,
+    role: str | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Ejecuta búsqueda híbrida RRF en el grafo (emite SSE graph.activity)."""
+    from app.modules.memory_graph import service as graph_service
+
+    return graph_service.get_hybrid_search(
+        q=query,
+        project_id=project_id,
+        role=role,
+        limit=max(1, min(60, limit)),
+    )
+
+
+def _resolve_project_managers(project_id: str, manager_id: str | None = None) -> list[dict[str, Any]]:
+    from app.modules.integrations import api_managers_service
+
+    if manager_id:
+        return [api_managers_service.get_manager(manager_id)]
+    listed = api_managers_service.list_managers(project_id=project_id)["managers"]
+    active = [m for m in listed if m.get("enabled", True)]
+    if not active:
+        raise HTTPException(404, f"El proyecto '{project_id}' no tiene ningún API Manager o Swagger configurado")
+    return active
+
+
+def sync_api_contracts(
+    project_id: str,
+    manager_id: str | None = None,
+    auto_plan: bool = False,
+    allow_dcr: bool = False,
+) -> dict[str, Any]:
+    from app.modules.integrations import api_managers_service
+
+    managers = _resolve_project_managers(project_id, manager_id)
+    results = [
+        api_managers_service.sync_manager(
+            m["id"],
+            api_managers_service.SyncManagerIn(auto_plan=auto_plan, allow_dcr=allow_dcr),
+        )
+        for m in managers
+    ]
+    return {"project_id": project_id, "synced_count": len(results), "results": results}
+
+
+def test_api_endpoint(
+    project_id: str,
+    path: str,
+    method: str = "GET",
+    manager_id: str | None = None,
+    path_params: dict[str, str] | None = None,
+    query_params: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+    body: Any = None,
+) -> dict[str, Any]:
+    from app.modules.integrations import api_managers_service
+
+    managers = _resolve_project_managers(project_id, manager_id)
+    target = managers[0]
+    return api_managers_service.probe_endpoint(
+        target["id"],
+        api_managers_service.ProbeEndpointIn(
+            method=str(method or "GET").upper(),  # type: ignore[arg-type]
+            path=path,
+            path_params=path_params or {},
+            query_params=query_params or {},
+            headers=headers or {},
+            body=body,
+        ),
+    )
+
+
+def plan_missing_api_endpoints(
+    project_id: str,
+    manager_id: str | None = None,
+    tags: list[str] | None = None,
+    signatures: list[str] | None = None,
+    sprint: str = "",
+) -> dict[str, Any]:
+    from app.modules.integrations import api_managers_service
+
+    managers = _resolve_project_managers(project_id, manager_id)
+    results = [
+        api_managers_service.plan_manager(
+            m["id"],
+            api_managers_service.PlanManagerIn(tags=tags, signatures=signatures, sprint=sprint),
+        )
+        for m in managers
+    ]
+    return {"project_id": project_id, "results": results}
+
+
+def read_memory_node(
+    node_id: str,
+    workspace_id: str | None = None,
+) -> dict[str, Any]:
+    """Devuelve el contenido completo Markdown y relaciones de una regla, skill o nodo de memoria."""
+    from pathlib import Path
+    from app.core import config as core_config
+
+    ws = workspace_id or current_workspace_id()
+    norm_key = normalize_canonical_key(node_id)
+    with repository.session() as conn:
+        node = repository.row(
+            conn.execute(
+                "SELECT * FROM graph_nodes WHERE workspace_id=? AND (id=? OR canonical_key=?)",
+                (ws, node_id, norm_key),
+            ).fetchone()
+        )
+        if not node:
+            raise HTTPException(404, f"Nodo '{node_id}' no encontrado en la memoria")
+        edges = repository.rows(
+            conn.execute(
+                "SELECT source, target, type, relation_label FROM graph_edges WHERE workspace_id=? AND (source=? OR target=?)",
+                (ws, node["id"], node["id"]),
+            )
+        )
+
+    meta = node.get("meta") if isinstance(node.get("meta"), dict) else {}
+    rel_path = str(meta.get("path") or "").strip()
+    content = str(meta.get("content") or "")
+    if rel_path:
+        cand = (core_config.ORCH_ROOT / rel_path).resolve()
+        try:
+            cand.relative_to(core_config.ORCH_ROOT.resolve())
+            if cand.is_file():
+                content = cand.read_text(encoding="utf-8", errors="ignore")
+        except (ValueError, OSError):
+            pass
+
+    connected_projects = sorted({
+        _pid_from_node(e["source"]) or _pid_from_node(e["target"]) or ""
+        for e in edges
+        if _pid_from_node(e["source"]) or _pid_from_node(e["target"])
+    })
+    active_ids = [node["id"], *(f"project:{pid}" for pid in connected_projects[:12])]
+    publish(
+        "graph.activity",
+        {
+            "action": "read_memory_node",
+            "project_id": node.get("project_id") or (connected_projects[0] if len(connected_projects) == 1 else ""),
+            "node_id": node["id"],
+            "node_ids": active_ids,
+        },
+    )
+
+    clean_meta = {k: v for k, v in meta.items() if k != "content"}
+    return {
+        "id": node["id"],
+        "canonical_key": node.get("canonical_key") or node["id"],
+        "workspace_id": ws,
+        "node_kind": node.get("node_kind") or node.get("type") or "use_case",
+        "project_id": node.get("project_id"),
+        "label": node.get("label") or node["id"],
+        "description": node.get("description") or "",
+        "tags": node.get("tags") if isinstance(node.get("tags"), list) else [],
+        "mandatory": bool(meta.get("mandatory")),
+        "path": rel_path,
+        "content": content,
+        "connected_projects": connected_projects,
+        "edges": edges[:40],
+        "meta": clean_meta,
     }
 
 
@@ -413,6 +747,53 @@ def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "check_integration_compatibility":
         return check_integration_compatibility(
             project_id=str(arguments["project_id"]),
+            workspace_id=arguments.get("workspace_id"),
+        )
+    if name == "get_project_context":
+        return get_project_context(
+            project_id=str(arguments["project_id"]),
+            role=arguments.get("role"),
+            query=arguments.get("query"),
+            max_depth=int(arguments.get("max_depth", 2)),
+            max_nodes=int(arguments.get("max_nodes", 24)),
+            max_tokens=int(arguments.get("max_tokens", 2000)),
+        )
+    if name == "search_memory_graph":
+        return search_memory_graph(
+            query=str(arguments["query"]),
+            project_id=arguments.get("project_id"),
+            role=arguments.get("role"),
+            limit=int(arguments.get("limit", 20)),
+        )
+    if name == "sync_api_contracts":
+        return sync_api_contracts(
+            project_id=str(arguments["project_id"]),
+            manager_id=arguments.get("manager_id"),
+            auto_plan=bool(arguments.get("auto_plan", False)),
+            allow_dcr=bool(arguments.get("allow_dcr", False)),
+        )
+    if name == "test_api_endpoint":
+        return test_api_endpoint(
+            project_id=str(arguments["project_id"]),
+            path=str(arguments["path"]),
+            method=str(arguments.get("method", "GET")),
+            manager_id=arguments.get("manager_id"),
+            path_params=arguments.get("path_params"),
+            query_params=arguments.get("query_params"),
+            headers=arguments.get("headers"),
+            body=arguments.get("body"),
+        )
+    if name == "plan_missing_api_endpoints":
+        return plan_missing_api_endpoints(
+            project_id=str(arguments["project_id"]),
+            manager_id=arguments.get("manager_id"),
+            tags=arguments.get("tags"),
+            signatures=arguments.get("signatures"),
+            sprint=str(arguments.get("sprint", "")),
+        )
+    if name == "read_memory_node":
+        return read_memory_node(
+            node_id=str(arguments["node_id"]),
             workspace_id=arguments.get("workspace_id"),
         )
     raise ValueError(f"Herramienta MCP desconocida: {name}")
@@ -457,7 +838,7 @@ def handle_mcp_jsonrpc(payload: dict[str, Any]) -> dict[str, Any]:
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": str(exc.detail)}],
+                    "content": [{"type": "text", "text": exc.detail}],
                     "isError": True,
                 },
             }

@@ -33,21 +33,27 @@ export function Modal({ title, kicker, onClose, children, footer, width = 620, l
     timerRef.current = setTimeout(() => onClose?.(), 200)
   }, [onClose, reduced])
 
+  const requestCloseRef = useRef(requestClose)
+  requestCloseRef.current = requestClose
+
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); requestClose() } }
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); requestCloseRef.current() } }
     window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
+  useEffect(() => {
     // Enfoca el primer campo al abrir y devuelve el foco al elemento previo al cerrar.
     const focusTimer = setTimeout(() => box.current?.querySelector('input:not([type=checkbox]), textarea, select')?.focus(), 30)
     const prev = prevFocus.current
     return () => {
-      window.removeEventListener('keydown', onKey, true)
       clearTimeout(focusTimer)
       clearTimeout(timerRef.current)
       if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
         try { prev.focus() } catch { /* ignore */ }
       }
     }
-  }, [requestClose])
+  }, [])
 
   return (
     <div
