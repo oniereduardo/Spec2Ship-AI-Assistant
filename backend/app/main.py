@@ -46,6 +46,24 @@ from .core.security import LocalOnlyMiddleware
 FRONTEND_DIST = APP_ROOT / "frontend" / "dist"
 
 
+def _refresh_agent_instructions() -> None:
+    """S2S-086: los agentes configurados reciben siempre la versión actual del bloque de indicaciones (Memory-First)."""
+    try:
+        from .modules.agents import instructions
+        from .modules.agents.service import configured
+        from .modules.system import notifications
+        done = instructions.refresh_outdated(configured())
+        if done:
+            names = ", ".join(d["agent"] for d in done)
+            notifications.create(
+                "Indicaciones de los agentes actualizadas",
+                f"{names}: se actualizó el bloque de Spec2Ship en su archivo de instrucciones (copia en .orch-bak).",
+                kind="agents", level="info", link="settings",
+            )
+    except Exception:  # el arranque nunca falla por esto
+        pass
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     events.bind_loop(asyncio.get_running_loop())
@@ -59,6 +77,7 @@ async def lifespan(_: FastAPI):
     backup.maybe_daily_backup()
     from .modules.system import updater
     updater.schedule_startup_check()
+    _refresh_agent_instructions()
     from .modules.memory_graph import watcher as git_watcher
     git_watcher.start()
     try:

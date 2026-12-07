@@ -256,6 +256,7 @@ function AgentCard({ a, go, chatOpen, onToggleChat, roleCatalog, onOpenHook, onO
   const color = a.color || '#8B93A1'
   const needsHook = AUTO_DELIVERY_TYPES.has(a.delivery) && !a.auto_delivery
   const needsInstructions = a.instructions === 'missing'
+  const outdatedInstructions = a.instructions === 'outdated'
 
   const toggle = async () => {
     try {
@@ -322,6 +323,14 @@ function AgentCard({ a, go, chatOpen, onToggleChat, roleCatalog, onOpenHook, onO
           <span style={{ flex: 1, color: '#D29922' }} title={L('El agente aún no sabe dónde están las reglas de Spec2Ship', 'The agent does not know yet where the Spec2Ship rules are')}>{L('Faltan las indicaciones de Spec2Ship', 'Spec2Ship instructions missing')}</span>
           <button type="button" className="hv" onClick={onOpenInstructions} style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid rgba(210,153,34,.45)', color: '#D29922', fontSize: 11 }}>
             {L('Añadir', 'Add')}
+          </button>
+        </div>
+      )}
+      {outdatedInstructions && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 9px', borderRadius: 7, background: 'rgba(210,153,34,.08)', border: '1px solid rgba(210,153,34,.35)', fontSize: 11.5 }}>
+          <span style={{ flex: 1, color: '#D29922' }} title={L('Su archivo tiene una versión anterior de las indicaciones: no sabe usar la memoria de Spec2Ship por tarea', 'Its file has an older version of the instructions: it does not know how to use Spec2Ship memory per task')}>{L('Indicaciones de Spec2Ship desactualizadas', 'Spec2Ship instructions outdated')}</span>
+          <button type="button" className="hv" onClick={onOpenInstructions} style={{ padding: '2px 8px', borderRadius: 5, border: '1px solid rgba(210,153,34,.45)', color: '#D29922', fontSize: 11 }}>
+            {L('Actualizar', 'Update')}
           </button>
         </div>
       )}

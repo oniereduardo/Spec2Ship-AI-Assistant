@@ -1888,6 +1888,7 @@ function AgentConfigCard({
 
   const instLabel = {
     installed: [L("Añadidas", "Added"), "#2FB67C"],
+    outdated: [L("Desactualizadas", "Outdated"), "#D29922"],
     manual: [L("Manuales", "Manual"), "#D29922"],
     missing: [L("Sin añadir", "Not added"), "var(--muted)"],
     unsupported: [L("No disponible", "Unavailable"), "var(--muted)"],
@@ -2272,12 +2273,12 @@ function AgentConfigCard({
                       onClick={() => applyInstructions("install")}
                       style={{ padding: "5px 10px", fontSize: 12 }}
                     >
-                      {agent.instructions === "installed"
+                      {agent.instructions === "installed" || agent.instructions === "outdated"
                         ? L("Actualizar indicaciones", "Update instructions")
                         : L("Añadir indicaciones", "Add instructions")}
                     </Btn>
                   )}
-                  {agent.instructions === "installed" && (
+                  {(agent.instructions === "installed" || agent.instructions === "outdated") && (
                     <button
                       type="button"
                       className="hv"

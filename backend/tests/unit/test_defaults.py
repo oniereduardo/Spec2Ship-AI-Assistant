@@ -17,7 +17,7 @@ def _private_terms() -> list[str]:
     env = os.environ.get("ORCH_PRIVATE_TERMS")
     if env:
         return [t.strip() for t in env.split(",") if t.strip()]
-    f = Path.home() / ".ai-orchestrator" / "private-terms.txt"
+    f = Path(os.environ.get("ORCH_REAL_HOME") or Path.home()) / ".ai-orchestrator" / "private-terms.txt"
     if f.exists():
         return [l.strip() for l in f.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     return []

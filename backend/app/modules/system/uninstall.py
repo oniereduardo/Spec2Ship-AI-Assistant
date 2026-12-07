@@ -56,7 +56,7 @@ def plan_uninstall(*, keep_data: bool = False) -> dict[str, Any]:
         except (ValueError, OSError):
             pass
         try:
-            if instructions.status(delivery, agent_name) == "installed":
+            if instructions.status(delivery, agent_name) in ("installed", "outdated"):
                 ip = instructions.plan(delivery, agent_name, install=False)
                 if ip["changes"]:
                     inst_actions.append({"delivery": delivery, "agent": agent_name, "file": ip["file"]})
