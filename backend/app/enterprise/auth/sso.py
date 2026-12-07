@@ -24,6 +24,19 @@ from app.db import get_conn, now, row
 
 _EPHEMERAL_SECRET = py_secrets.token_urlsafe(32)
 
+# Fase 0 de la propuesta multi-tenant (S2S-082): mientras no haya validación OIDC real del ID token ni aislamiento
+# de datos por workspace, Enterprise falla en cerrado. Emitir sesiones a petición y aceptar las cabeceras
+# X-Orchestrator-Workspace/User/Role sin firmar solo se permite con ORCH_ENTERPRISE_PREVIEW=1 (pruebas y demos).
+PREVIEW_ENV = "ORCH_ENTERPRISE_PREVIEW"
+SESSION_DISABLED = (
+    "Emisión de sesiones desactivada: Enterprise está en vista previa sin validación OIDC del proveedor de "
+    "identidad (ORCH_ENTERPRISE_PREVIEW=1 solo para pruebas)"
+)
+
+
+def insecure_preview_enabled() -> bool:
+    return os.environ.get(PREVIEW_ENV, "").strip() == "1"
+
 
 def _jwt_secret() -> bytes:
     """Obtiene la clave de firma JWT desde variable de entorno o secreto local (nunca desde PostgreSQL)."""
@@ -129,7 +142,12 @@ def update_sso_config(body: SSOConfigIn) -> dict[str, Any]:
 
 
 def issue_sso_session(body: SessionIssueIn) -> dict[str, Any]:
-    """Emite una sesión JWT multi-tenant validando dominio permitido y sincronizando el usuario en BD."""
+    """Emite una sesión JWT multi-tenant validando dominio permitido y sincronizando el usuario en BD.
+
+    Desactivada salvo ORCH_ENTERPRISE_PREVIEW=1: hoy no valida ningún ID token del IdP, así que cualquiera podría
+    pedir un token para cualquier usuario, workspace y rol."""
+    if not insecure_preview_enabled():
+        raise HTTPException(503, SESSION_DISABLED)
     if body.role not in _VALID_ROLES:
         raise HTTPException(400, f"Rol no válido: {body.role}")
     sso_cfg = get_sso_config()
@@ -183,10 +201,11 @@ class EnterpriseWorkspaceContextProvider:
                         user_id=str(payload.get("sub") or DEFAULT_USER_ID),
                         role=payload.get("role"),
                     )
-            ws = request.headers.get("x-orchestrator-workspace") or DEFAULT_WORKSPACE_ID
-            uid = request.headers.get("x-orchestrator-user") or DEFAULT_USER_ID
-            role = request.headers.get("x-orchestrator-role") or None
-            return WorkspaceContext(workspace_id=ws, user_id=uid, role=role)
+            if insecure_preview_enabled():  # cabeceras sin firmar: solo en vista previa explícita
+                ws = request.headers.get("x-orchestrator-workspace") or DEFAULT_WORKSPACE_ID
+                uid = request.headers.get("x-orchestrator-user") or DEFAULT_USER_ID
+                role = request.headers.get("x-orchestrator-role") or None
+                return WorkspaceContext(workspace_id=ws, user_id=uid, role=role)
         return WorkspaceContext(workspace_id=DEFAULT_WORKSPACE_ID, user_id=DEFAULT_USER_ID, role=None)
 
 

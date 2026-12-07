@@ -10,6 +10,8 @@ import re
 from ..core import settings
 
 EXACT = {
+    "Emisión de sesiones desactivada: Enterprise está en vista previa sin validación OIDC del proveedor de identidad (ORCH_ENTERPRISE_PREVIEW=1 solo para pruebas)":
+        "Session issuing is disabled: Enterprise is in preview without identity provider OIDC validation (ORCH_ENTERPRISE_PREVIEW=1 for testing only)",
     "No se pudo copiar PostgreSQL: falta pg_dump (instala las herramientas cliente de PostgreSQL 16 o añade su carpeta bin al PATH)":
         "Could not back up PostgreSQL: pg_dump is missing (install the PostgreSQL 16 client tools or add its bin folder to PATH)",
     "Las pruebas que modifican datos (POST, PUT, PATCH, DELETE) solo se lanzan desde un navegador emparejado con el panel; un agente solo puede usar GET, HEAD u OPTIONS":

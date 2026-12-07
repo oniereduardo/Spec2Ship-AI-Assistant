@@ -15,6 +15,9 @@ def enterprise_status() -> dict:
         "edition": get_edition(),
         "capabilities": capabilities().as_dict(),
         "license_state": "unconfigured",
+        # Fase 0 (S2S-082): el aislamiento multi-tenant aún no es funcional
+        "maturity": "preview",
+        "multi_tenant_isolation": False,
     }
 
 
