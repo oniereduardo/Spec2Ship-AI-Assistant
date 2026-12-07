@@ -138,6 +138,7 @@ class TestBrandIconAssets:
 # CA-01 / CA-02 / CA-03 / CA-04 / CA-05: Scripts Unix reales (install.sh)
 # ============================================================================
 
+@pytest.mark.skipif(os.name == "nt", reason="Scripts Unix: en Windows se validan install.ps1/start.ps1 (Git Bash no es un entorno soportado)")
 class TestUnixInstallerRealFlows:
     def test_shell_scripts_pass_bash_syntax_check(self):
         bash = shutil.which("bash")
@@ -288,6 +289,7 @@ class TestUnixInstallerRealFlows:
 # CA-06: Pre-flight check real en start.sh
 # ============================================================================
 
+@pytest.mark.skipif(os.name == "nt", reason="Scripts Unix: en Windows se validan install.ps1/start.ps1 (Git Bash no es un entorno soportado)")
 class TestStartShPreflightReal:
     def test_blocks_when_wsl_pending_reboot_is_true(self, tmp_path):
         bash = shutil.which("bash")
@@ -603,6 +605,7 @@ class TestWindowsScriptsRealAndAst:
         assert not re.search(r'if /i "%CHOICE%"=="S"\s+if /i "%CHOICE%"=="SI"', start_bat)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Usa psql/pg_isready simulados con scripts sh; en Windows real lo cubre windows-postgres.yml")
 class TestStartPs1PostgresDetection:
     """S2S-081 (reapertura auditoría QA): autodetección de PostgreSQL en start.ps1 sin colgarse ni abortar."""
 
@@ -656,3 +659,43 @@ class TestStartPs1PostgresDetection:
     def test_start_ps1_keeps_utf8_bom_for_powershell_51(self):
         # Sin BOM, Windows PowerShell 5.1 lee el script como ANSI y corrompe los acentos de los mensajes
         assert START_PS1.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Script Unix")
+def test_start_sh_exits_zero_when_api_is_healthy(tmp_path):
+    """Regresión S2S-020 (CI 624ca35): start.sh terminaba con código 1 sin --open aunque la API estuviera sana."""
+    import http.server
+    import socket
+    import threading
+
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("bash no disponible")
+
+    class Health(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status":"ok"}')
+
+        def log_message(self, *args):
+            pass
+
+    with socket.socket() as sk:
+        sk.bind(("127.0.0.1", 0))
+        port = sk.getsockname()[1]
+    srv = http.server.HTTPServer(("127.0.0.1", port), Health)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        orch_root = tmp_path / "orch"
+        orch_root.mkdir()
+        env = {k: v for k, v in os.environ.items() if k not in ("ORCH_DATABASE_URL", "ORCH_API")}
+        env.update({"ORCH_ROOT": str(orch_root), "ORCH_PORT": str(port), "ORCH_USE_SQLITE": "1", "CI": "1",
+                    "ORCH_STATE_DIR": str(tmp_path / "state")})
+        res = subprocess.run([bash, str(START_SH), "--api"], env=env, capture_output=True, text=True, timeout=60)
+        assert "Backend ya escuchando" in res.stdout, res.stdout + res.stderr
+        assert "API saludable" in res.stdout
+        assert res.returncode == 0, res.stdout + res.stderr
+    finally:
+        srv.shutdown()

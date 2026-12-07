@@ -343,7 +343,7 @@ if [[ ! -x .venv/bin/uvicorn ]]; then
 fi
 
 if [[ -z "${ORCH_USE_SQLITE:-}" && -z "${ORCH_DATABASE_URL:-}" ]] && command -v pg_isready >/dev/null 2>&1 && pg_isready -q 2>/dev/null; then
-  if command -v psql >/dev/null 2>&1 && psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>/dev/null | grep -q 1; then
+  if command -v psql >/dev/null 2>&1 && PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-3}" psql -w -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>/dev/null | grep -q 1; then
     export ORCH_DATABASE_URL="postgresql+psycopg://localhost:5432/spec2ship"
   fi
 fi
@@ -371,8 +371,10 @@ fi
 for _ in $(seq 1 20); do curl -fsS "$ORCH_API/api/health" >/dev/null 2>&1 && break; sleep 0.5; done
 if curl -fsS "$ORCH_API/api/health" >/dev/null 2>&1; then
   echo "✓ API saludable"
-  [[ "$OPEN_PANEL" == "1" ]] && open_url "$ORCH_API/"
+  # Con «if» y no con «[[ … ]] && …»: como última orden, esa forma devolvía 1 sin --open y el script terminaba en error
+  if [[ "$OPEN_PANEL" == "1" ]]; then open_url "$ORCH_API/"; fi
 else
   echo "✗ La API no respondió; revisa $LOGS/backend.log" >&2
   exit 1
 fi
+exit 0
