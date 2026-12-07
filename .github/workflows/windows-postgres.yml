@@ -1,0 +1,140 @@
+name: Windows · PostgreSQL 16
+
+# S2S-081: valida en un Windows real la instalación y operación con PostgreSQL 16 nativo, con PostgreSQL fuera del
+# PATH (como lo deja el instalador estándar): install.ps1, autodetección de start.ps1, arranque con
+# db_engine=postgresql, copia con pg_dump, restauración en una base nueva y pytest sobre PostgreSQL.
+# No cubre WSL2: los runners de GitHub no permiten virtualización anidada (ver docs/windows-postgresql-wsl2.md §8).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, dev]
+    paths:
+      - start.ps1
+      - install.ps1
+      - backend/app/db/**
+      - backend/app/modules/system/backup_router.py
+      - .github/workflows/windows-postgres.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-postgres:
+    name: Windows + PostgreSQL 16 (nativo)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      PGUSER: postgres
+      PGPASSWORD: ci-pass-16
+      PG16_BIN: C:\Program Files\PostgreSQL\16\bin
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch origin "${GITHUB_REF}"
+          git checkout --detach "${GITHUB_SHA}"
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Git para los repos de prueba
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+          git config --global init.defaultBranch main
+
+      - name: PostgreSQL 16 nativo y base spec2ship
+        shell: pwsh
+        run: |
+          choco install postgresql16 --no-progress -y --params "/Password:$env:PGPASSWORD /Port:5432"
+          if (-not (Test-Path "$env:PG16_BIN\pg_isready.exe")) { throw 'PostgreSQL 16 no quedó instalado' }
+          & "$env:PG16_BIN\pg_isready.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL 16 no responde en 5432' }
+          & "$env:PG16_BIN\psql.exe" -w -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE spec2ship;" -c "CREATE DATABASE spec2ship_test;"
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudieron crear las bases' }
+
+      - name: install.ps1 desde esta copia
+        shell: pwsh
+        env:
+          ORCH_ROOT: ${{ runner.temp }}\orch
+          ORCH_REPO: ${{ github.workspace }}
+          ORCH_BRANCH: ci-install
+          ORCH_PORT: "8123"
+          ORCH_NO_START: "1"
+        run: |
+          git branch -f ci-install HEAD
+          ./install.ps1
+
+      - name: Autodetección, arranque, copia y restauración (PostgreSQL fuera del PATH)
+        shell: pwsh
+        env:
+          ORCH_ROOT: ${{ runner.temp }}\orch
+          ORCH_PORT: "8123"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Como en una instalación estándar de EDB: PostgreSQL no está en el PATH
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and $_ -notmatch 'PostgreSQL' }) -join ';'
+          if (Get-Command pg_isready -ErrorAction SilentlyContinue) { throw 'pg_isready no debería estar en el PATH' }
+
+          # CA-01: autodetección
+          $det = (& "$env:ORCH_ROOT\start.ps1" -DetectDatabaseOnly | Select-Object -Last 1)
+          Write-Host "Autodetección: $det"
+          if ("$det" -notmatch '^postgresql ') { throw "Se esperaba PostgreSQL y salió: $det" }
+
+          # CA-02: credenciales malas → SQLite sin colgarse
+          $good = $env:PGPASSWORD; $env:PGPASSWORD = 'incorrecta'
+          $bad = (& "$env:ORCH_ROOT\start.ps1" -DetectDatabaseOnly | Select-Object -Last 1)
+          $env:PGPASSWORD = $good
+          if ("$bad" -ne 'sqlite') { throw "Con contraseña incorrecta se esperaba sqlite y salió: $bad" }
+
+          # CA-01: arranque real con PostgreSQL
+          & "$env:ORCH_ROOT\start.ps1"
+          $health = Invoke-RestMethod "http://127.0.0.1:$env:ORCH_PORT/api/health"
+          Write-Host "db_engine=$($health.db_engine)"
+          if ($health.db_engine -ne 'postgresql') { throw "db_engine=$($health.db_engine)" }
+
+          # CA-03: copia con pg_dump (start.ps1 añade el bin de PostgreSQL al PATH del backend)
+          $token = (Get-Content "$env:ORCH_ROOT\config.json" -Raw | ConvertFrom-Json).token
+          $hdr = @{ 'Authorization' = "Bearer $token"; 'X-Orchestrator-Client' = 'ci' }
+          $proj = Join-Path $env:RUNNER_TEMP 'proyecto-ci'; New-Item -ItemType Directory -Force -Path $proj | Out-Null
+          Invoke-RestMethod -Method Post -Headers $hdr -ContentType 'application/json' `
+            -Uri "http://127.0.0.1:$env:ORCH_PORT/api/projects" -Body (@{ id = 'ci-p'; name = 'CI Proyecto'; path = $proj } | ConvertTo-Json) | Out-Null
+          $bk = Invoke-RestMethod -Method Post -Headers $hdr -Uri "http://127.0.0.1:$env:ORCH_PORT/api/backup"
+          if (-not $bk.has_db) { throw 'La copia no incluye la base de datos' }
+          $dump = Join-Path "$env:ORCH_ROOT\backups\$($bk.name)" 'orchestrator.pg.sql'
+          if (-not (Test-Path $dump)) { throw "Falta $dump" }
+          & "$env:ORCH_ROOT\stop.ps1"
+
+          # CA-04: restauración en una base nueva
+          & "$env:PG16_BIN\psql.exe" -w -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE spec2ship_restore;"
+          & "$env:PG16_BIN\psql.exe" -w -d spec2ship_restore -v ON_ERROR_STOP=1 -q -f $dump
+          if ($LASTEXITCODE -ne 0) { throw 'La restauración falló' }
+          $n = (& "$env:PG16_BIN\psql.exe" -w -d spec2ship_restore -tAc "SELECT COUNT(*) FROM projects WHERE id='ci-p'").Trim()
+          if ($n -ne '1') { throw "Restauración incompleta: projects ci-p = $n" }
+          Write-Host '✓ Autodetección, arranque, copia y restauración sobre PostgreSQL 16 en Windows'
+
+      - name: Logs del backend
+        if: failure()
+        shell: pwsh
+        run: Get-ChildItem "$env:RUNNER_TEMP\orch\logs" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "== $($_.Name)"; Get-Content $_.FullName -Tail 80 }
+
+      - name: Suite backend sobre PostgreSQL 16
+        shell: bash
+        working-directory: backend
+        env:
+          ORCH_DATABASE_URL: postgresql+psycopg://postgres:ci-pass-16@localhost:5432/spec2ship_test
+        run: |
+          python -m pip install -q -r requirements.txt -r requirements-dev.txt
+          python -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning -rfE tests
