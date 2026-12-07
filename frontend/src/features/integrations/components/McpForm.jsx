@@ -76,7 +76,7 @@ export default function McpForm({ server, onClose, onOpenApi }) {
           ? L(`Editar ${server.name}`, `Edit ${server.name}`)
           : L("Nuevo conector MCP", "New MCP connector")
       }
-      kicker={L("MCPs y conectores", "MCPs & connectors")}
+      kicker={L("MCPs", "MCPs")}
       onClose={onClose}
       width={600}
       footer={
