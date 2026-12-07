@@ -601,3 +601,58 @@ class TestWindowsScriptsRealAndAst:
         assert 'start.ps1" %*' in start_bat
         assert "wsl_pending_reboot" in start_bat
         assert not re.search(r'if /i "%CHOICE%"=="S"\s+if /i "%CHOICE%"=="SI"', start_bat)
+
+
+class TestStartPs1PostgresDetection:
+    """S2S-081 (reapertura auditoría QA): autodetección de PostgreSQL en start.ps1 sin colgarse ni abortar."""
+
+    @staticmethod
+    def _fake_bin(tmp_path: Path, psql_body: str, ready_code: int = 0) -> Path:
+        fake = tmp_path / "pgbin"
+        fake.mkdir()
+        (fake / "pg_isready").write_text(f"#!/bin/sh\nexit {ready_code}\n", encoding="utf-8")
+        (fake / "psql").write_text("#!/bin/sh\n" + psql_body, encoding="utf-8")
+        for f in fake.iterdir():
+            f.chmod(0o755)
+        return fake
+
+    def _detect(self, tmp_path: Path, fake: Path, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        env = _pwsh_env(tmp_path, {"PATH": f"{fake}:/usr/bin:/bin", **(extra or {})})
+        for k in ("ORCH_DATABASE_URL", "ORCH_USE_SQLITE"):
+            if not extra or k not in extra:
+                env.pop(k, None)
+        return subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(START_PS1), "-DetectDatabaseOnly"],
+            env=env, capture_output=True, text=True, timeout=20,
+        )
+
+    def test_detects_postgres_without_password_prompt(self, tmp_path):
+        # Un psql sin -w se quedaría esperando la contraseña (simulado con sleep): debe usarse -w
+        fake = self._fake_bin(
+            tmp_path,
+            'case " $* " in *" -w "*) echo 1; exit 0;; esac\nsleep 60\n',
+        )
+        res = self._detect(tmp_path, fake)
+        assert res.returncode == 0, res.stderr
+        assert res.stdout.strip() == "postgresql postgresql+psycopg://localhost:5432/spec2ship"
+
+    def test_psql_auth_error_falls_back_to_sqlite_without_aborting(self, tmp_path):
+        fake = self._fake_bin(tmp_path, 'echo "psql: error: password authentication failed" >&2\nexit 2\n')
+        res = self._detect(tmp_path, fake)
+        assert res.returncode == 0, res.stderr
+        assert res.stdout.strip() == "sqlite"
+
+    def test_server_down_or_sqlite_forced_uses_sqlite(self, tmp_path):
+        fake = self._fake_bin(tmp_path, "echo 1\n", ready_code=2)
+        assert self._detect(tmp_path, fake).stdout.strip() == "sqlite"
+        (tmp_path / "forced").mkdir()
+        healthy = self._fake_bin(tmp_path / "forced", "echo 1\n")
+        res = self._detect(tmp_path, healthy, {"ORCH_USE_SQLITE": "1"})
+        assert res.stdout.strip() == "sqlite"
+
+    def test_start_ps1_keeps_utf8_bom_for_powershell_51(self):
+        # Sin BOM, Windows PowerShell 5.1 lee el script como ANSI y corrompe los acentos de los mensajes
+        assert START_PS1.read_bytes().startswith(b"\xef\xbb\xbf")

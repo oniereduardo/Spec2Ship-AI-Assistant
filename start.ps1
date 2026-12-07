@@ -3,11 +3,13 @@
 #   .\start.ps1 -Dev            además el servidor de desarrollo del panel (Vite, :5173)
 #   .\start.ps1 -Open           abre el panel web al terminar de arrancar
 #   .\start.ps1 -PreflightOnly  ejecuta solo la validación previa (CA-06) sin levantar servicios
+#   .\start.ps1 -DetectDatabaseOnly  muestra qué base usará el backend (PostgreSQL 16 o SQLite) y sale
 param(
   [switch]$Dev,
   [switch]$Api,
   [switch]$Open,
   [switch]$PreflightOnly,
+  [switch]$DetectDatabaseOnly,
   [Parameter(ValueFromRemainingArguments = $true)]
   [string[]]$ExtraArgs
 )
@@ -22,6 +24,7 @@ if ($ExtraArgs) {
       '--api'            { $Api = $true }
       '--open'           { $Open = $true }
       '--preflight-only' { $PreflightOnly = $true }
+      '--detect-database-only' { $DetectDatabaseOnly = $true }
     }
   }
 }
@@ -126,6 +129,55 @@ function Test-PostgresAvailable {
     }
   }
   return $false
+}
+
+# Carpeta bin de PostgreSQL: PATH o instalación estándar (EDB) en Program Files, que no se añade al PATH (S2S-081).
+function Get-PostgresBinDir {
+  $cmd = Get-Command 'pg_isready' -ErrorAction SilentlyContinue
+  if ($cmd) { return (Split-Path -Parent $cmd.Source) }
+  if (Test-IsWindowsPlatform) {
+    $dirs = Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory -ErrorAction SilentlyContinue |
+      Sort-Object { [int]($_.Name -replace '[^0-9].*$', '0') } -Descending
+    foreach ($d in $dirs) {
+      $bin = Join-Path $d.FullName 'bin'
+      if (Test-Path (Join-Path $bin 'pg_isready.exe')) { return $bin }
+    }
+  }
+  return $null
+}
+
+# URL de PostgreSQL si el servidor responde y existe la base spec2ship; $null para seguir en SQLite.
+# Nunca pide contraseña (psql -w) ni aborta: en PowerShell 5.1 la salida de error de un ejecutable nativo con
+# ErrorActionPreference=Stop es un error terminante, así que se evalúa con 'Continue'. Las credenciales salen de
+# PGUSER/PGPASSWORD o pgpass.conf, igual que las usará psycopg en el backend.
+function Resolve-OrchDatabaseUrl {
+  if ($env:ORCH_USE_SQLITE) { return $null }
+  if ($env:ORCH_DATABASE_URL) { return $env:ORCH_DATABASE_URL }
+  $bin = Get-PostgresBinDir
+  if (-not $bin) { return $null }
+  $ext = if (Test-IsWindowsPlatform) { '.exe' } else { '' }
+  $pgReady = Join-Path $bin "pg_isready$ext"
+  $psql = Join-Path $bin "psql$ext"
+  if (-not (Test-Path $psql)) { return $null }
+  $prevPref = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $prevTimeout = $env:PGCONNECT_TIMEOUT
+  if (-not $env:PGCONNECT_TIMEOUT) { $env:PGCONNECT_TIMEOUT = '3' }
+  try {
+    $global:LASTEXITCODE = 0
+    & $pgReady -q 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $global:LASTEXITCODE = 0
+    $hasDb = (& $psql -w -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -eq 0 -and "$hasDb".Trim() -eq '1') {
+      return 'postgresql+psycopg://localhost:5432/spec2ship'
+    }
+    return $null
+  } catch {
+    return $null
+  } finally {
+    $ErrorActionPreference = $prevPref
+    $env:PGCONNECT_TIMEOUT = $prevTimeout
+  }
 }
 
 function Register-OneShotAutoStartTask {
@@ -236,6 +288,12 @@ function Invoke-PreflightCheck {
   return 0
 }
 
+if ($DetectDatabaseOnly) {
+  $url = Resolve-OrchDatabaseUrl
+  if ($url) { Write-Output "postgresql $url" } else { Write-Output 'sqlite' }
+  exit 0
+}
+
 $preCode = Invoke-PreflightCheck
 if ($preCode -ne 0) {
   exit $preCode
@@ -262,18 +320,17 @@ if (-not (Test-Path $Uvicorn)) {
 if (-not (Test-Path $Uvicorn)) { throw "No se encontró $Uvicorn. Vuelve a ejecutar el instalador." }
 
 # Autodetección de PostgreSQL 16 (S2S-081)
-if (-not $env:ORCH_USE_SQLITE -and -not $env:ORCH_DATABASE_URL) {
-  $pgReady = Get-Command pg_isready -ErrorAction SilentlyContinue
-  $psqlBin = Get-Command psql -ErrorAction SilentlyContinue
-  if ($pgReady -and $psqlBin) {
-    & pg_isready -q 2>$null
-    if ($LASTEXITCODE -eq 0) {
-      $hasDb = (& psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>$null)
-      if ($hasDb -match '1') {
-        $env:ORCH_DATABASE_URL = 'postgresql+psycopg://localhost:5432/spec2ship'
-      }
-    }
-  }
+$pgBin = Get-PostgresBinDir
+if ($pgBin -and (($env:PATH -split [IO.Path]::PathSeparator) -notcontains $pgBin)) {
+  # El backend hereda el PATH: así encuentra pg_dump para las copias de seguridad
+  $env:PATH = $pgBin + [IO.Path]::PathSeparator + $env:PATH
+}
+$dbUrl = Resolve-OrchDatabaseUrl
+if ($dbUrl) {
+  $env:ORCH_DATABASE_URL = $dbUrl
+  Write-Host '• Base de datos: PostgreSQL 16 (spec2ship)'
+} elseif (-not $env:ORCH_USE_SQLITE -and $pgBin) {
+  Write-Host '• PostgreSQL no respondió o falta la base spec2ship (revisa PGUSER/PGPASSWORD): se usa SQLite' -ForegroundColor Yellow
 }
 
 if (Test-OrchHealth) {
