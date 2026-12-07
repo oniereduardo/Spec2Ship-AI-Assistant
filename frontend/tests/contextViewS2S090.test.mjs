@@ -80,3 +80,17 @@ test('agentPayload devuelve la respuesta tal cual (JSON) y depthLabel describe e
   assert.equal(depthLabel(1, true), '1st hop')
   assert.equal(depthLabel(3, true), '3rd hop')
 })
+
+test('S2S-088: reglas obligatorias que llegan solo en mandatory_rules (sin repetirse como nodos)', async () => {
+  const { contextSize } = await import('../src/features/memory-graph/utils/contextView.js')
+  const ctx = {
+    mandatory_rules: [{ id: 'rule:x', label: 'Regla X', path: 'core-rules/x.md' }, { id: 'rule:y', label: 'Regla Y' }],
+    items: [{ node: node('api:1', 'contract'), depth: 0, score: 3 }],
+  }
+  const groups = groupContextItems(ctx)
+  assert.deepEqual(groups.map((g) => g.id), ['mandatory', 'contract'])
+  assert.deepEqual(groups[0].items.map((it) => [it.node.id, it.node.canonical_key]), [['rule:x', 'core-rules/x.md'], ['rule:y', 'rule:y']])
+  assert.deepEqual(countByKind(ctx), [{ kind: 'contract', count: 1 }, { kind: 'business_rule', count: 2 }])
+  assert.equal(contextSize(ctx), 3)
+  assert.equal(contextSize(CTX), 7) // formato anterior: reglas también en items, sin contar dos veces
+})

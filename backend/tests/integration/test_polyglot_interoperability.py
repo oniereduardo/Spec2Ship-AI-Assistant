@@ -644,9 +644,20 @@ def test_mandatory_rules_content_priority_and_read_memory_node(client, tmp_path)
     item_ids = {it["node"]["id"] for it in ctx["items"]}
     assert "rule:global:01-task-planning-standard" in mr_ids
     assert "rule:global:02-commit-standard" in mr_ids
-    assert "rule:global:02-commit-standard" in item_ids
+    # S2S-088 (reapertura): las reglas obligatorias van solo en mandatory_rules, no duplicadas como nodos
+    assert "rule:global:02-commit-standard" not in item_ids
     commit_mr = next(r for r in ctx["mandatory_rules"] if r["id"] == "rule:global:02-commit-standard")
     assert "máx. 72 caracteres" in commit_mr["excerpt"]
+    # Con known_rules="*" el agente ya las tiene: llegan como referencia (id, título, ruta) sin extracto
+    known = client.post(
+        "/api/mcp",
+        json={"jsonrpc": "2.0", "id": 22, "method": "tools/call",
+              "params": {"name": "get_project_context",
+                         "arguments": {"project_id": "busy-api", "role": "backend_dev", "max_nodes": 16, "known_rules": "*"}}},
+    ).json()["result"]["structuredContent"]
+    kc = next(r for r in known["mandatory_rules"] if r["id"] == "rule:global:02-commit-standard")
+    assert "excerpt" not in kc and kc["path"].endswith("02-commit-standard.md")
+    assert known["estimated_tokens"] < ctx["estimated_tokens"]
 
     # CA-03: read_memory_node vía MCP devuelve contenido completo Markdown
     rd = client.post(

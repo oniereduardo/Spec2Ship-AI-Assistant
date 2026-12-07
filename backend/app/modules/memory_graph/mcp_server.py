@@ -85,6 +85,10 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "max_depth": {"type": "integer", "minimum": 1, "maximum": 3, "default": 2},
                 "max_nodes": {"type": "integer", "minimum": 1, "maximum": 100, "default": 24},
                 "max_tokens": {"type": "integer", "minimum": 100, "maximum": 16000, "default": 2000},
+                "known_rules": {
+                    "type": "string",
+                    "description": "Reglas obligatorias que ya tienes (ids separados por comas, o * si ya leíste las core-rules): llegan como referencia, sin extracto, y ahorras tokens.",
+                },
             },
             "required": ["project_id"],
         },
@@ -546,6 +550,7 @@ def get_project_context(
     max_depth: int = 2,
     max_nodes: int = 24,
     max_tokens: int = 2000,
+    known_rules: str | None = None,
 ) -> dict[str, Any]:
     """Devuelve contexto priorizado del proyecto desde ContextBuilder (emite SSE graph.activity)."""
     from app.modules.memory_graph import service as graph_service
@@ -557,6 +562,7 @@ def get_project_context(
         max_depth=max(1, min(3, max_depth)),
         max_nodes=max(1, min(100, max_nodes)),
         max_tokens=max(100, min(16000, max_tokens)),
+        known_rules=known_rules,
     )
 
 
@@ -752,6 +758,8 @@ def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             max_depth=int(arguments.get("max_depth", 2)),
             max_nodes=int(arguments.get("max_nodes", 24)),
             max_tokens=int(arguments.get("max_tokens", 2000)),
+            known_rules=(",".join(arguments["known_rules"]) if isinstance(arguments.get("known_rules"), list)
+                         else arguments.get("known_rules")),
         )
     if name == "search_memory_graph":
         return search_memory_graph(

@@ -156,7 +156,15 @@ def get_context(
     max_depth: int = 2,
     max_nodes: int = 24,
     max_tokens: int = 2000,
+    known_rules: str | None = None,
+    detail: str = "compact",
 ):
+    """Contexto priorizado del proyecto para un agente.
+
+    - `known_rules`: ids de reglas obligatorias que el agente ya tiene, separados por comas, o `*` para todas: llegan
+      como referencia (id, título, ruta y resumen) sin extracto.
+    - `detail=full`: nodos con todos sus campos y metadatos (depuración); por defecto, formato compacto.
+    """
     from app.core.context import current_workspace_id
     from .context_builder import ContextRequest, build_context_from_db
 
@@ -169,11 +177,11 @@ def get_context(
         max_depth=max_depth,
         max_nodes=max_nodes,
         max_tokens=max_tokens,
+        known_rules=[r.strip() for r in (known_rules or "").split(",") if r.strip()],
     )
-    res = build_context_from_db(req).model_dump()
-    node_ids = [it["node"]["id"] for it in res.get("items", [])[:16]]
-    publish_agent_activity({"action": "context", "project_id": project_id, "node_id": f"project:{project_id}", "node_ids": node_ids},
-    )
+    res = build_context_from_db(req).model_dump(mode="json", context={"full": detail == "full", "project_id": project_id})
+    node_ids = [r["id"] for r in res.get("mandatory_rules", [])[:4]] + [it["node"]["id"] for it in res.get("items", [])[:16]]
+    publish_agent_activity({"action": "context", "project_id": project_id, "node_id": f"project:{project_id}", "node_ids": node_ids})
     return res
 
 

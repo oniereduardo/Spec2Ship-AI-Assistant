@@ -156,7 +156,7 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
           setCtxCache({ projectId: pid, role: r, maxDepth: d, data: res })
           toast(
             L('Contexto IA recalculado', 'AI Context refreshed'),
-            `${res.items?.length ?? 0} ${L('nodos', 'nodes')} · ~${res.estimated_tokens ?? 0} tokens`,
+            `${(res.items?.length ?? 0) + (res.mandatory_rules?.length ?? 0)} ${L('nodos', 'nodes')} · ~${res.estimated_tokens ?? 0} tokens`,
           )
         },
         onError: (e) => {

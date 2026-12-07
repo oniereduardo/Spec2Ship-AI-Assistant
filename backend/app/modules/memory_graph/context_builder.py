@@ -6,10 +6,12 @@ AsyncSession o workers de ingesta por webhooks.
 """
 from __future__ import annotations
 
+import json
+import math
 from collections import deque
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializationInfo, SerializerFunctionWrapHandler, model_serializer
 
 from app.core.config import DEFAULT_METHODOLOGY_KEY, DEFAULT_WORKSPACE_ID, METHODOLOGY_CATALOG
 from app.modules.memory_graph import repository
@@ -32,6 +34,32 @@ class ContextNodeDTO(BaseModel):
     meta: dict[str, Any] = Field(default_factory=dict)
 
 
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: SerializerFunctionWrapHandler, info: SerializationInfo) -> dict[str, Any]:
+        """S2S-088: lo que recibe el agente, sin campos vacíos ni metadatos pesados (detail=full → todo)."""
+        data = handler(self)
+        if _full(info):
+            return data
+        out: dict[str, Any] = {"id": data["id"], "node_kind": data["node_kind"], "label": data["label"]}
+        ck = data.get("canonical_key")
+        if ck:  # los consumidores (agentes, pruebas) la leen aunque el id la contenga
+            out["canonical_key"] = ck
+        # El proyecto solo si es otro distinto del consultado (el contexto ya dice de qué proyecto es)
+        asked = info.context.get("project_id") if isinstance(info.context, dict) else None
+        if data.get("project_id") and data["project_id"] != asked:
+            out["project_id"] = data["project_id"]
+        if data.get("direction") and data["direction"] != "internal":
+            out["direction"] = data["direction"]
+        desc = (data.get("description") or "").strip()
+        if desc:
+            out["description"] = desc if len(desc) <= _DESC_MAX else desc[: _DESC_MAX - 1].rstrip() + "…"
+        meta = {k: v for k, v in (data.get("meta") or {}).items()
+                if k in _META_KEEP and v not in (None, "", [], {}) and not (isinstance(v, str) and v in desc)}
+        if meta:
+            out["meta"] = meta
+        return out
+
+
 class ContextEdgeDTO(BaseModel):
     source: str
     target: str
@@ -40,6 +68,14 @@ class ContextEdgeDTO(BaseModel):
     relation_label: str = ""
     description: str = ""
     props: dict[str, Any] = Field(default_factory=dict)
+
+
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: SerializerFunctionWrapHandler, info: SerializationInfo) -> dict[str, Any]:
+        data = handler(self)
+        if _full(info):
+            return data
+        return {k: v for k, v in data.items() if k in ("source", "target", "type") or (k != "workspace_id" and v not in ("", {}, None))}
 
 
 class ContextRequest(BaseModel):
@@ -51,6 +87,8 @@ class ContextRequest(BaseModel):
     max_depth: int = Field(default=2, ge=1, le=3)
     max_nodes: int = Field(default=24, ge=1, le=200)
     max_tokens: int = Field(default=2000, ge=100, le=32000)
+    # Reglas obligatorias que el agente ya tiene (ids, o "*" para todas): llegan como referencia, sin extracto
+    known_rules: list[str] = Field(default_factory=list)
 
 
 class ContextItemDTO(BaseModel):
@@ -60,6 +98,16 @@ class ContextItemDTO(BaseModel):
     via_cross_project: bool = False
 
 
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: SerializerFunctionWrapHandler, info: SerializationInfo) -> dict[str, Any]:
+        data = handler(self)
+        if _full(info):
+            return data
+        if not data.get("via_cross_project"):
+            data.pop("via_cross_project", None)
+        return data
+
+
 class MandatoryRuleDTO(BaseModel):
     id: str
     label: str
@@ -67,6 +115,13 @@ class MandatoryRuleDTO(BaseModel):
     scope: str = "global"
     summary: str = ""
     excerpt: str = ""
+
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: SerializerFunctionWrapHandler, info: SerializationInfo) -> dict[str, Any]:
+        data = handler(self)
+        if _full(info):
+            return data
+        return {k: v for k, v in data.items() if v not in ("", None)}
 
 
 class ContextResponse(BaseModel):
@@ -95,10 +150,27 @@ _ROLE_WEIGHTS: dict[str, dict[str, float]] = {
 
 _CROSS_EDGE_TYPES = {"EXPOSES", "CONSUMES", "cross_project_link", "DEPENDS_ON", "depends_on"}
 
+# S2S-088: metadatos que sí ayudan al agente (dónde está y si hay más que leer); el resto se pide con read_memory_node
+_META_KEEP = ("file", "path", "files", "has_content", "scope")
+_DESC_MAX = 160
+_EXCERPT_MAX = 600
+# Parte del presupuesto que se reserva siempre a los nodos, aunque las reglas obligatorias ocupen mucho
+_MIN_ITEMS_SHARE = 0.25
 
-def _estimate_node_tokens(node: ContextNodeDTO) -> int:
-    text_len = len(node.id) + len(node.label) + len(node.description) + len(node.canonical_key or "")
-    return max(12, text_len // 4 + 10)
+
+def _full(info: SerializationInfo) -> bool:
+    return bool(isinstance(info.context, dict) and info.context.get("full"))
+
+
+def count_tokens(obj: Any, project_id: str | None = None) -> int:
+    """Tokens aproximados de lo que se envía (JSON compacto, ≈ 4 caracteres por token)."""
+    if isinstance(obj, BaseModel):
+        obj = obj.model_dump(mode="json", context={"project_id": project_id})
+    return math.ceil(len(json.dumps(obj, ensure_ascii=False, separators=(",", ":"))) / 4)
+
+
+def _knows(req: "ContextRequest", rule_id: str) -> bool:
+    return "*" in req.known_rules or rule_id in req.known_rules
 
 
 def _is_mandatory_rule(node: ContextNodeDTO, project_id: str) -> bool:
@@ -218,7 +290,6 @@ def build_context(
         for item in hs["items"]:
             hybrid_boost[item["id"]] = float(item["score"])
 
-    mandatory_candidates: list[ContextItemDTO] = []
     mandatory_rules_out: list[MandatoryRuleDTO] = []
     other_candidates: list[ContextItemDTO] = []
     for nid, (depth, via_cross) in visited.items():
@@ -236,7 +307,6 @@ def build_context(
         light_node = _strip_heavy_meta(raw_node)
         item = ContextItemDTO(node=light_node, depth=depth, score=score, via_cross_project=via_cross)
         if _is_mandatory_rule(raw_node, req.project_id):
-            mandatory_candidates.append(item)
             raw_content = str(raw_node.meta.get("content") or "").strip()
             mandatory_rules_out.append(
                 MandatoryRuleDTO(
@@ -245,62 +315,69 @@ def build_context(
                     path=str(raw_node.meta.get("path") or ""),
                     scope=str(raw_node.meta.get("scope") or ("project" if raw_node.project_id else "global")),
                     summary=raw_node.description,
-                    excerpt=raw_content[:900],
+                    # Si el agente ya tiene la regla (known_rules), basta la referencia; si no, un extracto acotado
+                    excerpt="" if _knows(req, raw_node.id) else raw_content[:_EXCERPT_MAX],
                 )
             )
         else:
             other_candidates.append(item)
 
-    mandatory_candidates.sort(key=lambda it: (it.node.id,))
     mandatory_rules_out.sort(key=lambda r: r.id)
     other_candidates.sort(key=lambda it: (-it.score, it.depth, it.node.id))
+
+    # S2S-088: las reglas obligatorias van solo en `mandatory_rules` (antes se repetían como nodos) y nunca se
+    # desplazan. El presupuesto `max_tokens` es para la respuesta entera: lo que queda tras el esqueleto y las
+    # reglas es para los nodos, con un mínimo garantizado.
+    skeleton = ContextResponse(
+        project_id=req.project_id, workspace_id=req.workspace_id, role=req.role, methodology_key=mkey,
+        methodology=methodology, mandatory_rules=mandatory_rules_out, truncated=True, estimated_tokens=99999,
+    )
+    overhead = count_tokens(skeleton, req.project_id)
+    items_budget = max(req.max_tokens - overhead, int(req.max_tokens * _MIN_ITEMS_SHARE))
 
     selected: list[ContextItemDTO] = []
     used_tokens = 0
     truncated = False
-
-    # Reservar primero las reglas obligatorias (hasta la mitad del presupuesto de nodos) para que nunca queden desplazadas
-    mandatory_cap = max(1, min(len(mandatory_candidates), max(8, req.max_nodes // 2)))
-    for it in mandatory_candidates[:mandatory_cap]:
-        tok = _estimate_node_tokens(it.node)
-        if selected and used_tokens + tok > req.max_tokens:
-            truncated = True
-            continue
-        selected.append(it)
-        used_tokens += tok
-
-    for it in [*mandatory_candidates[mandatory_cap:], *other_candidates]:
+    for it in other_candidates:
         if len(selected) >= req.max_nodes:
             truncated = True
             break
-        tok = _estimate_node_tokens(it.node)
-        if selected and used_tokens + tok > req.max_tokens:
+        tok = count_tokens(it, req.project_id)
+        if selected and used_tokens + tok > items_budget:
             truncated = True
             continue
         selected.append(it)
         used_tokens += tok
 
-    selected_ids = {it.node.id for it in selected}
-    selected_edges = [e for e in ws_edges if e.source in selected_ids and e.target in selected_ids]
-    cross_projects = sorted({
-        it.node.project_id
-        for it in selected
-        if it.node.project_id and it.node.project_id != req.project_id
-    })
+    def assemble(chosen: list[ContextItemDTO], cut: bool) -> ContextResponse:
+        ids = {it.node.id for it in chosen}
+        res = ContextResponse(
+            project_id=req.project_id,
+            workspace_id=req.workspace_id,
+            role=req.role,
+            methodology_key=mkey,
+            methodology=methodology,
+            mandatory_rules=mandatory_rules_out,
+            items=chosen,
+            edges=[e for e in ws_edges if e.source in ids and e.target in ids],
+            cross_project_links=sorted({
+                it.node.project_id for it in chosen
+                if it.node.project_id and it.node.project_id != req.project_id
+            }),
+            truncated=cut,
+        )
+        # Tokens reales de lo que se envía (el campo cuenta con su propio valor: se fija en dos pasos)
+        res.estimated_tokens = count_tokens(res, req.project_id)
+        res.estimated_tokens = count_tokens(res, req.project_id)
+        return res
 
-    return ContextResponse(
-        project_id=req.project_id,
-        workspace_id=req.workspace_id,
-        role=req.role,
-        methodology_key=mkey,
-        methodology=methodology,
-        mandatory_rules=mandatory_rules_out,
-        items=selected,
-        edges=selected_edges,
-        cross_project_links=cross_projects,
-        estimated_tokens=used_tokens,
-        truncated=truncated,
-    )
+    res = assemble(selected, truncated)
+    # Las aristas entre los nodos elegidos no entran en el cálculo por nodo: si con ellas se pasa del máximo, se
+    # quitan los nodos menos relevantes (siempre queda al menos uno)
+    while res.estimated_tokens > req.max_tokens and len(selected) > 1:
+        selected = selected[:-1]
+        res = assemble(selected, True)
+    return res
 
 
 def build_context_from_db(req: ContextRequest) -> ContextResponse:

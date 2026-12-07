@@ -9,6 +9,7 @@ import { buildContextRequestPath, matchesCachedContext } from '@/features/memory
 import {
   DEFAULT_MAX_TOKENS,
   agentPayload,
+  contextSize,
   countByKind,
   depthLabel,
   groupContextItems,
@@ -95,7 +96,7 @@ export function ContextPreviewModal({
   const kinds = useMemo(() => countByKind(ctx), [ctx])
   const budget = useMemo(() => tokenBudget(ctx, DEFAULT_MAX_TOKENS), [ctx])
   const payload = useMemo(() => (tab === 'agent' ? agentPayload(ctx) : ''), [ctx, tab])
-  const total = ctx?.items?.length ?? 0
+  const total = contextSize(ctx)
   const isOpen = (g) => open[g.id] ?? !g.mandatory
 
   return (

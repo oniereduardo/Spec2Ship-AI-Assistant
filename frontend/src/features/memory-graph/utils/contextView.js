@@ -20,15 +20,18 @@ const kindOf = (node) => {
  */
 export function groupContextItems(ctx) {
   const items = Array.isArray(ctx?.items) ? ctx.items : []
-  const mandatoryIds = new Set((ctx?.mandatory_rules ?? []).map((r) => r.id))
-  const mandatory = []
+  const rules = Array.isArray(ctx?.mandatory_rules) ? ctx.mandatory_rules : []
+  const mandatoryIds = new Set(rules.map((r) => r.id))
+  // S2S-088: las reglas obligatorias llegan en `mandatory_rules` (ya no repetidas como nodos); las versiones
+  // anteriores del backend las repetían en `items`, así que se toman de ahí si están.
+  const mandatory = rules.map((r) => items.find((it) => it?.node?.id === r.id) ?? {
+    node: { id: r.id, node_kind: 'business_rule', label: r.label, canonical_key: r.path || r.id },
+    depth: 1,
+    score: 1,
+  })
   const byKind = new Map()
   for (const it of items) {
-    if (!it?.node) continue
-    if (mandatoryIds.has(it.node.id)) {
-      mandatory.push(it)
-      continue
-    }
+    if (!it?.node || mandatoryIds.has(it.node.id)) continue
     const k = kindOf(it.node)
     if (!byKind.has(k)) byKind.set(k, [])
     byKind.get(k).push(it)
@@ -42,14 +45,25 @@ export function groupContextItems(ctx) {
   return groups
 }
 
+/** Número de nodos que recibe el agente: los del contexto más las reglas obligatorias (sin contarlas dos veces). */
+export function contextSize(ctx) {
+  const items = Array.isArray(ctx?.items) ? ctx.items : []
+  const ids = new Set(items.map((it) => it?.node?.id).filter(Boolean))
+  return ids.size + (ctx?.mandatory_rules ?? []).filter((r) => !ids.has(r.id)).length
+}
+
 /** Recuento por tipo (incluidas las reglas obligatorias) para los chips de resumen, en el orden de los grupos. */
 export function countByKind(ctx) {
   const out = new Map()
+  const seen = new Set()
   for (const it of ctx?.items ?? []) {
     if (!it?.node) continue
+    seen.add(it.node.id)
     const k = kindOf(it.node)
     out.set(k, (out.get(k) ?? 0) + 1)
   }
+  const extraRules = (ctx?.mandatory_rules ?? []).filter((r) => !seen.has(r.id)).length
+  if (extraRules) out.set('business_rule', (out.get('business_rule') ?? 0) + extraRules)
   return KIND_ORDER.filter((k) => out.has(k)).map((k) => ({ kind: k, count: out.get(k) }))
 }
 
