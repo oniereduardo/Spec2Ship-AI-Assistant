@@ -56,7 +56,13 @@ def export_workspace(workspace_id: str | None = None) -> dict[str, Any]:
             qa_reports = rows(conn.execute(f"SELECT * FROM qa_reports WHERE project_id IN ({ph_p}) ORDER BY id", proj_ids))
         else:
             qa_reports = []
-        graph_nodes = rows(conn.execute("SELECT * FROM graph_nodes WHERE workspace_id=? ORDER BY id", (ws,)))
+        raw_graph_nodes = rows(conn.execute("SELECT * FROM graph_nodes WHERE workspace_id=? ORDER BY id", (ws,)))
+        graph_nodes = []
+        for gn in raw_graph_nodes:
+            meta = gn.get("meta")
+            if isinstance(meta, dict) and "content" in meta:
+                gn = {**gn, "meta": {k: v for k, v in meta.items() if k != "content"}}
+            graph_nodes.append(gn)
         graph_edges = rows(conn.execute("SELECT * FROM graph_edges WHERE workspace_id=? ORDER BY id", (ws,)))
 
     data = {
