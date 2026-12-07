@@ -604,6 +604,30 @@ class TestWindowsScriptsRealAndAst:
         assert "wsl_pending_reboot" in start_bat
         assert not re.search(r'if /i "%CHOICE%"=="S"\s+if /i "%CHOICE%"=="SI"', start_bat)
 
+    def test_install_ps1_writes_one_log_per_run_including_uac_relaunch(self, tmp_path):
+        # S2S-020: la ventana elevada (UAC) y los reintentos no deben chocar ni pisar el registro anterior
+        install_ps1 = INSTALL_PS1.read_text(encoding="utf-8")
+        assert "'install.log'" not in install_ps1
+        assert "-replace '\\.log$', '-admin.log'" in install_ps1
+        assert "try { Start-Transcript -Path $script:LogFile -Force | Out-Null } catch { }" not in install_ps1
+        assert "No se pudo crear el registro" in install_ps1
+        assert "ultimo-paso-fallido.log" in install_ps1
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        orch_root = tmp_path / "ps-log-root"
+        res = subprocess.run(
+            [pwsh, "-NoProfile", "-Command", f". '{INSTALL_PS1}'; Write-Host \"LOG=$script:LogFile\""],
+            env=_pwsh_env(tmp_path, {"ORCH_ROOT": str(orch_root), "ORCH_STATE_DIR": str(tmp_path / "st")}),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert res.returncode == 0, res.stderr
+        log = res.stdout.split("LOG=", 1)[1].strip()
+        assert re.search(r"[\\/]logs[\\/]install-\d{8}-\d{6}\.log$", log), log
+        assert log.startswith(str(orch_root))
+
 
 @pytest.mark.skipif(os.name == "nt", reason="Usa psql/pg_isready simulados con scripts sh; en Windows real lo cubre windows-postgres.yml")
 class TestStartPs1PostgresDetection:
@@ -679,7 +703,7 @@ def test_start_sh_exits_zero_when_api_is_healthy(tmp_path):
             self.end_headers()
             self.wfile.write(b'{"status":"ok"}')
 
-        def log_message(self, *args):
+        def log_message(self, format, *args):
             pass
 
     with socket.socket() as sk:

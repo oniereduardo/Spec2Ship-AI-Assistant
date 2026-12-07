@@ -74,7 +74,8 @@ $script:Repo      = if ($env:ORCH_REPO) { $env:ORCH_REPO } else { 'https://githu
 $script:App       = Join-Path $script:Root 'app'
 $script:Bin       = Join-Path $script:Root 'bin'
 $script:LogDir    = Join-Path $script:Root 'logs'
-$script:LogFile   = Join-Path $script:LogDir 'install.log'
+# Un registro por ejecución: la ventana elevada (UAC) y los reintentos tras reiniciar no pisan el anterior
+$script:LogFile   = Join-Path $script:LogDir ('install-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
 $script:StateDir  = Get-OrchStateDir
 $script:StateFile = Join-Path $script:StateDir 'install_state.json'
 $script:Piped     = [string]::IsNullOrEmpty($PSCommandPath)
@@ -337,6 +338,7 @@ function Request-UacElevation([string]$Reason = 'Instalar herramientas del siste
   }
   Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList
   Write-Ok 'Instalador relanzado en una ventana con permisos de Administrador.'
+  Write-Info "  Su registro quedará en $script:LogDir (install-<fecha>-admin.log)."
   return $true
 }
 
@@ -1118,7 +1120,13 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (-not $WhatIf) {
       New-Item -ItemType Directory -Force -Path $script:Root | Out-Null
       New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
-      try { Start-Transcript -Path $script:LogFile -Force | Out-Null } catch { }
+      if (Test-IsAdmin) { $script:LogFile = $script:LogFile -replace '\.log$', '-admin.log' }
+      try {
+        Start-Transcript -Path $script:LogFile -Force | Out-Null
+        Write-Host "  Registro de esta instalación: $script:LogFile" -ForegroundColor DarkGray
+      } catch {
+        Write-Host "  ! No se pudo crear el registro $script:LogFile`: $($_.Exception.Message)" -ForegroundColor Yellow
+      }
     }
     Install-Orch
   } catch {
@@ -1126,6 +1134,10 @@ if ($MyInvocation.InvocationName -ne '.') {
     Write-Host "✗ $($_.Exception.Message)" -ForegroundColor Red
     if (-not $WhatIf -and (Test-Path $script:LogFile)) {
       Write-Host "  Registro completo: $script:LogFile"
+    }
+    $failedStep = Join-Path $script:LogDir 'ultimo-paso-fallido.log'
+    if (-not $WhatIf -and (Test-Path $failedStep)) {
+      Write-Host "  Salida del último paso fallido: $failedStep"
     }
     if ($script:Piped) {
       $global:LASTEXITCODE = 1
