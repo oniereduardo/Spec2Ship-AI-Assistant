@@ -15,6 +15,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -835,3 +836,100 @@ class TestWindowsInstallBootstrap:
         assert res.returncode == 0, res.stderr
         assert "Diagnóstico de requisitos del sistema" in res.stdout
         assert not orch_root.exists()
+
+
+# ============================================================================
+# Cabecera ANSI de marca (isotipo + «S2S Project Assistant») en instaladores y arranque
+# ============================================================================
+
+BANNER_TOOL = APP_ROOT / "scripts" / "brand" / "terminal_banner.py"
+
+
+def _banner_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("terminal_banner", BANNER_TOOL)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _banner_block(path: Path, tmp_path: Path, suffix: str) -> Path:
+    text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    block = re.search(r"# >>> s2s-banner.*?# <<< s2s-banner", text, re.S).group(0)
+    out = tmp_path / f"banner{suffix}"
+    out.write_text(block, encoding="utf-8-sig" if suffix == ".ps1" else "utf-8")
+    return out
+
+
+class TestTerminalBanner:
+    def test_scripts_carry_the_generated_banner(self):
+        res = subprocess.run([sys.executable, str(BANNER_TOOL), "--check"], capture_output=True, text=True, timeout=30)
+        assert res.returncode == 0, res.stderr
+
+    def test_banner_uses_brand_colors_and_fits_80_columns(self):
+        tb = _banner_module()
+        pal = tb.palette()
+        assert pal["a"][0] == (0x93, 0x93, 0xF8) and pal["h"][0] == (0x56, 0x56, 0xD3)
+        assert tb.width() <= 80 and len(tb.cells()) == len(tb.ICON) // 2
+        assert all(len(r) == len(tb.ICON) for r in tb.ICON)
+        assert "P R O J E C T   A S S I S T A N T" in "".join(
+            "".join(r[i] for i in range(0, len(r), 3)) for r in tb.cells()).replace("0", " ")
+
+    @pytest.mark.skipif(os.name == "nt", reason="bash de Unix")
+    @pytest.mark.parametrize("mode", ["truecolor", "256"])
+    @pytest.mark.parametrize("script", ["install.sh", "start.sh"])
+    def test_bash_renders_like_reference_and_centers(self, tmp_path, mode, script):
+        tb = _banner_module()
+        block = _banner_block(APP_ROOT / script, tmp_path, ".sh")
+        bash = "/bin/bash" if Path("/bin/bash").exists() else "bash"  # en macOS, bash 3.2
+        res = subprocess.run([bash, "-c", f"source '{block}'; s2s_banner"], capture_output=True, text=True, timeout=30,
+                             env={**os.environ, "ORCH_BANNER": mode, "COLUMNS": str(tb.width() + 20), "LC_ALL": "C"})
+        assert res.returncode == 0, res.stderr
+        lines = res.stdout.split("\n")[1:-2]
+        assert lines == [" " * 10 + line for line in tb.render(mode)]
+
+    @pytest.mark.skipif(os.name == "nt", reason="bash de Unix")
+    def test_bash_banner_is_silent_without_terminal(self, tmp_path):
+        block = _banner_block(START_SH, tmp_path, ".sh")
+        env = {k: v for k, v in os.environ.items() if k != "ORCH_BANNER"}
+        res = subprocess.run(["bash", "-c", f"source '{block}'; s2s_banner; echo FIN"], capture_output=True, text=True,
+                             timeout=30, env=env)
+        assert res.stdout == "FIN\n"
+
+    @pytest.mark.parametrize("mode", ["truecolor", "256"])
+    @pytest.mark.parametrize("script", ["scripts/install-windows.ps1", "start.ps1"])
+    def test_powershell_renders_like_reference(self, tmp_path, mode, script):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        tb = _banner_module()
+        block = _banner_block(APP_ROOT / script, tmp_path, ".ps1")
+        res = subprocess.run([pwsh, "-NoProfile", "-Command",
+                              f"[Console]::OutputEncoding = [Text.Encoding]::UTF8; . '{block}'; Show-S2SBanner"],
+                             capture_output=True, text=True, timeout=30, encoding="utf-8",
+                             env=_pwsh_env(tmp_path, {"ORCH_BANNER": mode, "COLUMNS": str(tb.width())}))
+        assert res.returncode == 0, res.stderr
+        assert res.stdout.replace("\r\n", "\n").split("\n")[1:-2] == tb.render(mode)
+
+    def test_powershell_banner_is_silent_when_redirected(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        block = _banner_block(START_PS1, tmp_path, ".ps1")
+        env = {k: v for k, v in _pwsh_env(tmp_path).items() if k != "ORCH_BANNER"}
+        res = subprocess.run([pwsh, "-NoProfile", "-Command", f". '{block}'; Show-S2SBanner; 'FIN'"],
+                             capture_output=True, text=True, timeout=30, env=env)
+        assert res.stdout.strip() == "FIN"
+
+    def test_banner_is_called_once_per_flow(self):
+        install_sh = INSTALL_SH.read_text(encoding="utf-8")
+        start_sh = START_SH.read_text(encoding="utf-8")
+        install_ps1 = INSTALL_PS1.read_text(encoding="utf-8-sig")
+        start_ps1 = START_PS1.read_text(encoding="utf-8-sig")
+        assert "\ns2s_banner\nexport ORCH_BANNER_SHOWN=1" in install_sh
+        assert 'if [[ -z "${ORCH_BANNER_SHOWN:-}" ]]; then\n  s2s_banner' in start_sh
+        assert "Show-S2SBanner\n" in install_ps1 and "$env:ORCH_BANNER_SHOWN = '1'" in install_ps1
+        assert "if (-not $env:ORCH_BANNER_SHOWN) { Show-S2SBanner }" in start_ps1
+        # Nunca antes del preflight ni en -DetectDatabaseOnly (su salida la leen scripts y el CI)
+        assert start_ps1.index("Show-S2SBanner }") > start_ps1.index("if ($DetectDatabaseOnly)")
+        assert start_sh.index("then\n  s2s_banner") > start_sh.index('if [[ "$PREFLIGHT_ONLY" == "1" ]]')

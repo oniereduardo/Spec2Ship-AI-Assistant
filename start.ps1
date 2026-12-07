@@ -48,6 +48,80 @@ function Get-OrchStateFile {
   return (Join-Path $homeDir '.local/state/orquestador/install_state.json')
 }
 
+# Cabecera de marca (isotipo + «S2S Project Assistant»)
+# >>> s2s-banner (generado por scripts/brand/terminal_banner.py --write; no editar a mano)
+$script:S2SBannerRows = @(
+  '0--0--2a-3a-3a-1ab3b-3b-3b-3b-3b-1bc3c-3c-3c-3c-3c-1cd3d-3d-3d-2d-'
+  '2a-3a-3a-1ab3b-3b-3b-3b-3b-1bc1cW3W-3W-1cW3c-1cd3d-3d-3d-3d-1de3e-3e-2e-'
+  '3a-1ab3b-3b-3b-3b-3b-1bc3c-3c-3c-1WL1WL1cd3d-3d-3d-3d-1de3e-3e-3e-3e-3e-0--0--0--0--2--3--3--3--3--3--3--2--0--0--2a-3a-3a-1ab3b-3b-1bc2c-0--0--2--3--3--3--3--3--3--2--'
+  '3b-3b-3b-3b-3b-1bc3c-1cW1cW1cW1cW1LW1LW1dW1dW1dW1dW3e-3e-3e-3e-3e-1ef3f-0--0--0--0--3--3--0--0--0--0--1--1--0--0--1a-1a-0--0--0--0--3c-1cd0--0--3--3--0--0--0--0--1--1--'
+  '3b-3b-1bW1bW3c-3c-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3e-3e-1eW1fW3f-3f-0--0--0--0--3--3--0--0--0--0--0--0--0--0--0--0--0--0--0--0--3d-3d-0--0--3--3--'
+  '3b-1bc1Wc1Wc1cL3c-3W-3W-3W-1Wd1Wd3W-3W-1We1We3W-3W-3W-1ef1fL1Wf1Wf3f-3f-0--0--0--0--1--3--3--3--3--3--3--2--0--0--2c-3c-3c-1cd3d-3d-1de1e-0--0--1--3--3--3--3--3--3--2--'
+  '3c-3c-3c-3c-3W-3W-3W-3W-3W-3d-1de3W-3W-3e-3e-3W-3W-3W-3W-3W-3f-3f-1fg3g-0--0--0--0--0--0--0--0--0--0--3--3--0--0--3c-1cd0--0--0--0--0--0--0--0--0--0--0--0--0--0--3--3--'
+  '3c-3c-3c-1cd1WL1Wd3W-3W-3W-1eW1eW3W-3W-1eW1eW3W-3W-3W-1Wf1WL1fg3g-3g-3g-0--0--0--0--2--2--0--0--0--0--3--3--0--0--3d-3d-0--0--0--0--0--0--0--0--2--2--0--0--0--0--3--3--'
+  '3c-1cd3W-3W-3d-3d-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-1fg3g-3W-3W-3g-3g-0--0--0--0--1--3--3--3--3--3--3--1--0--0--1de3e-3e-3e-1ef3f-3f-1fg0--0--1--3--3--3--3--3--3--1--'
+  '3d-3d-3d-3d-1de3e-3e-1We1We1We1Wf1Wf1Wf1Wf1Wf1Wf1Wg3g-3g-3g-3g-3g-1gh3h-'
+  '1d-3d-1de3e-3e-3e-3e-3e-1ef3f-3f-3f-3f-3f-1fg3g-3g-3g-3g-3g-1gh3h-3h-1h-0--0--0--0--Pa-0a-Ra-0a-Oa-0b-Jb-0b-Eb-0c-Cc-0c-Tc-0d-0d-0d-Ad-0e-Se-0e-Se-0f-If-0f-Sf-0g-Tg-0g-Ag-0h-Nh-0h-Th-'
+  '0--0--1e-3e-3e-3e-1ef3f-3f-3f-3f-3f-1fg3g-3g-3g-3g-3g-1gh3h-3h-1h-'
+)
+$script:S2SBannerWidth = 61
+$script:S2SBannerPalette = @{
+  'a' = @('147;147;248', 105)
+  'b' = @('138;138;243', 105)
+  'c' = @('130;130;237', 105)
+  'd' = @('121;121;232', 104)
+  'e' = @('112;112;227', 62)
+  'f' = @('103;103;222', 62)
+  'g' = @('95;95;216', 62)
+  'h' = @('86;86;211', 62)
+  'W' = @('255;255;255', 231)
+  'L' = @('228;228;250', 255)
+}
+# Pinta la cabecera centrada. Solo en una consola con secuencias ANSI (no en logs, redirecciones ni con NO_COLOR).
+# ORCH_BANNER=truecolor|256|off fuerza el modo; COLUMNS fija el ancho (tests). Escribe con [Console]::Write para
+# que las secuencias ANSI no acaben en el registro de Start-Transcript.
+function Get-S2SBannerSgr([string]$Fg, [string]$Bg, [string]$Mode) {
+  $parts = foreach ($pair in @(@($Fg, '38', '39'), @($Bg, '48', '49'))) {
+    if ($pair[0] -eq '-') { $pair[2] }
+    elseif ($Mode -eq 'truecolor') { "$($pair[1]);2;$($script:S2SBannerPalette[$pair[0]][0])" }
+    else { "$($pair[1]);5;$($script:S2SBannerPalette[$pair[0]][1])" }
+  }
+  return "$([char]27)[$($parts -join ';')m"
+}
+function Show-S2SBanner {
+  $mode = $env:ORCH_BANNER
+  if (-not $mode) {
+    $vt = $false
+    try { $vt = [bool]$Host.UI.SupportsVirtualTerminal -and -not [Console]::IsOutputRedirected } catch { }
+    if (-not $vt -or $env:NO_COLOR) { return }
+    $win = [Environment]::OSVersion.Platform -eq 'Win32NT'
+    $mode = if ($env:COLORTERM -in @('truecolor', '24bit') -or $env:WT_SESSION) { 'truecolor' }
+            elseif ($win -and [Environment]::OSVersion.Version.Build -ge 15063) { 'truecolor' }
+            else { '256' }
+  }
+  if ($mode -eq 'off') { return }
+  $cols = 80
+  if ($env:COLUMNS) { $cols = [int]$env:COLUMNS } else { try { $cols = $Host.UI.RawUI.WindowSize.Width } catch { } }
+  $pad = ' ' * [Math]::Max(0, [int][Math]::Floor(($cols - $script:S2SBannerWidth) / 2))
+  $glyphs = @{ '0' = ' '; '1' = [string][char]0x2580; '2' = [string][char]0x2584; '3' = [string][char]0x2588 }
+  $e = [char]27
+  $sb = New-Object System.Text.StringBuilder
+  [void]$sb.Append("`n")
+  foreach ($row in $script:S2SBannerRows) {
+    [void]$sb.Append($pad).Append("$e[1m")
+    $cur = ''
+    for ($i = 0; $i -lt $row.Length; $i += 3) {
+      $g = [string]$row[$i]; $fg = [string]$row[$i + 1]; $bg = [string]$row[$i + 2]
+      if ("$fg$bg" -cne $cur) { [void]$sb.Append((Get-S2SBannerSgr $fg $bg $mode)); $cur = "$fg$bg" }
+      if ($glyphs.ContainsKey($g)) { [void]$sb.Append($glyphs[$g]) } else { [void]$sb.Append($g) }
+    }
+    [void]$sb.Append("$e[0m`n")
+  }
+  [void]$sb.Append("`n")
+  [Console]::Write($sb.ToString())
+}
+# <<< s2s-banner
+
 function Write-Utf8NoBom([string]$Path, [string]$Text) {
   $parent = Split-Path -Parent $Path
   if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
@@ -310,6 +384,7 @@ if ($PreflightOnly) {
   Write-Host '✓ Pre-flight check completado sin bloqueos.' -ForegroundColor Green
   exit 0
 }
+if (-not $env:ORCH_BANNER_SHOWN) { Show-S2SBanner }
 
 # ============================================================================
 # Arranque del backend FastAPI y frontend Vite (si -Dev)
