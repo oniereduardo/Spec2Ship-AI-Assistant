@@ -6,6 +6,8 @@
   status: tested (hay tests del módulo) > implemented (tiene código) > planned.
 - Arista `belongs_to` feature → proyecto.
 - Arista `depends_on` feature A → feature B cuando A importa archivos de B.
+- Arista `IMPLEMENTS` módulo → contrato cuando el archivo del contrato está dentro del módulo (S2S-088).
+- Un proyecto registrado dentro de otro (barito/backend) es dueño de sus módulos: el proyecto padre no los repite.
 Los nodos/aristas creados por Spec2Ship (origin/source = manual) no se tocan.
 """
 import json
@@ -14,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypedDict
 
-from app.db import now
+from app.db import now, rows
 
 IMPORT_RE = re.compile(r"""^\s*(?:import|export)\s+['"]([^'"]+)['"]""", re.M)
 SKIP_FEATURES = {"index.dart"}
@@ -146,19 +148,47 @@ def _py_package(root: Path) -> Path | None:
     return None
 
 
+def _subpackages(d: Path) -> list[Path]:
+    return sorted(x for x in d.iterdir() if x.is_dir() and (x / "__init__.py").exists() and x.name not in PY_SKIP)
+
+
+def _is_container(d: Path) -> bool:
+    """Paquete que solo agrupa otros (app/modules, app/enterprise): sin código propio y con ≥ 2 subpaquetes. Como
+    módulo sería demasiado grueso (todo el backend en un nodo), así que cuentan sus subpaquetes."""
+    own = [f for f in d.glob("*.py") if f.name != "__init__.py"]
+    return not own and len(_subpackages(d)) >= 2
+
+
 def _analyze_python(root: Path) -> dict:
     pkg = _py_package(root)
     if not pkg:
         return {"features": {}, "deps": set()}
-    mods = sorted(d for d in pkg.iterdir() if d.is_dir() and (d / "__init__.py").exists() and d.name not in PY_SKIP)
-    names = {d.name for d in mods}
+    # Módulo = subpaquete del paquete principal, o el de segundo nivel si el primero es un contenedor
+    mods: list[Path] = []
+    for d in _subpackages(pkg):
+        mods.extend(_subpackages(d) if _is_container(d) else [d])
+    containers = {d.name for d in _subpackages(pkg) if _is_container(d)}
+    short = [m.name for m in mods]
+    # Nombre del módulo: el del subpaquete (memory_graph); si se repite en dos contenedores, con el contenedor delante
+    name_of = {m: (m.name if short.count(m.name) == 1 else f"{m.parent.name}.{m.name}") for m in mods}
+    by_parts = {m.relative_to(pkg).parts: name_of[m] for m in mods}
+
+    def module_for(parts: tuple[str, ...]) -> str | None:
+        if not parts:
+            return None
+        if parts[0] in containers:
+            return by_parts.get(tuple(parts[:2]))
+        return by_parts.get((parts[0],))
+
+    names = set(name_of.values())
     tests_dir = next((root / t for t in ("tests", "test") if (root / t).is_dir()), None)
     test_files = [t.name for t in tests_dir.rglob("test_*.py")] if tests_dir else []
     features, deps = {}, set()
     for m in mods:
+        mname = name_of[m]
         code = list(m.rglob("*.py"))
         has_tests = any(m.name in t for t in test_files) or any("tests" in f.parts for f in code)
-        features[m.name] = {"status": "tested" if has_tests and code else "implemented" if code else "planned",
+        features[mname] = {"status": "tested" if has_tests and code else "implemented" if code else "planned",
                             "layers": [], "files": len(code), "path": m.relative_to(root).as_posix(),
                             "usecases": 0, "blocs": 0, "has_tests": has_tests}
         for f in code:
@@ -174,18 +204,18 @@ def _analyze_python(root: Path) -> dict:
                     here = f.parent
                     for _ in range(dots - 1):
                         here = here.parent
-                    rest = mod.lstrip(".").split(".")[0]
+                    rest = [x for x in mod.lstrip(".").split(".")[:2] if x]
                     try:
-                        rel = (here / rest).resolve().relative_to(pkg.resolve()) if rest else here.resolve().relative_to(pkg.resolve())
-                        target = rel.parts[0] if rel.parts else None
+                        rel = here.joinpath(*rest).resolve().relative_to(pkg.resolve())
+                        target = module_for(rel.parts)
                     except ValueError:
                         pass
                 else:
                     parts = mod.split(".")
                     if parts[0] == pkg.name and len(parts) > 1:
-                        target = parts[1]
-                if target and target != m.name and target in names:
-                    deps.add((m.name, target))
+                        target = module_for(tuple(parts[1:3]))
+                if target and target != mname and target in names:
+                    deps.add((mname, target))
     return {"features": features, "deps": deps}
 
 
@@ -376,19 +406,98 @@ def analyze_project(root: Path, analyzer: str = "auto") -> dict:
             "components": [{"path": c["path"], "analyzer": c["analyzer"]} for c in comps]}
 
 
+def _resolved(path: str | Path) -> Path | None:
+    try:
+        return Path(path).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _registered_roots(conn) -> dict[str, Path]:
+    out = {}
+    for r in rows(conn.execute("SELECT id, path FROM projects").fetchall()):
+        rp = _resolved(r.get("path") or "") if r.get("path") else None
+        if rp:
+            out[r["id"]] = rp
+    return out
+
+
+def _nested_roots(pid: str, root: Path, registered: dict[str, Path]) -> list[Path]:
+    """Raíces de los proyectos registrados dentro de este (barito → barito/backend, barito/frontend)."""
+    me = _resolved(root)
+    if not me:
+        return []
+    return [r for oid, r in registered.items() if oid != pid and r != me and me in r.parents]
+
+
+def _without_nested(info: dict, root: Path, nested: list[Path]) -> dict:
+    """Quita los módulos que están dentro de un proyecto registrado anidado: son de ese proyecto."""
+    if not nested:
+        return info
+
+    def inside(f: dict) -> bool:
+        ap = _resolved(root / f.get("path", ""))
+        return bool(ap) and any(ap == n or n in ap.parents for n in nested)
+
+    feats = {n: f for n, f in info["features"].items() if not inside(f)}
+    deps = {(a, b) for a, b in info["deps"] if a in feats and b in feats}
+    return {**info, "features": feats, "deps": deps}
+
+
+def link_implementations(conn, ts: str | None = None) -> int:
+    """S2S-088: arista `IMPLEMENTS` módulo → contrato cuando el archivo del contrato está dentro del módulo.
+
+    Se resuelve por ruta absoluta, así que vale también cuando el contrato lo ingirió el proyecto padre y el
+    módulo es de un proyecto anidado. Se recalculan todas las de origen `sync`."""
+    ts = ts or now()
+    roots = _registered_roots(conn)
+    modules: list[tuple[Path, str, str]] = []  # (ruta absoluta, id, workspace)
+    for n in rows(conn.execute(
+        "SELECT id, project_id, workspace_id, meta FROM graph_nodes"
+        " WHERE type='use_case' AND node_kind='use_case' AND source IN ('sync','manual')"
+    ).fetchall()):
+        rel = (n.get("meta") or {}).get("path")
+        base = roots.get(n.get("project_id") or "")
+        if rel and base:
+            modules.append((base / rel, n["id"], n.get("workspace_id") or "default"))
+    modules.sort(key=lambda m: len(m[0].parts), reverse=True)  # el módulo más específico primero
+    conn.execute("DELETE FROM graph_edges WHERE type='IMPLEMENTS' AND origin='sync'")
+    linked = 0
+    for c in rows(conn.execute(
+        "SELECT id, project_id, workspace_id, meta FROM graph_nodes WHERE node_kind='contract'"
+    ).fetchall()):
+        f = (c.get("meta") or {}).get("file")
+        base = roots.get(c.get("project_id") or "")
+        if not f or not base:
+            continue
+        fp = base / f
+        ws = c.get("workspace_id") or "default"
+        mod = next((mid for mp, mid, mws in modules if mws == ws and mp in fp.parents), None)
+        if not mod:
+            continue
+        conn.execute(
+            "INSERT INTO graph_edges(workspace_id,source,target,type,origin,relation_label,updated_at)"
+            " VALUES(?,?,?,?,?,?,?) ON CONFLICT(workspace_id,source,target,type) DO UPDATE SET updated_at=excluded.updated_at",
+            (ws, mod, c["id"], "IMPLEMENTS", "sync", Path(f).name, ts))
+        linked += 1
+    return linked
+
+
 def sync(conn, projects: list[dict]) -> dict:
     ts = now()
     summary = {}
+    registered = _registered_roots(conn)
     for p in projects:
         pid, root = p["id"], Path(p["path"])
         pnode = node_id_project(pid)
         conn.execute(
-            "INSERT INTO graph_nodes(id,type,project_id,label,description,status,tags,meta,source,updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,"
+            "INSERT INTO graph_nodes(id,type,node_kind,project_id,label,description,status,tags,meta,source,updated_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label, node_kind=excluded.node_kind,"
             " description=excluded.description, meta=excluded.meta, updated_at=excluded.updated_at",
-            (pnode, "project", pid, p["name"], p.get("description", ""), "implemented",
+            (pnode, "project", "project", pid, p["name"], p.get("description", ""), "implemented",
              json.dumps([p.get("stack") or "general"]), json.dumps({"path": p["path"]}), "sync", ts))
-        info = analyze_project(root, p.get("analyzer") or "auto")
+        info = _without_nested(analyze_project(root, p.get("analyzer") or "auto"), root,
+                               _nested_roots(pid, root, registered))
         keep = []
         for name, f in info["features"].items():
             nid = node_id_feature(pid, name)
@@ -425,7 +534,9 @@ def sync(conn, projects: list[dict]) -> dict:
                 (node_id_feature(pid, a), node_id_feature(pid, b), "depends_on", "sync", "import", ts))
         summary[pid] = {"features": len(info["features"]), "dependencies": len(info["deps"]), "analyzer": info["analyzer"]}
     knowledge = sync_knowledge_assets(conn, projects, ts=ts)
+    implements = link_implementations(conn, ts)
     for pid in summary:
+        summary[pid]["implements"] = implements
         summary[pid]["rules"] = knowledge["rules"]
         summary[pid]["skills"] = knowledge["skills"]
     return summary

@@ -50,11 +50,14 @@ class ContextNodeDTO(BaseModel):
             out["project_id"] = data["project_id"]
         if data.get("direction") and data["direction"] != "internal":
             out["direction"] = data["direction"]
+        meta = {k: v for k, v in (data.get("meta") or {}).items() if k in _META_KEEP and v not in (None, "", [], {})}
         desc = (data.get("description") or "").strip()
+        # La ruta va en meta (es lo que el agente necesita para abrir el archivo): no se repite en la descripción
+        for v in (meta.get("file"), meta.get("path")):
+            if isinstance(v, str) and v and v in desc:
+                desc = desc.replace(f"({v})", "").replace(v, "").strip(" ·:-")
         if desc:
             out["description"] = desc if len(desc) <= _DESC_MAX else desc[: _DESC_MAX - 1].rstrip() + "…"
-        meta = {k: v for k, v in (data.get("meta") or {}).items()
-                if k in _META_KEEP and v not in (None, "", [], {}) and not (isinstance(v, str) and v in desc)}
         if meta:
             out["meta"] = meta
         return out
