@@ -103,6 +103,14 @@ function drawCoverImageInCircle(ctx, img, cx, cy, radius) {
   ctx.restore()
 }
 
+function quadPt(p0, cp, p1, t) {
+  const u = 1 - t
+  return {
+    x: u * u * p0.x + 2 * u * t * cp.x + t * t * p1.x,
+    y: u * u * p0.y + 2 * u * t * cp.y + t * t * p1.y,
+  }
+}
+
 function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.beginPath()
   ctx.moveTo(x + r, y)
@@ -343,8 +351,53 @@ export function EnterpriseMemoryGraph({
       }
     }
 
-    // 2. Pre-posicionar nodos en filotaxis dentro de su propia zona (o punto medio si es compartido)
-    const perProjIdx = {}
+    // 2. Pre-posicionar nodos en anillos concéntricos escalonados (sin solapar radios internos/externos)
+    const byProjInner = {}
+    const byProjOuter = {}
+    filtered.forEach((n) => {
+      const kind = nodeKindOf(n)
+      if (kind === 'project' || n.shared) return
+      const pid = n.project_id
+      if (kind === 'contract' || kind === 'event') {
+        ;(byProjOuter[pid] = byProjOuter[pid] || []).push(n.id)
+      } else {
+        ;(byProjInner[pid] = byProjInner[pid] || []).push(n.id)
+      }
+    })
+    const ringPos = new Map()
+    projIds.forEach((pid) => {
+      const anc = anchors.get(pid) || { x: 0, y: 0, r: 120 }
+      const inner = (byProjInner[pid] || []).sort()
+      const outer = (byProjOuter[pid] || []).sort()
+      const rInner = Math.max(46, Math.min(anc.r * 0.52, 42 + inner.length * 4.5))
+      inner.forEach((nid, i) => {
+        const theta = -Math.PI / 2 + (i * Math.PI * 2) / Math.max(1, inner.length)
+        ringPos.set(nid, { x: anc.x + Math.cos(theta) * rInner, y: anc.y + Math.sin(theta) * rInner })
+      })
+      const stagger = inner.length ? Math.PI / inner.length : 0.35
+      if (outer.length <= 42) {
+        const rOut = Math.max(rInner + 34, anc.r - 18)
+        outer.forEach((nid, i) => {
+          const theta = -Math.PI / 2 + stagger + (i * Math.PI * 2) / Math.max(1, outer.length)
+          ringPos.set(nid, { x: anc.x + Math.cos(theta) * rOut, y: anc.y + Math.sin(theta) * rOut })
+        })
+      } else {
+        // Dos anillos exteriores escalonados para proyectos con muchos endpoints
+        const half = Math.ceil(outer.length / 2)
+        const rMid = Math.max(rInner + 32, anc.r * 0.72)
+        const rOut = Math.max(rMid + 32, anc.r - 14)
+        outer.forEach((nid, i) => {
+          const isSecond = i >= half
+          const idx = isSecond ? i - half : i
+          const cnt = isSecond ? outer.length - half : half
+          const rr = isSecond ? rOut : rMid
+          const extra = isSecond ? Math.PI / Math.max(1, cnt) : 0
+          const theta = -Math.PI / 2 + stagger + extra + (idx * Math.PI * 2) / Math.max(1, cnt)
+          ringPos.set(nid, { x: anc.x + Math.cos(theta) * rr, y: anc.y + Math.sin(theta) * rr })
+        })
+      }
+    })
+
     const visibleNodes = filtered.map((n) => {
       const kind = nodeKindOf(n)
       const copy = { ...n }
@@ -358,27 +411,60 @@ export function EnterpriseMemoryGraph({
         const mx = valid.length ? valid.reduce((s, a) => s + a.x, 0) / valid.length : 0
         const my = valid.length ? valid.reduce((s, a) => s + a.y, 0) / valid.length : 0
         const s = hashSeed(n.id) * Math.PI * 2
-        copy.x = mx + Math.cos(s) * 28
-        copy.y = my + Math.sin(s) * 28
-        copy._anchor = { x: mx, y: my, r: 60 }
+        copy.x = mx + Math.cos(s) * 34
+        copy.y = my + Math.sin(s) * 34
+        copy._anchor = { x: mx, y: my, r: 64 }
       } else {
         const anc = anchors.get(n.project_id) || { x: 0, y: 0, r: 120 }
-        const idx = (perProjIdx[n.project_id] = (perProjIdx[n.project_id] || 0) + 1)
-        const total = Math.max(1, childCount[n.project_id] || 1)
-        const frac = Math.sqrt(idx / total)
-        const dist = 36 + frac * Math.max(30, anc.r - 48)
-        const theta = idx * 2.399963229728653 // ángulo áureo
-        copy.x = anc.x + Math.cos(theta) * dist
-        copy.y = anc.y + Math.sin(theta) * dist
+        const rp = ringPos.get(n.id)
+        copy.x = rp ? rp.x : anc.x + 50
+        copy.y = rp ? rp.y : anc.y
         copy._anchor = anc
       }
       return copy
     })
 
+    const nodeLookup = new Map(visibleNodes.map((n) => [n.id, n]))
     const idSet = new Set(visibleNodes.map((n) => n.id))
-    const visibleLinks = rawLinks
+    const rawVisibleLinks = rawLinks
       .filter((lk) => idSet.has(linkEndId(lk.source)) && idSet.has(linkEndId(lk.target)))
       .map((lk) => ({ ...lk, source: linkEndId(lk.source), target: linkEndId(lk.target) }))
+
+    // 3. Separación curva por pares paralelos (EXPOSES + CONSUMES), arcos internos y puentes cross-project
+    const pairBuckets = new Map()
+    rawVisibleLinks.forEach((lk) => {
+      const key = lk.source < lk.target ? `${lk.source}|${lk.target}` : `${lk.target}|${lk.source}`
+      if (!pairBuckets.has(key)) pairBuckets.set(key, [])
+      pairBuckets.get(key).push(lk)
+    })
+
+    const visibleLinks = rawVisibleLinks.map((lk) => {
+      const key = lk.source < lk.target ? `${lk.source}|${lk.target}` : `${lk.target}|${lk.source}`
+      const group = pairBuckets.get(key) || [lk]
+      const idx = group.indexOf(lk)
+      const count = group.length
+      const dirSign = lk.source < lk.target ? 1 : -1
+      const sNode = nodeLookup.get(lk.source)
+      const tNode = nodeLookup.get(lk.target)
+      const sameProj = sNode?.project_id && sNode.project_id === tNode?.project_id
+      const isSpoke = lk.source.startsWith('project:') || lk.target.startsWith('project:')
+
+      let curveOffset = 0
+      let curveOutward = false
+      if (count > 1) {
+        // Aristas paralelas entre el mismo par de nodos: separar simétricamente a izquierda/derecha
+        const step = isSpoke ? 18 : 26
+        curveOffset = (idx - (count - 1) / 2) * step * dirSign
+      } else if (!sameProj || lk.type === 'cross_project_link' || sNode?.shared || tNode?.shared) {
+        // Puentes entre proyectos distintos: arco suave para no cruzar en línea recta sobre nodos
+        curveOffset = (hashSeed(lk.id) > 0.5 ? 1 : -1) * 28
+      } else if (!isSpoke) {
+        // Dependencias internas módulo↔módulo: curvar hacia afuera del hub del proyecto
+        curveOutward = true
+        curveOffset = 22
+      }
+      return { ...lk, _curveOffset: curveOffset, _curveOutward: curveOutward }
+    })
 
     didAutoFitRef.current = false
     focusCacheRef.current = { key: null, sets: null }
@@ -782,21 +868,43 @@ export function EnterpriseMemoryGraph({
     const scaleDamp = Math.pow(Math.max(0.5, globalScale), 0.35)
     const baseWidth = (isBurst ? 1.15 + 0.65 * burstFade : isD1 && focusSets ? 1.3 : isEco ? 1.0 : 0.65) / scaleDamp
 
+    // Punto de control Bézier cuadrático para separar conexiones paralelas, arcos internos y puentes cross-project.
+    const mx = (p1.x + p2.x) / 2
+    const my = (p1.y + p2.y) / 2
+    const nx = -dy / dist
+    const ny = dx / dist
+    let bend = link._curveOffset || 0
+    if (link._curveOutward && src._anchor) {
+      // Orienta la curva hacia afuera del centro del clúster para no cruzar sobre el hub del proyecto
+      const ox = mx - src._anchor.x
+      const oy = my - src._anchor.y
+      const dot = ox * nx + oy * ny
+      bend = (dot >= 0 ? 1 : -1) * Math.min(Math.abs(bend), dist * 0.38)
+    } else if (bend !== 0) {
+      const cap = Math.min(Math.abs(bend), dist * 0.34)
+      bend = Math.sign(bend) * cap
+    }
+    const isCurved = Math.abs(bend) >= 0.8
+    const cp = isCurved ? { x: mx + nx * bend, y: my + ny * bend } : { x: mx, y: my }
+
     ctx.save()
     ctx.beginPath()
     ctx.moveTo(p1.x, p1.y)
-    ctx.lineTo(p2.x, p2.y)
+    if (isCurved) ctx.quadraticCurveTo(cp.x, cp.y, p2.x, p2.y)
+    else ctx.lineTo(p2.x, p2.y)
     ctx.strokeStyle = `rgba(${rgb}, ${baseAlpha})`
     ctx.lineWidth = baseWidth
     ctx.stroke()
 
-    // Estela de luz viajando a través de la conexión SOLO cuando llega actividad real de un agente vía SSE.
+    // Estela de luz viajando a través de la conexión curva SOLO cuando llega actividad real de un agente vía SSE.
     if (isBurst) {
       const seed = hashSeed(link.id)
       const elapsed = Math.max(0, now - burst.start)
       const speed = 0.00125
       const tailLen = 0.36
+      const SEGMENTS = 7
       ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
 
       for (let w = 0; w < 2; w += 1) {
         const cycle = (elapsed * speed + seed * 0.35 + w * 0.5) % (1 + tailLen)
@@ -804,30 +912,37 @@ export function EnterpriseMemoryGraph({
         const t1 = Math.min(1, cycle)
         if (t1 - t0 < 0.015) continue
 
-        const sx = p1.x + dx * t0
-        const sy = p1.y + dy * t0
-        const ex = p1.x + dx * t1
-        const ey = p1.y + dy * t1
+        const sp = isCurved ? quadPt(p1, cp, p2, t0) : { x: p1.x + dx * t0, y: p1.y + dy * t0 }
+        const ep = isCurved ? quadPt(p1, cp, p2, t1) : { x: p1.x + dx * t1, y: p1.y + dy * t1 }
 
-        const glowGrad = ctx.createLinearGradient(sx, sy, ex, ey)
+        const traceSegment = () => {
+          ctx.beginPath()
+          ctx.moveTo(sp.x, sp.y)
+          if (isCurved) {
+            for (let s = 1; s <= SEGMENTS; s += 1) {
+              const pt = quadPt(p1, cp, p2, t0 + ((t1 - t0) * s) / SEGMENTS)
+              ctx.lineTo(pt.x, pt.y)
+            }
+          } else {
+            ctx.lineTo(ep.x, ep.y)
+          }
+        }
+
+        const glowGrad = ctx.createLinearGradient(sp.x, sp.y, ep.x, ep.y)
         glowGrad.addColorStop(0, `rgba(${rgb}, 0)`)
         glowGrad.addColorStop(0.65, `rgba(${rgb}, ${0.46 * burstFade})`)
         glowGrad.addColorStop(1, `rgba(255, 255, 255, ${0.65 * burstFade})`)
-        ctx.beginPath()
-        ctx.moveTo(sx, sy)
-        ctx.lineTo(ex, ey)
+        traceSegment()
         ctx.strokeStyle = glowGrad
         ctx.lineWidth = 5.2 / scaleDamp
         ctx.stroke()
 
-        const coreGrad = ctx.createLinearGradient(sx, sy, ex, ey)
+        const coreGrad = ctx.createLinearGradient(sp.x, sp.y, ep.x, ep.y)
         coreGrad.addColorStop(0, `rgba(${rgb}, 0)`)
         coreGrad.addColorStop(0.55, `rgba(${rgb}, ${0.9 * burstFade})`)
         coreGrad.addColorStop(0.92, `rgba(255, 255, 255, ${0.96 * burstFade})`)
         coreGrad.addColorStop(1, `rgba(255, 255, 255, ${burstFade})`)
-        ctx.beginPath()
-        ctx.moveTo(sx, sy)
-        ctx.lineTo(ex, ey)
+        traceSegment()
         ctx.strokeStyle = coreGrad
         ctx.lineWidth = 2.1 / scaleDamp
         ctx.stroke()
