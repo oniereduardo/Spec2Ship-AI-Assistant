@@ -14,7 +14,7 @@ import { useConfirm } from '@/shared/components/Confirm'
 import { EdgeForm, NodeForm } from '@/features/memory-graph/components/GraphForms'
 import { ContextPreviewModal } from '@/features/memory-graph/components/ContextPreviewModal'
 import { EnterpriseMemoryGraph } from '@/features/memory-graph/components/EnterpriseMemoryGraph'
-import { executeContextRecalculation } from '@/features/memory-graph/utils/contextRecalc'
+import { createContextRecalculator } from '@/features/memory-graph/utils/contextRecalc'
 import {
   ECOSYSTEM_EDGES,
   EDGE_COLORS,
@@ -117,9 +117,18 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const [recalculatingCtx, setRecalculatingCtx] = useState(false)
   const [ctxParams, setCtxParams] = useState({ role: 'architect', maxDepth: 2 })
   const [ctxCache, setCtxCache] = useState(null)
-  const mountedRef = useRef(true)
-  const recalcSeqRef = useRef(0)
-  useEffect(() => () => { mountedRef.current = false }, [])
+  const ctxRecalcRef = useRef(null)
+  if (!ctxRecalcRef.current) {
+    ctxRecalcRef.current = createContextRecalculator({
+      fetcher: (path) => api.get(path),
+      minDurationMs: 650,
+    })
+  }
+  useEffect(() => {
+    const ctrl = ctxRecalcRef.current
+    ctrl.mount()
+    return () => ctrl.unmount()
+  }, [])
   const [mode, setMode] = useState(() => {
     try { return localStorage.getItem('memory-graph-mode') || 'neural' } catch { return 'neural' }
   })
@@ -133,36 +142,32 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const confirmDel = useConfirm()
   const toast = useToast()
 
-  const recalculateContext = useCallback(async ({ projectId, role, maxDepth }) => {
-    if (!projectId) return
-    const seq = ++recalcSeqRef.current
-    setShowCtx(false)
-    setCtxProj(projectId)
-    setCtxParams({ role, maxDepth })
-    setRecalculatingCtx(true)
-    try {
-      const res = await executeContextRecalculation({
-        fetcher: (path) => api.get(path),
-        params: { projectId, role, maxDepth, maxNodes: 24 },
-      })
-      if (!mountedRef.current || recalcSeqRef.current !== seq) return
-      setCtxCache({ projectId, role, maxDepth, data: res })
-      toast(
-        L('Contexto IA recalculado', 'AI Context refreshed'),
-        `${res.items?.length ?? 0} ${L('nodos', 'nodes')} · ~${res.estimated_tokens ?? 0} tokens`,
-      )
-    } catch (e) {
-      if (!mountedRef.current || recalcSeqRef.current !== seq) return
-      toast(
-        L('No se pudo recalcular el contexto', 'Could not refresh context'),
-        e.message,
-        true,
-      )
-    } finally {
-      if (mountedRef.current && recalcSeqRef.current === seq) {
-        setRecalculatingCtx(false)
-      }
-    }
+  const recalculateContext = useCallback(({ projectId, role, maxDepth }) => {
+    return ctxRecalcRef.current.run(
+      { projectId, role, maxDepth, maxNodes: 24 },
+      {
+        onStart: ({ projectId: pid, role: r, maxDepth: d }) => {
+          setShowCtx(false)
+          setCtxProj(pid)
+          setCtxParams({ role: r, maxDepth: d })
+        },
+        onRecalculatingChange: setRecalculatingCtx,
+        onSuccess: ({ projectId: pid, role: r, maxDepth: d, data: res }) => {
+          setCtxCache({ projectId: pid, role: r, maxDepth: d, data: res })
+          toast(
+            L('Contexto IA recalculado', 'AI Context refreshed'),
+            `${res.items?.length ?? 0} ${L('nodos', 'nodes')} · ~${res.estimated_tokens ?? 0} tokens`,
+          )
+        },
+        onError: (e) => {
+          toast(
+            L('No se pudo recalcular el contexto', 'Could not refresh context'),
+            e?.message || '',
+            true,
+          )
+        },
+      },
+    )
   }, [L, toast])
 
   const removeSel = async (what) => {
@@ -699,7 +704,7 @@ function Inspector({ panel, sel, state = 'open', nodes, nodeById, edges, tasks, 
   return (
     <OverlayPortal>
     <div className="panel-backdrop panel-backdrop--fixed" data-panel data-state={state} onClick={onClose} aria-hidden="true" />
-    <aside data-panel className="liquid-glass panel-overlay" data-state={state} style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: panel.width, display: 'flex', flexDirection: 'column', overflow: 'hidden', cursor: 'default' }}>
+    <aside data-panel className="liquid-glass panel-overlay panel-overlay--notif" data-state={state} style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: panel.width, display: 'flex', flexDirection: 'column', overflow: 'hidden', cursor: 'default', transformOrigin: 'top right' }}>
       <ResizeHandle panel={panel} offset={0} label={L('Cambiar el ancho del inspector', 'Resize inspector')} />
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: 14, borderBottom: '1px solid var(--line)' }}>
         <span style={{ width: 10, height: 10, borderRadius: '50%', background: insp.color, marginTop: 5, flex: 'none', boxShadow: `0 0 12px ${insp.color}` }} />

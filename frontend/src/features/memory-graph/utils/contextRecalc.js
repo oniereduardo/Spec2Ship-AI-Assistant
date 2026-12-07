@@ -49,3 +49,53 @@ export async function executeContextRecalculation({
   ])
   return result
 }
+
+/**
+ * Controlador de ciclo de vida para el recálculo del Contexto IA compatible con
+ * React 18 `<StrictMode>` (`mount -> unmount -> mount`): siempre restablece `mounted`
+ * en `mount()` y garantiza que `onRecalculatingChange(false)` se dispare al finalizar
+ * (tanto en éxito como en error) mientras el componente siga montado y sea la petición vigente.
+ */
+export function createContextRecalculator({ fetcher, minDurationMs = 650 }) {
+  let mounted = false
+  let seq = 0
+
+  return {
+    mount() {
+      mounted = true
+    },
+    unmount() {
+      mounted = false
+    },
+    isMounted() {
+      return mounted
+    },
+    async run(
+      { projectId, role = '', maxDepth = 2, maxNodes = 24 },
+      { onStart, onSuccess, onError, onRecalculatingChange } = {},
+    ) {
+      if (!projectId || !mounted) return null
+      const mySeq = ++seq
+      onStart?.({ projectId, role, maxDepth })
+      onRecalculatingChange?.(true)
+      try {
+        const data = await executeContextRecalculation({
+          fetcher,
+          params: { projectId, role, maxDepth, maxNodes },
+          minDurationMs,
+        })
+        if (!mounted || seq !== mySeq) return null
+        onSuccess?.({ projectId, role, maxDepth, data })
+        return data
+      } catch (err) {
+        if (!mounted || seq !== mySeq) return null
+        onError?.(err)
+        return null
+      } finally {
+        if (mounted && seq === mySeq) {
+          onRecalculatingChange?.(false)
+        }
+      }
+    },
+  }
+}
