@@ -177,7 +177,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "node_id": {"type": "string", "description": "ID o canonical_key del nodo (ej. rule:global:02-commit-standard, cap:skill:postgresql)."},
+                "node_id": {"type": "string", "description": "ID o canonical_key del nodo (ej. rule:global:02-commit-standard, cap:skill:postgresql), o task:<código> para leer una tarea anterior completa (ej. task:S2S-088)."},
                 "workspace_id": {"type": "string", "description": "Workspace opcional."},
             },
             "required": ["node_id"],
@@ -670,6 +670,17 @@ def read_memory_node(
     from app.core import config as core_config
 
     ws = workspace_id or current_workspace_id()
+    if node_id.startswith("task:"):  # S2S-088: las líneas de memoria de tareas remiten a la tarea completa
+        from app.modules.memory_graph.task_memory import task_summary
+
+        with repository.session() as conn:
+            task = task_summary(conn, node_id.split(":", 1)[1])
+        if not task:
+            raise HTTPException(404, f"Tarea '{node_id}' no encontrada")
+        publish_agent_activity({"action": "read_memory_node", "project_id": task["project_id"],
+                                "node_id": node_id, "node_ids": [f"project:{task['project_id']}"]})
+        return {**task, "workspace_id": ws, "canonical_key": task["id"], "tags": [], "mandatory": False, "path": "",
+                "connected_projects": [task["project_id"]], "edges": []}
     norm_key = normalize_canonical_key(node_id)
     with repository.session() as conn:
         node = repository.row(
