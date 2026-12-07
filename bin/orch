@@ -367,6 +367,10 @@ def main():
     g = sub.add_parser("graph"); gs = g.add_subparsers(dest="action", required=True)
     x = gs.add_parser("sync")
     x = gs.add_parser("show")
+    x = gs.add_parser("context"); x.add_argument("--role", default=""); x.add_argument("-q", "--query", default=""); x.add_argument("--depth", type=int, default=2)
+    x = gs.add_parser("search"); x.add_argument("query"); x.add_argument("--role", default=""); x.add_argument("--limit", type=int, default=15)
+    x = gs.add_parser("neighbors"); x.add_argument("--depth", type=int, default=2)
+    x = gs.add_parser("inspect"); x.add_argument("canonical_key"); x.add_argument("--env", default="")
     x = gs.add_parser("node"); x.add_argument("label"); x.add_argument("--id"); x.add_argument("-d", "--description", default="")
     x.add_argument("--status", default="planned"); x.add_argument("--tags", default="")
     x = gs.add_parser("edge"); x.add_argument("source"); x.add_argument("target"); x.add_argument("type")
@@ -585,6 +589,41 @@ def main():
         if a.action == "show":
             q = f"?project_id={project}" if project else ""
             return out(call("GET", "/api/graph" + q)["stats"])
+        if a.action == "context":
+            pid = detect_project(project)
+            params = {"project_id": pid, "max_depth": a.depth}
+            if a.role:
+                params["role"] = a.role
+            if a.query:
+                params["query"] = a.query
+            r = call("GET", "/api/graph/context?" + urllib.parse.urlencode(params))
+            if J:
+                return out(r)
+            print(f"Contexto ({pid} · {r.get('methodology_key')}, ~{r.get('estimated_tokens')} tokens, {len(r.get('items', []))} nodos):")
+            for it in r.get("items", []):
+                n = it["node"]
+                print(f"  [{n.get('node_kind')}] {n.get('label')} ({n.get('canonical_key') or n.get('id')}) d={it['depth']} score={it['score']}")
+            return
+        if a.action == "search":
+            params = {"q": a.query, "limit": a.limit}
+            if project:
+                params["project_id"] = project
+            if a.role:
+                params["role"] = a.role
+            r = call("GET", "/api/graph/hybrid-search?" + urllib.parse.urlencode(params))
+            if J:
+                return out(r)
+            for it in r.get("items", []):
+                print(f"  [{it['node_kind']}] {it['label']} ({it['canonical_key'] or it['id']}) score={it['score']}")
+            return
+        if a.action == "neighbors":
+            pid = detect_project(project)
+            r = call("GET", f"/api/graph/neighbors/{urllib.parse.quote(pid)}?depth={a.depth}")
+            return out(r)
+        if a.action == "inspect":
+            q = f"?env={urllib.parse.quote(a.env)}" if a.env else ""
+            r = call("GET", f"/api/graph/contracts/{urllib.parse.quote(a.canonical_key, safe=':/')}" + q)
+            return out(r)
         if a.action == "node":
             r = call("POST", "/api/graph/nodes", {"id": a.id, "type": "use_case", "project_id": detect_project(project),
                                                    "label": a.label, "description": a.description, "status": a.status,

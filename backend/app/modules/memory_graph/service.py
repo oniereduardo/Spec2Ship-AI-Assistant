@@ -171,7 +171,11 @@ def get_context(
         max_tokens=max_tokens,
     )
     res = build_context_from_db(req).model_dump()
-    publish("graph.activity", {"action": "context", "project_id": project_id, "node_id": f"project:{project_id}"})
+    node_ids = [it["node"]["id"] for it in res.get("items", [])[:16]]
+    publish(
+        "graph.activity",
+        {"action": "context", "project_id": project_id, "node_id": f"project:{project_id}", "node_ids": node_ids},
+    )
     return res
 
 
@@ -186,7 +190,17 @@ def get_hybrid_search(
 
     if not q or len(q.strip()) < 2:
         raise HTTPException(400, "La consulta debe tener al menos 2 caracteres")
-    return hybrid_search_graph(q.strip(), workspace_id=workspace_id, project_id=project_id, role=role, limit=limit)
+    res = hybrid_search_graph(q.strip(), workspace_id=workspace_id, project_id=project_id, role=role, limit=limit)
+    publish(
+        "graph.activity",
+        {
+            "action": "hybrid_search",
+            "query": q.strip(),
+            "project_id": project_id,
+            "node_ids": [it["id"] for it in res.get("items", [])[:12]],
+        },
+    )
+    return res
 
 
 def get_topology(
@@ -311,6 +325,7 @@ def get_topology(
                 "degree": deg,
                 "val": val,
                 "shared": shared,
+                "global_asset": bool(not pid and kind in ("business_rule", "capability")),
                 "connected_projects": connected_projs,
                 "breaking_count": len(meta.get("breaking_changes") or []),
             }

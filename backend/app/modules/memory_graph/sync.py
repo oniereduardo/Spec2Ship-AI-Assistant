@@ -408,9 +408,11 @@ def sync(conn, projects: list[dict]) -> dict:
                 "INSERT INTO graph_edges(source,target,type,origin,updated_at) VALUES(?,?,?,?,?)"
                 " ON CONFLICT(workspace_id,source,target,type) DO UPDATE SET updated_at=excluded.updated_at",
                 (nid, pnode, "belongs_to", "sync", ts))
-        # Elimina nodos de sync que ya no existen en el código
-        stale = conn.execute("SELECT id FROM graph_nodes WHERE project_id=? AND type='use_case' AND source='sync'",
-                             (pid,)).fetchall()
+        # Elimina nodos de sync (solo use_case/módulos) que ya no existen en el código
+        stale = conn.execute(
+            "SELECT id FROM graph_nodes WHERE project_id=? AND type='use_case' AND node_kind='use_case' AND source='sync'",
+            (pid,),
+        ).fetchall()
         for (nid,) in stale:
             if nid not in keep:
                 conn.execute("DELETE FROM graph_nodes WHERE id=?", (nid,))
@@ -422,4 +424,173 @@ def sync(conn, projects: list[dict]) -> dict:
                 " ON CONFLICT(workspace_id,source,target,type) DO NOTHING",
                 (node_id_feature(pid, a), node_id_feature(pid, b), "depends_on", "sync", "import", ts))
         summary[pid] = {"features": len(info["features"]), "dependencies": len(info["deps"]), "analyzer": info["analyzer"]}
+    knowledge = sync_knowledge_assets(conn, projects, ts=ts)
+    for pid in summary:
+        summary[pid]["rules"] = knowledge["rules"]
+        summary[pid]["skills"] = knowledge["skills"]
     return summary
+
+
+def _slug_asset(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-") or "item"
+
+
+def _md_title_and_desc(path: Path, fallback: str) -> tuple[str, str]:
+    title = fallback
+    desc = ""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return title, desc
+    in_fm = False
+    fm_done = False
+    for idx, raw in enumerate(lines):
+        s = raw.strip()
+        if idx == 0 and s == "---":
+            in_fm = True
+            continue
+        if in_fm:
+            if s == "---":
+                in_fm = False
+                fm_done = True
+                continue
+            if s.lower().startswith("name:") and title == fallback:
+                v = s.split(":", 1)[1].strip().strip("'\"")
+                if v:
+                    title = v
+            elif s.lower().startswith("description:") and not desc:
+                v = s.split(":", 1)[1].strip().strip("'\"")
+                if v and not v.startswith((">", "|")):
+                    desc = v[:220]
+            continue
+        if s.startswith("# ") and title == fallback:
+            title = re.sub(r"^[^\wÀ-ÿ]+", "", s[2:].strip()).strip() or fallback
+            continue
+        if s and not s.startswith(("#", ">", "---", "|", "```")) and not desc:
+            desc = s[:220]
+            if fm_done or title != fallback:
+                break
+    return title, desc
+
+
+def sync_knowledge_assets(conn, projects: list[dict], *, ts: str | None = None) -> dict[str, int]:
+    """Sincroniza reglas/guías (business_rule) y habilidades (capability) con aristas GOVERNED_BY."""
+    from app.core import config as _cfg
+    from app.core.context import current_workspace_id
+
+    ts = ts or now()
+    ws = current_workspace_id()
+    orch_root = _cfg.ORCH_ROOT
+    projects_dir = _cfg.PROJECTS_DIR
+    proj_ids = [p["id"] for p in projects]
+    if not proj_ids:
+        return {"rules": 0, "skills": 0}
+
+    live_rule_ids: set[str] = set()
+    live_skill_ids: set[str] = set()
+
+    def _upsert_asset(
+        nid: str,
+        ckey: str,
+        node_kind: str,
+        pid: str | None,
+        label: str,
+        desc: str,
+        tags: list[str],
+        meta: dict[str, Any],
+        target_pids: list[str],
+        rel_label: str,
+    ) -> None:
+        conn.execute(
+            "INSERT INTO graph_nodes(id,workspace_id,canonical_key,type,node_kind,direction,project_id,label,description,status,tags,meta,source,updated_at) "
+            "VALUES(?,?,?,'use_case',?,'internal',?,?,?,'implemented',?,?,'sync',?) "
+            "ON CONFLICT(id) DO UPDATE SET label=excluded.label, description=excluded.description, "
+            "tags=excluded.tags, meta=excluded.meta, updated_at=excluded.updated_at",
+            (nid, ws, ckey, node_kind, pid, label, desc, json.dumps(tags, ensure_ascii=False),
+             json.dumps(meta, ensure_ascii=False), ts),
+        )
+        for tpid in target_pids:
+            conn.execute(
+                "INSERT INTO graph_edges(workspace_id,source,target,type,relation_label,origin,updated_at) "
+                "VALUES(?,?,?,'GOVERNED_BY',?,'sync',?) "
+                "ON CONFLICT(workspace_id,source,target,type) DO UPDATE SET relation_label=excluded.relation_label, updated_at=excluded.updated_at",
+                (ws, node_id_project(tpid), nid, rel_label, ts),
+            )
+
+    # 1. Reglas globales (core-rules/*.md + ORCHESTRATOR.md)
+    global_rule_files: list[Path] = []
+    orch_md = orch_root / "ORCHESTRATOR.md"
+    if orch_md.is_file():
+        global_rule_files.append(orch_md)
+    core_rules_dir = orch_root / "core-rules"
+    if core_rules_dir.is_dir():
+        global_rule_files.extend(sorted(core_rules_dir.glob("*.md")))
+    for rf in global_rule_files:
+        slug = _slug_asset(rf.stem)
+        nid = f"rule:global:{slug}"
+        live_rule_ids.add(nid)
+        title, desc = _md_title_and_desc(rf, rf.stem)
+        rel = rf.relative_to(orch_root).as_posix()
+        _upsert_asset(
+            nid, nid, "business_rule", None, title, desc or f"Regla global ({rel})",
+            ["global", "rule"], {"scope": "global", "kind": "rule", "path": rel},
+            proj_ids, "global rule",
+        )
+
+    # 2. Habilidades globales (skills/*/SKILL.md)
+    skills_dir = orch_root / "skills"
+    if skills_dir.is_dir():
+        for sf in sorted(skills_dir.glob("*/SKILL.md")):
+            folder = sf.parent.name
+            slug = _slug_asset(folder)
+            nid = f"cap:skill:{slug}"
+            live_skill_ids.add(nid)
+            title, desc = _md_title_and_desc(sf, folder)
+            rel = sf.relative_to(orch_root).as_posix()
+            _upsert_asset(
+                nid, nid, "capability", None, title, desc or f"Skill global ({rel})",
+                ["global", "skill"], {"scope": "global", "kind": "skill", "path": rel, "skill_id": f"global:{folder}"},
+                proj_ids, "global skill",
+            )
+
+    # 3. Reglas y habilidades propias de cada proyecto
+    for pid in proj_ids:
+        prules = projects_dir / pid / "rules"
+        if prules.is_dir():
+            for rf in sorted(prules.glob("*.md")):
+                slug = _slug_asset(rf.stem)
+                nid = f"rule:{pid}:{slug}"
+                live_rule_ids.add(nid)
+                title, desc = _md_title_and_desc(rf, rf.stem)
+                rel = rf.relative_to(orch_root).as_posix()
+                _upsert_asset(
+                    nid, nid, "business_rule", pid, title, desc or f"Regla de {pid} ({rel})",
+                    ["project", "rule"], {"scope": "project", "kind": "rule", "path": rel},
+                    [pid], "project rule",
+                )
+        pskills = projects_dir / pid / "skills"
+        if pskills.is_dir():
+            for sf in sorted(pskills.glob("*/SKILL.md")):
+                folder = sf.parent.name
+                slug = _slug_asset(folder)
+                nid = f"cap:skill:{pid}:{slug}"
+                live_skill_ids.add(nid)
+                title, desc = _md_title_and_desc(sf, folder)
+                rel = sf.relative_to(orch_root).as_posix()
+                _upsert_asset(
+                    nid, nid, "capability", pid, title, desc or f"Skill de {pid} ({rel})",
+                    ["project", "skill"], {"scope": "project", "kind": "skill", "path": rel, "skill_id": f"{pid}:{folder}"},
+                    [pid], "project skill",
+                )
+
+    # Podar reglas/skills de sync borradas del disco (solo cuando se sincroniza todo o las del proyecto)
+    live_all = live_rule_ids | live_skill_ids
+    existing_assets = conn.execute(
+        "SELECT id, project_id FROM graph_nodes WHERE workspace_id=? AND source='sync' AND node_kind IN ('business_rule','capability')",
+        (ws,),
+    ).fetchall()
+    for nid, apid in existing_assets:
+        if nid not in live_all and (apid is None or apid in proj_ids):
+            conn.execute("DELETE FROM graph_nodes WHERE id=?", (nid,))
+
+    return {"rules": len(live_rule_ids), "skills": len(live_skill_ids)}

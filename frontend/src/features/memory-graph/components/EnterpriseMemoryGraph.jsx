@@ -255,6 +255,7 @@ export function EnterpriseMemoryGraph({
       const pid = payload.project_id || payload.project || (payload.node_id?.startsWith?.('project:') ? payload.node_id.slice(8) : null)
       const targetNodes = new Set()
       if (payload.node_id) targetNodes.add(payload.node_id)
+      if (Array.isArray(payload.node_ids)) payload.node_ids.forEach((id) => targetNodes.add(id))
       if (pid) targetNodes.add(`project:${pid}`)
       syncedIds.forEach((id) => targetNodes.add(`project:${id}`))
       const targetKey = payload.canonical_key
@@ -262,13 +263,15 @@ export function EnterpriseMemoryGraph({
       const links = topo?.links ?? []
       const start = performance.now()
       const end = start + 4200
+      const hasSpecificNodes = Array.isArray(payload.node_ids) && payload.node_ids.length > 0
       links.forEach((lk) => {
         const s = linkEndId(lk.source)
         const t = linkEndId(lk.target)
-        const hitNode = targetNodes.has(s) || targetNodes.has(t)
-        const hitProj = pid && (s.startsWith(`${pid}:`) || t.startsWith(`${pid}:`))
+        const hitSpecific = hasSpecificNodes && ((targetNodes.has(s) && (targetNodes.has(t) || !pid)) || (targetNodes.has(t) && (targetNodes.has(s) || !pid)))
+        const hitNode = !hasSpecificNodes && (targetNodes.has(s) || targetNodes.has(t))
+        const hitProj = !hasSpecificNodes && pid && (s.startsWith(`${pid}:`) || t.startsWith(`${pid}:`))
         const hitKey = targetKey && (s.includes(targetKey) || t.includes(targetKey))
-        if (hitNode || hitProj || hitKey) {
+        if (hitSpecific || hitNode || hitProj || hitKey) {
           activeTrafficRef.current.set(lk.id, { start, end })
         }
       })
@@ -309,17 +312,21 @@ export function EnterpriseMemoryGraph({
       projIds.map((pid) => [pid, Math.max(105, 62 + Math.sqrt(childCount[pid] || 0) * 16)]),
     )
 
+    const globalAssets = filtered.filter((n) => n.global_asset)
+    const govRadius = globalAssets.length ? Math.max(70, Math.min(130, 42 + globalAssets.length * 4.5)) : 0
+
     if (projIds.length === 1) {
       const pid = projIds[0]
-      anchors.set(pid, { x: 0, y: 0, r: radii[pid] })
+      anchors.set(pid, { x: govRadius ? govRadius + radii[pid] + 100 : 0, y: 0, r: radii[pid] })
     } else if (projIds.length === 2) {
-      const sep = radii[projIds[0]] + radii[projIds[1]] + CLUSTER_GAP
+      const sep = Math.max(radii[projIds[0]] + radii[projIds[1]] + CLUSTER_GAP, (govRadius + 110) * 2)
       anchors.set(projIds[0], { x: -sep / 2, y: 0, r: radii[projIds[0]] })
       anchors.set(projIds[1], { x: sep / 2, y: 0, r: radii[projIds[1]] })
     } else if (projIds.length > 2) {
       const arcs = projIds.map((pid) => radii[pid] * 2 + CLUSTER_GAP)
       const totalArc = arcs.reduce((a, b) => a + b, 0)
-      const orbitR = Math.max(260, totalArc / (2 * Math.PI))
+      const minOrbitForGov = govRadius ? govRadius + Math.max(...Object.values(radii)) + 120 : 260
+      const orbitR = Math.max(260, minOrbitForGov, totalArc / (2 * Math.PI))
       let angle = -Math.PI / 2
       projIds.forEach((pid, idx) => {
         const span = (arcs[idx] / totalArc) * Math.PI * 2
@@ -398,6 +405,14 @@ export function EnterpriseMemoryGraph({
       }
     })
 
+    const govPos = new Map()
+    globalAssets.forEach((n, idx) => {
+      const isRule = nodeKindOf(n) === 'business_rule'
+      const rr = isRule ? Math.max(36, govRadius * 0.56) : Math.max(66, govRadius * 0.92)
+      const theta = -Math.PI / 2 + (idx * Math.PI * 2) / Math.max(1, globalAssets.length)
+      govPos.set(n.id, { x: Math.cos(theta) * rr, y: Math.sin(theta) * rr })
+    })
+
     const visibleNodes = filtered.map((n) => {
       const kind = nodeKindOf(n)
       const copy = { ...n }
@@ -406,6 +421,11 @@ export function EnterpriseMemoryGraph({
         copy.x = anc.x
         copy.y = anc.y
         copy._anchor = anc
+      } else if (n.global_asset) {
+        const gp = govPos.get(n.id) || { x: 0, y: 0 }
+        copy.x = gp.x
+        copy.y = gp.y
+        copy._anchor = { x: gp.x, y: gp.y, r: Math.max(40, govRadius) }
       } else if (n.shared && Array.isArray(n.connected_projects) && n.connected_projects.length >= 2) {
         const valid = n.connected_projects.map((pid) => anchors.get(pid)).filter(Boolean)
         const mx = valid.length ? valid.reduce((s, a) => s + a.x, 0) / valid.length : 0
@@ -530,7 +550,7 @@ export function EnterpriseMemoryGraph({
           const s = typeof lk.source === 'object' ? lk.source : nodeById[lk.source]
           const t = typeof lk.target === 'object' ? lk.target : nodeById[lk.target]
           const cross = s?.project_id && t?.project_id && s.project_id !== t.project_id
-          if (cross || lk.type === 'cross_project_link' || s?.shared || t?.shared) return 220
+          if (cross || lk.type === 'cross_project_link' || lk.type === 'GOVERNED_BY' || s?.shared || t?.shared || s?.global_asset || t?.global_asset) return 220
           const r = s?._anchor?.r || t?._anchor?.r || 120
           return Math.min(r * 0.72, lk.type === 'belongs_to' ? 68 : 96)
         })
@@ -538,18 +558,18 @@ export function EnterpriseMemoryGraph({
           const s = typeof lk.source === 'object' ? lk.source : nodeById[lk.source]
           const t = typeof lk.target === 'object' ? lk.target : nodeById[lk.target]
           const cross = s?.project_id && t?.project_id && s.project_id !== t.project_id
-          if (cross || lk.type === 'cross_project_link' || s?.shared || t?.shared) return 0.04
+          if (cross || lk.type === 'cross_project_link' || lk.type === 'GOVERNED_BY' || s?.shared || t?.shared || s?.global_asset || t?.global_asset) return 0.025
           return 0.35
         })
       }
       fg.d3Force('collide', d3.forceCollide((n) => (n.node_kind === 'project' ? 38 : 12)).iterations(2))
       fg.d3Force(
         'clusterX',
-        d3.forceX((n) => n._anchor?.x ?? 0).strength((n) => (n.node_kind === 'project' ? 0.92 : n.shared ? 0.22 : 0.16)),
+        d3.forceX((n) => n._anchor?.x ?? 0).strength((n) => (n.node_kind === 'project' ? 0.92 : n.global_asset ? 0.72 : n.shared ? 0.22 : 0.16)),
       )
       fg.d3Force(
         'clusterY',
-        d3.forceY((n) => n._anchor?.y ?? 0).strength((n) => (n.node_kind === 'project' ? 0.92 : n.shared ? 0.22 : 0.16)),
+        d3.forceY((n) => n._anchor?.y ?? 0).strength((n) => (n.node_kind === 'project' ? 0.92 : n.global_asset ? 0.72 : n.shared ? 0.22 : 0.16)),
       )
 
       // Barrera dura entre clústeres: ningún nodo de un proyecto puede invadir el radio de otro proyecto.
@@ -584,7 +604,7 @@ export function EnterpriseMemoryGraph({
         }
         // 2. Contener cada nodo en su clúster y expulsarlo de zonas de otros proyectos
         for (const n of simNodes) {
-          if (n.node_kind === 'project' || n.shared || draggingIdRef.current === n.id) continue
+          if (n.node_kind === 'project' || n.shared || n.global_asset || draggingIdRef.current === n.id) continue
           const own = liveProj.get(n.project_id)
           if (own) {
             const dx = (n.x || 0) - (own.node.x || 0)
@@ -1171,7 +1191,7 @@ export function EnterpriseMemoryGraph({
 
         {/* Filtros por tipo */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-          {['project', 'use_case', 'contract', 'event', 'package'].map((k) => {
+          {['project', 'use_case', 'contract', 'business_rule', 'capability', 'event', 'package'].map((k) => {
             const km = NODE_KINDS[k]
             const cnt = metrics.by_kind?.[k] ?? 0
             return (

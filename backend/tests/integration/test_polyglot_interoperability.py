@@ -286,3 +286,39 @@ def test_delete_project_cleans_private_knowledge_and_preserves_shared_contracts(
     compat = client.get("/api/graph/compatibility/cons-app").json()
     assert compat["status"] == "warning"
     assert any(w["kind"] == "orphaned_consumer" and w["canonical_key"] == "api:rest:GET:/api/v1/shared-item" for w in compat["warnings"])
+
+
+def test_graph_sync_includes_rules_and_skills_without_wiping_contracts(client, root, tmp_path: Path):
+    """POST /api/graph/sync incorpora reglas (business_rule) y skills (capability) con GOVERNED_BY
+    sin eliminar los contratos previamente ingestados.
+    """
+    (root / "core-rules").mkdir(parents=True, exist_ok=True)
+    (root / "core-rules" / "01-demo-rule.md").write_text("# Regla Demo\nTodo endpoint valida payload.\n", encoding="utf-8")
+    (root / "skills" / "demo-skill").mkdir(parents=True, exist_ok=True)
+    (root / "skills" / "demo-skill" / "SKILL.md").write_text(
+        "---\nname: Demo Skill\ndescription: Habilidad de prueba\n---\n# Demo Skill\n",
+        encoding="utf-8",
+    )
+
+    repo = tmp_path / "svc_rules"
+    (repo / "app").mkdir(parents=True)
+    (repo / "app" / "api.py").write_text(
+        'from fastapi import APIRouter\nrouter = APIRouter(prefix="/api/v1")\n'
+        '@router.get("/ping")\ndef ping(): return {"ok": True}\n',
+        encoding="utf-8",
+    )
+    assert client.post("/api/projects", json={"id": "svc-rules", "name": "Svc Rules", "path": str(repo)}).status_code == 201
+    assert client.post("/api/graph/ingest", json={"project_id": "svc-rules", "scan_repo": True}).status_code == 200
+    assert client.post("/api/graph/sync", json={"project_id": "svc-rules"}).status_code == 200
+
+    g = client.get("/api/graph").json()
+    by_id = {n["id"]: n for n in g["nodes"]}
+    assert "rule:global:01-demo-rule" in by_id
+    assert by_id["rule:global:01-demo-rule"]["node_kind"] == "business_rule"
+    assert "cap:skill:demo-skill" in by_id
+    assert by_id["cap:skill:demo-skill"]["node_kind"] == "capability"
+    # Contrato previo sigue intacto tras graph/sync
+    assert any(n.get("canonical_key") == "api:rest:GET:/api/v1/ping" for n in g["nodes"])
+    gov = {(e["source"], e["type"], e["target"]) for e in g["edges"] if e["type"] == "GOVERNED_BY"}
+    assert ("project:svc-rules", "GOVERNED_BY", "rule:global:01-demo-rule") in gov
+    assert ("project:svc-rules", "GOVERNED_BY", "cap:skill:demo-skill") in gov
