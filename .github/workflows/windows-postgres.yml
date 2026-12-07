@@ -154,6 +154,9 @@ jobs:
         env:
           ORCH_DATABASE_URL: postgresql+psycopg://postgres:ci-pass-16@localhost:5432/spec2ship_test
         run: |
+          # Entorno de desarrollo: las herramientas cliente de PostgreSQL 16 en el PATH (pg_dump para las copias)
+          export PATH="/c/Program Files/PostgreSQL/16/bin:$PATH"
+          pg_dump --version
           python -m pip install -q -r requirements.txt -r requirements-dev.txt
           set -o pipefail
           python -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning -rfE tests 2>&1 | tee pytest.log || {
