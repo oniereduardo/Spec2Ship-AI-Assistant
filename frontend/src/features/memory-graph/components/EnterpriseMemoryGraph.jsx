@@ -166,6 +166,10 @@ export function EnterpriseMemoryGraph({
     try { const s = localStorage.getItem('memory-graph-dock-open'); return s === null ? true : JSON.parse(s) } catch { return true }
   })
   useEffect(() => { try { localStorage.setItem('memory-graph-dock-open', JSON.stringify(dockOpen)) } catch { /* */ } }, [dockOpen])
+  const [topOpen, setTopOpen] = useState(() => {
+    try { const s = localStorage.getItem('memory-graph-top-open'); return s === null ? true : JSON.parse(s) } catch { return true }
+  })
+  useEffect(() => { try { localStorage.setItem('memory-graph-top-open', JSON.stringify(topOpen)) } catch { /* */ } }, [topOpen])
   const [syncing, setSyncing] = useState(false)
   const [ingesting, setIngesting] = useState(false)
 
@@ -1094,6 +1098,7 @@ export function EnterpriseMemoryGraph({
             } else {
               setSelectedId(null)
             }
+            setRightOpen(false)
             lastBgClickRef.current = now
           }}
           linkCanvasObjectMode={() => 'replace'}
@@ -1109,11 +1114,12 @@ export function EnterpriseMemoryGraph({
       {/* Barra superior compacta */}
       <div
         data-panel
+        aria-hidden={!topOpen}
         style={{
           position: 'absolute',
           left: 14,
           top: 14,
-          right: rightOpen ? 356 : 14,
+          right: 14,
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
@@ -1127,6 +1133,10 @@ export function EnterpriseMemoryGraph({
           boxShadow: '0 10px 30px rgba(0,0,0,0.4)',
           zIndex: 4,
           cursor: 'default',
+          transform: topOpen ? 'translateY(0)' : 'translateY(calc(-100% - 24px))',
+          opacity: topOpen ? 1 : 0,
+          pointerEvents: topOpen ? 'auto' : 'none',
+          transition: 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 210ms ease',
         }}
       >
         <div style={{ position: 'relative', minWidth: 180, flex: '1 1 190px', maxWidth: 260 }}>
@@ -1269,8 +1279,61 @@ export function EnterpriseMemoryGraph({
           >
             <Icon name="network" size={12} stroke={2} />{L('Analítica', 'Analytics')}
           </button>
+          <button
+            type="button"
+            className="hv"
+            onClick={() => setTopOpen(false)}
+            title={L('Ocultar filtros', 'Hide filters')}
+            aria-label={L('Ocultar barra de filtros', 'Hide filters bar')}
+            style={{
+              width: 28, height: 28, borderRadius: 7, display: 'grid', placeItems: 'center',
+              border: '1px solid rgba(148,163,184,0.25)',
+              background: 'transparent',
+              color: '#CBD5E1',
+              fontSize: 12,
+            }}
+          >
+            ˄
+          </button>
         </div>
       </div>
+
+      {/* Pestaña compacta superior para deslizar de vuelta la barra de filtros */}
+      <button
+        type="button"
+        data-panel
+        className="hv"
+        onClick={() => setTopOpen(true)}
+        title={L('Mostrar filtros', 'Show filters')}
+        aria-label={L('Mostrar barra de filtros', 'Show filters bar')}
+        style={{
+          position: 'absolute',
+          left: '50%',
+          top: 0,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 5,
+          padding: '5px 10px 6px',
+          borderRadius: '0 0 9px 9px',
+          background: 'rgba(13, 17, 26, 0.84)',
+          backdropFilter: 'blur(10px)',
+          WebkitBackdropFilter: 'blur(10px)',
+          border: '1px solid rgba(148, 163, 184, 0.2)',
+          borderTop: 0,
+          color: '#E2E8F0',
+          fontSize: 11,
+          boxShadow: '0 6px 18px rgba(0,0,0,0.35)',
+          zIndex: 4,
+          transform: topOpen ? 'translate(-50%, -110%)' : 'translate(-50%, 0)',
+          opacity: topOpen ? 0 : 1,
+          pointerEvents: topOpen ? 'none' : 'auto',
+          transition: 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease',
+        }}
+      >
+        <Icon name="search" size={12} stroke={2} />
+        <span>{L('Filtros', 'Filters')}</span>
+        <span style={{ fontSize: 11, color: '#94A3B8' }}>˅</span>
+      </button>
 
       {/* Controles de cámara y zoom abajo izquierda */}
       <div
@@ -1411,29 +1474,33 @@ export function EnterpriseMemoryGraph({
       )}
 
       {/* Panel flotante derecho translúcido: Analítica e Impacto */}
-      {rightOpen && (
-        <aside
-          data-panel
-          style={{
-            position: 'absolute',
-            top: 14,
-            right: 14,
-            bottom: 14,
-            width: 328,
-            display: 'flex',
-            flexDirection: 'column',
-            borderRadius: 12,
-            background: 'rgba(13, 17, 26, 0.82)',
-            backdropFilter: 'blur(14px)',
-            WebkitBackdropFilter: 'blur(14px)',
-            border: '1px solid rgba(148, 163, 184, 0.18)',
-            boxShadow: '0 14px 40px rgba(0,0,0,0.48)',
-            color: '#F8FAFC',
-            overflow: 'hidden',
-            zIndex: 5,
-            cursor: 'default',
-          }}
-        >
+      <aside
+        data-panel
+        aria-hidden={!rightOpen}
+        style={{
+          position: 'absolute',
+          top: 14,
+          right: 14,
+          bottom: 14,
+          width: 328,
+          display: 'flex',
+          flexDirection: 'column',
+          borderRadius: 12,
+          background: 'rgba(13, 17, 26, 0.82)',
+          backdropFilter: 'blur(14px)',
+          WebkitBackdropFilter: 'blur(14px)',
+          border: '1px solid rgba(148, 163, 184, 0.18)',
+          boxShadow: '0 14px 40px rgba(0,0,0,0.48)',
+          color: '#F8FAFC',
+          overflow: 'hidden',
+          zIndex: 5,
+          cursor: 'default',
+          transform: rightOpen ? 'translateX(0)' : 'translateX(calc(100% + 24px))',
+          opacity: rightOpen ? 1 : 0,
+          pointerEvents: rightOpen ? 'auto' : 'none',
+          transition: 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 210ms ease',
+        }}
+      >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', borderBottom: '1px solid rgba(148,163,184,0.14)' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               <span className="mono" style={{ fontSize: 10, letterSpacing: '.08em', textTransform: 'uppercase', color: '#38BDF8' }}>
@@ -1594,7 +1661,6 @@ export function EnterpriseMemoryGraph({
             )}
           </div>
         </aside>
-      )}
     </section>
   )
 }

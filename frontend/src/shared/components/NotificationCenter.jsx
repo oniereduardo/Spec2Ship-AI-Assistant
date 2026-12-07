@@ -104,10 +104,11 @@ export default function NotificationCenter({ go }) {
   }, [merged, filter])
 
   // Mantiene el panel montado durante el barrido de salida. El tiempo cubre la
-  // última tarjeta de la lista, así el panel no desaparece antes que sus filas.
+  // última tarjeta de la lista y la animación de minimizar el panel hacia la campana.
+  const panelExitMs = 260
   const exitMs = visible.length
-    ? NOTIF_OUT_MS + Math.min(visible.length - 1, NOTIF_STAGGER_MAX) * NOTIF_OUT_STEP + 40
-    : 120
+    ? Math.max(panelExitMs, NOTIF_OUT_MS + Math.min(visible.length - 1, NOTIF_STAGGER_MAX) * NOTIF_OUT_STEP + 40)
+    : panelExitMs
   const { mounted, state } = usePresence(open, exitMs)
 
   const markRead = async (n) => {
@@ -159,6 +160,8 @@ export default function NotificationCenter({ go }) {
         reload()
       } catch { /* ignore */ }
       setClearing(false)
+      // Tras limpiar la lista, ocultar la barra minimizándose hacia la campana.
+      setOpen(false)
     }, total)
   }
 
@@ -229,6 +232,7 @@ export default function NotificationCenter({ go }) {
             flexDirection: 'column',
             overflow: 'hidden',
             boxShadow: '0 22px 54px rgba(0,0,0,.38)',
+            transformOrigin: 'top right',
           }}
         >
           {/* Indicador superior estilo barra de notificaciones iOS/Android */}

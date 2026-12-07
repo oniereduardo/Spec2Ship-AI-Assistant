@@ -379,6 +379,27 @@ body button { font: inherit; color: inherit; cursor: pointer; background: none; 
   pointer-events: none;
 }
 
+/* Variante: misma animación que la ventana de notificaciones (minimiza/expande hacia la esquina superior derecha). */
+.panel-overlay.panel-overlay--notif {
+  transform-origin: top right;
+  transform: translateY(-10px) scale(0.4);
+  opacity: 0;
+  filter: blur(1px);
+  transition: opacity 200ms var(--ease-out), transform 240ms var(--ease-spring), filter 200ms ease;
+}
+.panel-overlay.panel-overlay--notif[data-state="open"] {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+  filter: blur(0);
+}
+.panel-overlay.panel-overlay--notif[data-state="exiting"] {
+  transform: translateY(-10px) scale(0.4);
+  opacity: 0;
+  filter: blur(1px);
+  transition: opacity 180ms ease-in, transform 200ms ease-in, filter 160ms ease;
+  pointer-events: none;
+}
+
 /* Panel pegado al borde derecho a toda altura (chat, detalle de tarea, vista previa). */
 .panel-overlay--flush {
   position: absolute;
@@ -541,12 +562,23 @@ html.light .liquid-glass.panel-overlay--flush {
   animation-timing-function: cubic-bezier(.22,.61,.36,1);
   animation-delay: calc(var(--notif-i, 0) * 40ms);
 }
-/* El panel permanece visible mientras las tarjetas terminan de salir; luego
-   usePresence lo desmonta. */
-.menu-pop.notif-panel[data-state="exiting"] {
+/* Panel de notificaciones: se minimiza/expande hacia el botón de la campana. */
+.menu-pop.notif-panel {
+  transform-origin: top right;
+  opacity: 0;
+  transform: translateY(-10px) scale(0.4);
+  transition: opacity 200ms var(--ease-out), transform 240ms var(--ease-spring), filter 200ms ease;
+}
+.menu-pop.notif-panel[data-state="open"] {
   opacity: 1;
   transform: translateY(0) scale(1);
-  transition: none;
+  filter: blur(0);
+}
+.menu-pop.notif-panel[data-state="exiting"] {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.4);
+  filter: blur(1px);
+  transition: opacity 180ms ease-in, transform 200ms ease-in, filter 160ms ease;
   pointer-events: none;
 }
 
