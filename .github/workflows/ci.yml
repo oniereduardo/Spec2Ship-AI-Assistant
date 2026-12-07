@@ -135,15 +135,25 @@ jobs:
           ORCH_NO_START: "1"
           ORCH_INSTALLER_URL: ${{ github.workspace }}\scripts\install-windows.ps1
         run: |
-          if ($PSVersionTable.PSEdition -ne 'Desktop') { throw "Se esperaba Windows PowerShell 5.1 y es $($PSVersionTable.PSVersion)" }
-          git branch -f ci-install HEAD
-          # Equivale a irm …/install.ps1 | iex: el arranque descarga (aquí copia) el instalador y lo ejecuta como archivo
-          iex ([IO.File]::ReadAllText("$PWD\install.ps1"))
-          if (-not (Test-Path "$env:ORCH_ROOT\config.json")) {
-            Get-ChildItem "$env:ORCH_ROOT\logs" -Filter 'install-*.log' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 60 }
-            throw 'La instalación con iex no terminó (falta config.json)'
+          # Los fallos se publican como anotación ::error:: con el final de los registros (visibles sin iniciar sesión)
+          function Fail([string]$msg) {
+            $tail = Get-ChildItem "$env:ORCH_ROOT\logs" -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime |
+              ForEach-Object { "== $($_.Name): " + ((Get-Content $_.FullName -Tail 30 -ErrorAction SilentlyContinue) -join ' | ') }
+            $detail = ("$msg " + ($tail -join ' || ')) -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+            Write-Host "::error title=install-windows PS 5.1::$detail"
+            exit 1
           }
-          & "$env:ORCH_ROOT\start.ps1"
-          Invoke-RestMethod "http://127.0.0.1:8123/api/health"
-          & "$env:ORCH_ROOT\bin\orch.cmd" version
-          & "$env:ORCH_ROOT\stop.ps1"
+          try {
+            if ($PSVersionTable.PSEdition -ne 'Desktop') { Fail "Se esperaba Windows PowerShell 5.1 y es $($PSVersionTable.PSVersion)" }
+            git branch -f ci-install HEAD
+            # Equivale a irm …/install.ps1 | iex: el arranque descarga (aquí copia) el instalador y lo ejecuta como archivo
+            iex ([IO.File]::ReadAllText("$PWD\install.ps1"))
+            if (-not (Test-Path "$env:ORCH_ROOT\config.json")) { Fail 'La instalación con iex no terminó (falta config.json).' }
+            & "$env:ORCH_ROOT\start.ps1"
+            $health = Invoke-RestMethod "http://127.0.0.1:8123/api/health"
+            Write-Host "health: $($health.status) · db_engine=$($health.db_engine)"
+            & "$env:ORCH_ROOT\bin\orch.cmd" version
+            & "$env:ORCH_ROOT\stop.ps1"
+          } catch {
+            Fail ($_.Exception.Message + ' @ ' + $_.InvocationInfo.PositionMessage)
+          }
