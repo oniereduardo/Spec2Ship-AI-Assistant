@@ -5,7 +5,7 @@ import { useData, useToast } from '@/core/live'
 import { usePresence } from '@/shared/utils/motion'
 import { STATUS, UCST, tint } from '@/shared/utils/util'
 import { ucStatusLabel, useT } from '@/core/i18n'
-import Icon from '@/shared/components/Icons'
+import Icon, { Spinner } from '@/shared/components/Icons'
 import OverlayPortal from '@/shared/components/OverlayPortal'
 import { Btn } from '@/shared/components/Form'
 import { ErrorLine, ProjectIcon, StackBadges } from '@/shared/components/Shared'
@@ -14,6 +14,7 @@ import { useConfirm } from '@/shared/components/Confirm'
 import { EdgeForm, NodeForm } from '@/features/memory-graph/components/GraphForms'
 import { ContextPreviewModal } from '@/features/memory-graph/components/ContextPreviewModal'
 import { EnterpriseMemoryGraph } from '@/features/memory-graph/components/EnterpriseMemoryGraph'
+import { executeContextRecalculation } from '@/features/memory-graph/utils/contextRecalc'
 import {
   ECOSYSTEM_EDGES,
   EDGE_COLORS,
@@ -113,6 +114,12 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   const [form, setForm] = useState(null)
   const [showCtx, setShowCtx] = useState(false)
   const [ctxProj, setCtxProj] = useState(null)
+  const [recalculatingCtx, setRecalculatingCtx] = useState(false)
+  const [ctxParams, setCtxParams] = useState({ role: 'architect', maxDepth: 2 })
+  const [ctxCache, setCtxCache] = useState(null)
+  const mountedRef = useRef(true)
+  const recalcSeqRef = useRef(0)
+  useEffect(() => () => { mountedRef.current = false }, [])
   const [mode, setMode] = useState(() => {
     try { return localStorage.getItem('memory-graph-mode') || 'neural' } catch { return 'neural' }
   })
@@ -125,6 +132,38 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
   }, [])
   const confirmDel = useConfirm()
   const toast = useToast()
+
+  const recalculateContext = useCallback(async ({ projectId, role, maxDepth }) => {
+    if (!projectId) return
+    const seq = ++recalcSeqRef.current
+    setShowCtx(false)
+    setCtxProj(projectId)
+    setCtxParams({ role, maxDepth })
+    setRecalculatingCtx(true)
+    try {
+      const res = await executeContextRecalculation({
+        fetcher: (path) => api.get(path),
+        params: { projectId, role, maxDepth, maxNodes: 24 },
+      })
+      if (!mountedRef.current || recalcSeqRef.current !== seq) return
+      setCtxCache({ projectId, role, maxDepth, data: res })
+      toast(
+        L('Contexto IA recalculado', 'AI Context refreshed'),
+        `${res.items?.length ?? 0} ${L('nodos', 'nodes')} · ~${res.estimated_tokens ?? 0} tokens`,
+      )
+    } catch (e) {
+      if (!mountedRef.current || recalcSeqRef.current !== seq) return
+      toast(
+        L('No se pudo recalcular el contexto', 'Could not refresh context'),
+        e.message,
+        true,
+      )
+    } finally {
+      if (mountedRef.current && recalcSeqRef.current === seq) {
+        setRecalculatingCtx(false)
+      }
+    }
+  }, [L, toast])
 
   const removeSel = async (what) => {
     const isEdge = what.startsWith('e:')
@@ -142,7 +181,7 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
     } catch (e) { toast(L('No se pudo eliminar', 'Could not delete'), e.message, true) }
   }
 
-  const { data, error, reload } = useData('/api/graph', ['graph'])
+  const { data, error, reload } = useData('/api/graph', ['graph.synced', 'graph.updated', 'graph.node', 'graph.edge'])
   const { data: tasks } = useData('/api/tasks?limit=2000', ['task'])
   const [view, setView] = useState({ z: 0.6, px: 40, py: 10 })
   const [hover, setHover] = useState(null)
@@ -320,14 +359,26 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
           projects={projects}
           initialSelected={arg}
           onSwitchMode={toggleMode}
-          onOpenContext={(pid) => { setCtxProj(pid || project); setShowCtx(true) }}
+          onOpenContext={(pid) => { if (recalculatingCtx) return; setCtxProj(pid || project); setShowCtx(true) }}
+          recalculatingContext={recalculatingCtx}
           onEditNode={(n) => setForm({ kind: 'node', node: nodeById[n.id] || n })}
           onConnectNode={(nid) => setForm({ kind: 'edge', source: nid })}
           onGoTask={(id) => go('tasks', String(id))}
         />
         {form?.kind === 'node' && <NodeForm node={form.node} projects={projects} defaultProject={project !== 'all' ? project : undefined} onClose={() => setForm(null)} onSaved={(n) => setSel(n.id)} />}
         {form?.kind === 'edge' && <EdgeForm source={form.source} edge={form.edge} nodes={nodes} pOf={pOf} onClose={() => setForm(null)} onSaved={(e) => setSel(`e:${e.id}`)} />}
-        {showCtx && <ContextPreviewModal projects={projects} initialProject={ctxProj || project} onClose={() => setShowCtx(false)} onSelectNode={(nid) => setSel(nid)} />}
+        {showCtx && (
+          <ContextPreviewModal
+            projects={projects}
+            initialProject={ctxProj || project}
+            initialRole={ctxParams.role}
+            initialMaxDepth={ctxParams.maxDepth}
+            cachedContext={ctxCache}
+            onClose={() => setShowCtx(false)}
+            onSelectNode={(nid) => setSel(nid)}
+            onRecalculate={recalculateContext}
+          />
+        )}
       </>
     )
   }
@@ -457,9 +508,20 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
           <Btn type="button" onClick={ingest} loading={ingesting} style={{ padding: '6px 10px', background: 'var(--elev)', fontSize: 12 }}>
             <Icon name="plug" size={13} stroke={2} />{L('Ingestar contratos', 'Ingest contracts')}
           </Btn>
-          <button className="hv" onClick={() => setShowCtx(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid rgba(124,124,240,.45)', background: 'rgba(124,124,240,.08)', color: 'var(--acc)', fontSize: 12, fontWeight: 500 }}>
-            <Icon name="spark" size={13} stroke={2} />{L('Contexto IA (ContextBuilder)', 'AI Context (ContextBuilder)')}
-          </button>
+          {recalculatingCtx ? (
+            <span
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid rgba(56,189,248,.45)', background: 'rgba(56,189,248,.12)', color: '#38BDF8', fontSize: 12, fontWeight: 500 }}
+            >
+              <Spinner size={12} />{L('Recalculando…', 'Recalculating…')}
+            </span>
+          ) : (
+            <button className="hv" onClick={() => setShowCtx(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid rgba(124,124,240,.45)', background: 'rgba(124,124,240,.08)', color: 'var(--acc)', fontSize: 12, fontWeight: 500 }}>
+              <Icon name="spark" size={13} stroke={2} />{L('Contexto IA (ContextBuilder)', 'AI Context (ContextBuilder)')}
+            </button>
+          )}
           <button className="hv" onClick={() => setForm({ kind: 'node' })} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '6px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}>
             <Icon name="plus" size={13} stroke={2} />{L('Nuevo nodo', 'New node')}
           </button>
@@ -526,7 +588,18 @@ export default function Network({ project, projects, byId, arg, go, setCrumb }) 
         }} syncing={syncing} />}
       {form?.kind === 'node' && <NodeForm node={form.node} projects={projects} defaultProject={project !== 'all' ? project : undefined} onClose={() => setForm(null)} onSaved={(n) => setSel(n.id)} />}
       {form?.kind === 'edge' && <EdgeForm source={form.source} edge={form.edge} nodes={nodes} pOf={pOf} onClose={() => setForm(null)} onSaved={(e) => setSel(`e:${e.id}`)} />}
-      {showCtx && <ContextPreviewModal projects={projects} initialProject={sel?.startsWith('project:') ? sel.slice(8) : project} onClose={() => setShowCtx(false)} onSelectNode={(nid) => setSel(nid)} />}
+      {showCtx && (
+        <ContextPreviewModal
+          projects={projects}
+          initialProject={sel?.startsWith('project:') ? sel.slice(8) : project}
+          initialRole={ctxParams.role}
+          initialMaxDepth={ctxParams.maxDepth}
+          cachedContext={ctxCache}
+          onClose={() => setShowCtx(false)}
+          onSelectNode={(nid) => setSel(nid)}
+          onRecalculate={recalculateContext}
+        />
+      )}
     </section>
   )
 }

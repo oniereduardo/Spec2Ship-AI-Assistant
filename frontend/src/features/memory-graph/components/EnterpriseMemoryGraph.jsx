@@ -3,7 +3,7 @@ import { api, baseUrl } from '@/core/api'
 import { useData, useLive, useToast } from '@/core/live'
 import { useSettings } from '@/core/settings'
 import { useT } from '@/core/i18n'
-import Icon from '@/shared/components/Icons'
+import Icon, { Spinner } from '@/shared/components/Icons'
 import { Btn } from '@/shared/components/Form'
 import { ProjectIcon } from '@/shared/components/Shared'
 import {
@@ -132,6 +132,7 @@ export function EnterpriseMemoryGraph({
   initialSelected,
   onSwitchMode,
   onOpenContext,
+  recalculatingContext = false,
   onEditNode,
   onConnectNode,
 }) {
@@ -1220,10 +1221,34 @@ export function EnterpriseMemoryGraph({
           <Btn type="button" onClick={doSync} loading={syncing} style={{ padding: '4px 8px', fontSize: 11.5, background: 'rgba(124,124,240,0.14)', border: '1px solid rgba(124,124,240,0.35)', color: '#E0E7FF' }}>
             <Icon name="refresh" size={12} stroke={2} />{L('Sync', 'Sync')}
           </Btn>
-          <button type="button" className="hv" onClick={() => onOpenContext?.(selectedNode?.project_id || project)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 8px', borderRadius: 7, border: '1px solid rgba(124,124,240,0.45)', background: 'rgba(124,124,240,0.14)', color: '#C7D2FE', fontSize: 11.5 }}>
-            <Icon name="spark" size={12} stroke={2} />{L('Contexto IA', 'AI Context')}
-          </button>
+          {recalculatingContext ? (
+            <span
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '4px 9px',
+                borderRadius: 7,
+                border: '1px solid rgba(56,189,248,0.45)',
+                background: 'rgba(56,189,248,0.14)',
+                color: '#E0F2FE',
+                fontSize: 11.5,
+                fontWeight: 500,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Spinner size={12} />
+              {L('Recalculando…', 'Recalculating…')}
+            </span>
+          ) : (
+            <button type="button" className="hv" onClick={() => onOpenContext?.(selectedNode?.project_id || project)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 8px', borderRadius: 7, border: '1px solid rgba(124,124,240,0.45)', background: 'rgba(124,124,240,0.14)', color: '#C7D2FE', fontSize: 11.5 }}>
+              <Icon name="spark" size={12} stroke={2} />{L('Contexto IA', 'AI Context')}
+            </button>
+          )}
           {onSwitchMode && (
             <button type="button" className="hv" onClick={onSwitchMode} title={L('Cambiar a vista radial', 'Switch to radial view')}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 7, border: '1px solid rgba(148,163,184,0.2)', color: '#94A3B8', fontSize: 11.5 }}>
@@ -1524,9 +1549,10 @@ export function EnterpriseMemoryGraph({
                 )}
 
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button type="button" className="hv" onClick={() => onOpenContext?.(selectedNode.project_id)}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 7, border: '1px solid rgba(124,124,240,0.45)', background: 'rgba(124,124,240,0.14)', color: '#C7D2FE', fontSize: 11.5 }}>
-                    <Icon name="spark" size={12} />{L('Contexto IA', 'AI Context')}
+                  <button type="button" className="hv" disabled={recalculatingContext} onClick={() => onOpenContext?.(selectedNode.project_id)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 7, border: '1px solid rgba(124,124,240,0.45)', background: 'rgba(124,124,240,0.14)', color: '#C7D2FE', fontSize: 11.5, opacity: recalculatingContext ? 0.7 : 1 }}>
+                    {recalculatingContext ? <Spinner size={12} /> : <Icon name="spark" size={12} />}
+                    {recalculatingContext ? L('Recalculando…', 'Recalculating…') : L('Contexto IA', 'AI Context')}
                   </button>
                   {onConnectNode && (
                     <button type="button" className="hv" onClick={() => onConnectNode(selectedNode.id)}

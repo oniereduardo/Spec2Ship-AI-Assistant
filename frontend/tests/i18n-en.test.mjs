@@ -517,6 +517,8 @@ before(async () => {
     mcpForm: await load('/src/features/integrations/components/McpForm.jsx'),
     moduleTemplates: await load('/src/features/rules-skills/components/ModuleTemplates.jsx'),
     graphForms: await load('/src/features/memory-graph/components/GraphForms.jsx'),
+    enterpriseGraph: await load('/src/features/memory-graph/components/EnterpriseMemoryGraph.jsx'),
+    contextPreviewModal: await load('/src/features/memory-graph/components/ContextPreviewModal.jsx'),
     chat: await load('/src/features/task-chat/components/Chat.jsx'),
     markdown: await load('/src/shared/components/Markdown.jsx'),
     shared: await load('/src/shared/components/Shared.jsx'),
@@ -552,6 +554,8 @@ describe('English UI coverage across all views and components', () => {
     })],
     ['Mcps (empty)', () => React.createElement(mods.mcps.default, { projects: PROJECTS, arg: '', setCrumb: noop }), buildMockData({ '/api/mcps': { servers: [] } })],
     ['Network (graph + inspector)', () => React.createElement(mods.network.default, { project: 'all', projects: PROJECTS, byId: BY_ID, arg: 'uc:demo:login', go: noop, setCrumb: noop })],
+    ['EnterpriseMemoryGraph (recalculating context)', () => React.createElement(mods.enterpriseGraph.EnterpriseMemoryGraph, { project: 'all', projects: PROJECTS, recalculatingContext: true, onOpenContext: noop, onSwitchMode: noop })],
+    ['ContextPreviewModal', () => React.createElement(mods.contextPreviewModal.ContextPreviewModal, { projects: PROJECTS, initialProject: 'demo', onClose: noop, onSelectNode: noop, onRecalculate: noop })],
     ['Actions', () => React.createElement(mods.actions.default, { projects: PROJECTS, project: 'demo', go: noop, setCrumb: noop })],
     ...['general', 'agents', 'configure-agents', 'integrations', 'report', 'system', 'trash', 'backup'].map((tab) => [
       `Settings (${tab})`,
