@@ -24,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Any, TypeGuard
 
 from app.core.config import PROJECTS_DIR
 from app.core import secrets
@@ -101,7 +102,7 @@ def _json(body: bytes):
         return None
 
 
-def is_spec(data) -> bool:
+def is_spec(data: Any) -> TypeGuard[dict[str, Any]]:
     return isinstance(data, dict) and bool(data.get("openapi") or data.get("swagger")) and isinstance(data.get("paths"), dict)
 
 

@@ -328,14 +328,14 @@ def create_manager(body: ApiManagerIn) -> dict[str, Any]:
         "name": body.name or f"API Manager · {proj['name']}",
         "description": body.description or "",
         "project_id": proj["id"],
-        "enabled": True if body.enabled is None else bool(body.enabled),
+        "enabled": True if body.enabled is None else body.enabled,
         "platform": body.platform or "swagger_url",
         "graph_role": body.graph_role or "consumer",
         "base_url": (body.base_url or "").strip(),
         "spec_url": (body.spec_url or "").strip(),
         "spec_file": (body.spec_file or "").strip(),
-        "verify_tls": True if body.verify_tls is None else bool(body.verify_tls),
-        "auto_sync_graph": True if body.auto_sync_graph is None else bool(body.auto_sync_graph),
+        "verify_tls": True if body.verify_tls is None else body.verify_tls,
+        "auto_sync_graph": True if body.auto_sync_graph is None else body.auto_sync_graph,
         "auto_plan_new_endpoints": bool(body.auto_plan_new_endpoints),
         "security": SecurityConfig().model_dump(),
         "wso2": Wso2Config().model_dump(),
@@ -561,7 +561,7 @@ def _fetch_spec(mgr: dict[str, Any], root: Path, *, allow_dcr: bool = False) -> 
     if status != 200:
         raise oas.OpenApiError(f"El servidor respondió {status} al descargar el contrato OpenAPI/Swagger")
     data = oas._load_text(body.decode("utf-8", "replace"))
-    if not oas.is_spec(data):
+    if not isinstance(data, dict) or not oas.is_spec(data):
         raise oas.OpenApiError("La respuesta no es un contrato OpenAPI/Swagger válido")
     return data, log
 
@@ -881,8 +881,8 @@ def probe_endpoint(mid: str, body: ProbeEndpointIn) -> dict[str, Any]:
     base = _resolve_base_url(mgr) or str(st.get("resolved_base_url") or "").rstrip("/")
 
     raw_path = body.path.strip()
-    for pk, pv in (body.path_params or {}).items():
-        raw_path = raw_path.replace("{" + pk + "}", urllib.parse.quote(str(pv), safe=""))
+    for pk, pv in body.path_params.items():
+        raw_path = raw_path.replace("{" + pk + "}", urllib.parse.quote(pv, safe=""))
     if raw_path.startswith(("http://", "https://")):
         target_url = raw_path
     else:
@@ -896,18 +896,18 @@ def probe_endpoint(mid: str, body: ProbeEndpointIn) -> dict[str, Any]:
     except oas.OpenApiError as exc:
         raise HTTPException(502, str(exc)) from exc
 
-    merged_query = {**auth_query, **(body.query_params or {})}
+    merged_query = {**auth_query, **body.query_params}
     if merged_query:
         parsed = urllib.parse.urlparse(target_url)
         q_cur = dict(urllib.parse.parse_qsl(parsed.query))
-        q_cur.update({str(k): str(v) for k, v in merged_query.items()})
+        q_cur.update(merged_query)
         target_url = urllib.parse.urlunparse(parsed._replace(query=urllib.parse.urlencode(q_cur)))
 
     req_headers = {
         "Accept": "application/json",
         "User-Agent": "Spec2Ship-AI-Assistant",
         **auth_headers,
-        **{str(k): str(v) for k, v in (body.headers or {}).items()},
+        **body.headers,
     }
     payload_bytes: bytes | None = None
     if body.body is not None and body.method not in ("GET", "HEAD"):
@@ -934,7 +934,7 @@ def probe_endpoint(mid: str, body: ProbeEndpointIn) -> dict[str, Any]:
             }
             raw_resp = resp.read(24576)
     except urllib.error.HTTPError as exc:
-        status_code = int(exc.code)
+        status_code = exc.code
         resp_headers = {
             k: ("••••" if _SENSITIVE_HEADER_RE.search(k) else v)
             for k, v in (exc.headers.items() if exc.headers else [])
