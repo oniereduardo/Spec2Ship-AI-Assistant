@@ -4,7 +4,7 @@ Spec2Ship guarda sus datos en PostgreSQL 16 si lo encuentra al arrancar y, si no
 
 ## 1. Requisitos
 
-- Windows 10 22H2 o Windows 11, con **Python 3.11+**, **Node.js 20+** y **Git** (los instala `install.ps1`).
+- Windows 10 22H2 o Windows 11, con **Python 3.11+**, **Node.js 20+** y **Git** (los instala `install.ps1`; para hacerlo a mano, consulta [windows-install.md](windows-install.md)).
 - **PostgreSQL 16** con una de estas dos opciones:
   - **Nativo:** instalador de EDB o `winget install PostgreSQL.PostgreSQL.16`. No hace falta añadirlo al PATH: `start.ps1` lo busca en `C:\Program Files\PostgreSQL\<versión>\bin`.
   - **WSL2 (Ubuntu 22.04/24.04):** `sudo apt install postgresql-16` y el puerto `5432` accesible desde Windows en `127.0.0.1`. Con WSL2 en modo NAT, `localhost` se reenvía solo. Necesitarás también las herramientas cliente en Windows (`psql`, `pg_isready`, `pg_dump`): instálalas con el instalador de EDB marcando solo «Command Line Tools».

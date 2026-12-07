@@ -800,7 +800,9 @@ class TestWindowsInstallBootstrap:
             env=_pwsh_env(tmp_path, {"ORCH_INSTALLER_URL": str(bad), "ORCH_STATE_DIR": str(tmp_path / "st")}),
             capture_output=True, text=True, timeout=30,
         )
-        assert "Could not download the installer" in res.stdout
+        assert "No se pudo descargar el instalador" in res.stdout
+        assert "issues/new?template=error-instalacion.yml" in res.stdout
+        assert "docs/windows-install.md#instalaci%C3%B3n-manual" in res.stdout
         assert "SIGUE_ABIERTA 1" in res.stdout
         assert not (tmp_path / "st" / "installer" / "install-windows.ps1").exists()
 
@@ -933,3 +935,40 @@ class TestTerminalBanner:
         # Nunca antes del preflight ni en -DetectDatabaseOnly (su salida la leen scripts y el CI)
         assert start_ps1.index("Show-S2SBanner }") > start_ps1.index("if ($DetectDatabaseOnly)")
         assert start_sh.index("then\n  s2s_banner") > start_sh.index('if [[ "$PREFLIGHT_ONLY" == "1" ]]')
+
+
+class TestWindowsInstallHelp:
+    def test_failure_help_links_prefilled_issue_without_user_path_and_manual_guide(self, tmp_path):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        from urllib.parse import parse_qs, urlsplit
+        profile = tmp_path / "Users" / "maría"
+        cmd = (
+            f". '{INSTALL_PS1}'; "
+            f"Show-InstallHelp 'Falló: npm ci. Salida completa en {profile}\\.ai-orchestrator\\logs\\ultimo-paso-fallido.log'"
+        )
+        res = subprocess.run([pwsh, "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=30,
+                             encoding="utf-8", env=_pwsh_env(tmp_path, {"USERPROFILE": str(profile)}))
+        assert res.returncode == 0, res.stderr
+        lines = [line.strip() for line in res.stdout.splitlines()]
+        issue = next(line for line in lines if line.startswith("https://github.com/oniereduardo/Spec2Ship-AI-Assistant/issues/new?"))
+        q = {k: v[0] for k, v in parse_qs(urlsplit(issue).query).items()}
+        assert q["template"] == "error-instalacion.yml"
+        assert q["title"].startswith("[Instalación Windows] Falló: npm ci.")
+        assert "%USERPROFILE%\\.ai-orchestrator\\logs" in q["error"] and "maría" not in issue
+        assert q["powershell"] and q["so"].startswith("Windows ")
+        assert "https://github.com/oniereduardo/Spec2Ship-AI-Assistant/blob/main/docs/windows-install.md#instalaci%C3%B3n-manual" in lines
+        # Los campos que rellena la URL existen en el formulario de incidencias
+        form = (APP_ROOT / ".github" / "ISSUE_TEMPLATE" / "error-instalacion.yml").read_text(encoding="utf-8")
+        for field in ("so", "powershell", "error"):
+            assert f"id: {field}" in form
+
+    def test_failure_path_calls_the_help(self):
+        text = INSTALL_PS1.read_text(encoding="utf-8-sig")
+        catch = text[text.index("    Install-Orch\n    $global:LASTEXITCODE = 0"):]
+        assert "Show-InstallHelp $_.Exception.Message" in catch.split("} finally {")[0]
+
+    def test_manual_guide_anchor_exists(self):
+        guide = (APP_ROOT / "docs" / "windows-install.md").read_text(encoding="utf-8")
+        assert "\n## Instalación manual\n" in guide and "\n## Instalación automática\n" in guide

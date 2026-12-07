@@ -29,6 +29,8 @@ curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant
 irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
 ```
 
+Si algo falla, el instalador muestra un enlace para informar del error y otro a la [instalación manual paso a paso](windows-install.md#instalación-manual), que también puedes elegir desde el principio.
+
 ### Qué instala y dónde
 
 | Carpeta | Contenido |

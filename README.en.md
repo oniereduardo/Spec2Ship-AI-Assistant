@@ -34,18 +34,30 @@ See [docs/ENTERPRISE.md](docs/ENTERPRISE.md) for full details on implemented Ent
 ## Quick Installation (Community Edition — Local)
 
 ### Prerequisites
-- **macOS** or **Linux** (Windows / WSL2 support via `install.ps1` / `start.ps1` is experimental — see [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md)).
+- **macOS** or **Linux**. **Windows 10 22H2 / 11** is in testing: automatic or manual install, your choice (see below and [docs/windows-install.md](docs/windows-install.md), in Spanish). PostgreSQL 16 on Windows or WSL2: [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md).
 - **Git**, **Python 3.11+** (with `venv`), **Node.js 18+** (`npm`), and **PostgreSQL 16** on `localhost:5432` (optional SQLite fallback via `ORCH_USE_SQLITE=1`).
 
-### One-line installer (macOS & Linux)
+### One-line installer
+
+**macOS & Linux** (Terminal):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
 ```
 
+**Windows** (PowerShell 5.1+; no need to run it as administrator):
+
+```powershell
+irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+```
+
+It checks Python, Node.js, Git, PostgreSQL and WSL 2 and offers to install whatever is missing with `winget`. If something fails, it shows a link to [report the error](https://github.com/oniereduardo/Spec2Ship-AI-Assistant/issues/new?template=error-instalacion.yml) with the message already filled in, and another to the manual install. Prefer to install by hand on Windows? Follow the [step-by-step manual install](docs/windows-install.md#instalación-manual).
+
 Options: `ORCH_ROOT=<folder>`, `ORCH_REPO=<git-url>`, `ORCH_PORT=<port>` (default `8000`), `--branch <branch>`, `--no-start`, `--no-path`.
 
-### Manual setup with PostgreSQL 16 & Alembic
+### Manual setup with PostgreSQL 16 & Alembic (macOS & Linux)
+
+> On Windows, follow the [manual install for Windows](docs/windows-install.md#instalación-manual).
 
 ```bash
 git clone https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git

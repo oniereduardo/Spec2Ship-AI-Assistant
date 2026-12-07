@@ -37,15 +37,25 @@ Spec2Ship separa estrictamente el núcleo individual (**Community**) de la front
 
 ### Prerrequisitos verificados
 - **Sistema operativo:** **macOS** o **Linux** (soporte principal).
-  - **Windows / WSL2:** en pruebas mediante `install.ps1`, `start.ps1` y PostgreSQL 16 nativo o en WSL2; consulta [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md).
+  - **Windows 10 22H2 / 11 (en pruebas):** instalación automática o manual, a elegir (ver abajo y [docs/windows-install.md](docs/windows-install.md)). PostgreSQL 16 nativo o en WSL2: [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md).
 - **Git**, **Python 3.11 o superior** (con módulo `venv`) y **Node.js 18 o superior** (`npm`).
 - **PostgreSQL 16** en ejecución en `localhost:5432` (recomendado; si no está disponible o si defines `ORCH_USE_SQLITE=1`, el backend usa SQLite local en `$ORCH_ROOT/projects/orchestrator.db`).
 
-### Opción A — Instalador automático (macOS y Linux)
+### Opción A — Instalador automático
+
+**macOS y Linux** (Terminal):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
 ```
+
+**Windows** (PowerShell 5.1 o superior; no hace falta abrirlo como administrador):
+
+```powershell
+irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+```
+
+Comprueba Python, Node.js, Git, PostgreSQL y WSL 2 y te ofrece instalar con `winget` lo que falte. Si algo falla, muestra un enlace para [informar del error](https://github.com/oniereduardo/Spec2Ship-AI-Assistant/issues/new?template=error-instalacion.yml) con el mensaje ya rellenado y otro a la instalación manual. ¿Prefieres instalarlo a mano en Windows? Sigue la [instalación manual paso a paso](docs/windows-install.md#instalación-manual).
 
 El instalador separa el código (`$ORCH_ROOT/app`, por defecto `~/.ai-orchestrator/app`) de tus datos (`$ORCH_ROOT`: configuración, reglas, habilidades, artefactos y respaldos), compila el panel web, añade `$ORCH_ROOT/bin` al `PATH`, arranca el backend en `http://127.0.0.1:8000` y abre el asistente de primer uso.
 
@@ -53,7 +63,9 @@ Opciones admitidas por `install.sh`:
 - Variables de entorno: `ORCH_ROOT=<carpeta>`, `ORCH_REPO=<url-git>`, `ORCH_PORT=<puerto>` (por defecto `8000`).
 - Argumentos CLI: `--branch <rama>` (por defecto `main`), `--no-start`, `--no-path`.
 
-### Opción B — Clonado manual, PostgreSQL 16 y migraciones Alembic
+### Opción B — Clonado manual, PostgreSQL 16 y migraciones Alembic (macOS y Linux)
+
+> En Windows, sigue la [instalación manual para Windows](docs/windows-install.md#instalación-manual).
 
 ```bash
 # 1. Clonar el repositorio
@@ -123,6 +135,7 @@ Spec2Ship-AI-Assistant/
 ├── docs/
 │   ├── ENTERPRISE.md               # Arquitectura empresarial, seguridad, roles y licenciamiento
 │   ├── getting-started.{es,en}.md  # Guías de inicio paso a paso
+│   ├── windows-install.md          # Instalación en Windows: automática o manual
 │   └── windows-postgresql-wsl2.md  # Guía PostgreSQL 16 en Windows / WSL2
 ├── defaults/                       # Reglas, skills iniciales, plantillas y registro MCP base
 ├── backend/

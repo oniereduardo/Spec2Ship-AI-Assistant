@@ -37,7 +37,7 @@
   $partial = "$target.download"
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
-  Write-Host "Spec2Ship: downloading the installer from $source"
+  Write-Host "Spec2Ship: descargando el instalador desde $source"
   try {
     if (Test-Path -LiteralPath $source) {
       Copy-Item -LiteralPath $source -Destination $partial -Force
@@ -47,12 +47,15 @@
     }
     # Basic integrity check before replacing the previous copy
     $text = [IO.File]::ReadAllText($partial)
-    if ($text.Length -lt 2000 -or $text -notmatch 'Spec2Ship') { throw "the file downloaded from $source is not the Spec2Ship installer" }
+    if ($text.Length -lt 2000 -or $text -notmatch 'Spec2Ship') { throw "el archivo descargado de $source no es el instalador de Spec2Ship" }
     Move-Item -LiteralPath $partial -Destination $target -Force
   } catch {
     Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
-    Write-Host "x Could not download the installer: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host '  Check your internet connection (or VPN/proxy) and run the command again.' -ForegroundColor Yellow
+    # Solo ASCII en este archivo: sin tildes y con la URL de la guia ya codificada
+    Write-Host "x No se pudo descargar el instalador: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host '  Comprueba la conexion a internet (o la VPN/proxy) y vuelve a ejecutar el comando.' -ForegroundColor Yellow
+    Write-Host '  Informar del error: https://github.com/oniereduardo/Spec2Ship-AI-Assistant/issues/new?template=error-instalacion.yml'
+    Write-Host '  Instalacion manual: https://github.com/oniereduardo/Spec2Ship-AI-Assistant/blob/main/docs/windows-install.md#instalaci%C3%B3n-manual'
     $global:LASTEXITCODE = 1
     return
   }

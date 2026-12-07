@@ -341,6 +341,39 @@ function Save-InstallState($State, [string]$Path = $script:StateFile, [switch]$F
   return $normalized
 }
 
+# Ayuda si la instalación falla: incidencia ya rellenada y guía de instalación manual
+$script:RepoWeb      = 'https://github.com/oniereduardo/Spec2Ship-AI-Assistant'
+# Ancla codificada (%C3%B3 = ó): algunas terminales cortan los enlaces en caracteres no ASCII
+$script:ManualDocUrl = "$script:RepoWeb/blob/main/docs/windows-install.md#instalaci%C3%B3n-manual"
+
+function Get-InstallIssueUrl([string]$ErrorText) {
+  # La ruta del perfil (con el nombre de usuario) no se publica en la incidencia
+  $clean = [string]$ErrorText
+  foreach ($p in @($env:USERPROFILE, $HOME) | Where-Object { $_ }) { $clean = $clean.Replace($p, '%USERPROFILE%') }
+  $clean = $clean.Trim()
+  if ($clean.Length -gt 600) { $clean = $clean.Substring(0, 600) + '…' }
+  $short = ($clean -split "`n")[0]
+  if ($short.Length -gt 80) { $short = $short.Substring(0, 80) + '…' }
+  $query = [ordered]@{
+    template   = 'error-instalacion.yml'
+    title      = "[Instalación Windows] $short"
+    so         = "Windows $([Environment]::OSVersion.Version)"
+    powershell = "$($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
+    error      = $clean
+  }
+  $pairs = foreach ($k in $query.Keys) { "$k=" + [Uri]::EscapeDataString([string]$query[$k]) }
+  return "$script:RepoWeb/issues/new?" + ($pairs -join '&')
+}
+
+function Show-InstallHelp([string]$ErrorText) {
+  Write-Host ''
+  Write-Host '  ¿Necesitas ayuda?' -ForegroundColor Cyan
+  Write-Host '  · Informa del error (el formulario ya lleva el mensaje; adjunta la carpeta logs):'
+  Write-Host "    $(Get-InstallIssueUrl $ErrorText)"
+  Write-Host '  · O instálalo a mano, paso a paso:'
+  Write-Host "    $script:ManualDocUrl"
+}
+
 function Invoke-Step([string]$What, [scriptblock]$Block) {
   if ($WhatIf) {
     Write-Host "  [WHATIF] Ejecutaría: $What" -ForegroundColor DarkGray
@@ -1217,6 +1250,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (-not $WhatIf -and (Test-Path $failedStep) -and (Get-Item $failedStep).LastWriteTime -ge $script:StartedAt) {
       Write-Host "  Salida del último paso fallido: $failedStep"
     }
+    Show-InstallHelp $_.Exception.Message
     if ($script:Piped) {
       $global:LASTEXITCODE = 1
       Write-Host '  La ventana queda abierta; revisa el error y vuelve a intentarlo.' -ForegroundColor Yellow
