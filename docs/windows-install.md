@@ -12,7 +12,7 @@ Requisitos: Windows 10 22H2 u 11 y PowerShell 5.1 o superior (viene con Windows)
 Abre **PowerShell** (no hace falta que sea como administrador: si lo necesita, el instalador lo pide) y ejecuta:
 
 ```powershell
-irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 ```
 
 El instalador:
@@ -26,7 +26,7 @@ Si instalas WSL 2, Windows pide reiniciar: el instalador continúa solo al volve
 
 ### Si algo falla
 
-El instalador muestra el error en rojo, dónde está el registro y dos enlaces: uno para [informar del error](https://github.com/oniereduardo/Spec2Ship-AI-Assistant/issues/new?template=error-instalacion.yml) (con el error ya rellenado) y otro a la [instalación manual](#instalación-manual).
+El instalador muestra el error en rojo, dónde está el registro y dos enlaces: uno para [informar del error](https://github.com/oniereduardo/Spec2Ship-Project-Assistant/issues/new?template=error-instalacion.yml) (con el error ya rellenado) y otro a la [instalación manual](#instalación-manual).
 
 Al informar del error, adjunta los registros. Este comando los comprime en el Escritorio:
 
@@ -71,7 +71,7 @@ git --version
 
 ```powershell
 $root = "$env:USERPROFILE\.ai-orchestrator"
-git clone https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git "$root\app"
+git clone https://github.com/oniereduardo/Spec2Ship-Project-Assistant.git "$root\app"
 cd "$root\app"
 ```
 

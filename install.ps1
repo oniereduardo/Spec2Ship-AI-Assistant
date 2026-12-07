@@ -1,7 +1,7 @@
 # Spec2Ship Project Assistant - Windows installer bootstrap (PowerShell 5.1+ / 7+).
 #
 # Usage:
-#   irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 #   .\install.ps1 [-Resume | --resume] [-WhatIf | --what-if] [-NoStart | --no-start] [-NoPause | --no-pause] [-NoPath | --no-path] [-Branch main]
 #
 # This file must stay ASCII-only and without a UTF-8 BOM: "irm | iex" receives the BOM as a visible character
@@ -27,7 +27,7 @@
 
   $branch = if ($env:ORCH_BRANCH) { $env:ORCH_BRANCH } else { 'main' }
   $source = if ($env:ORCH_INSTALLER_URL) { $env:ORCH_INSTALLER_URL } else {
-    "https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/$branch/scripts/install-windows.ps1"
+    "https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/$branch/scripts/install-windows.ps1"
   }
   $stateDir = if ($env:ORCH_STATE_DIR) { $env:ORCH_STATE_DIR }
               elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'orquestador' }
@@ -54,8 +54,8 @@
     # Solo ASCII en este archivo: sin tildes y con la URL de la guia ya codificada
     Write-Host "x No se pudo descargar el instalador: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host '  Comprueba la conexion a internet (o la VPN/proxy) y vuelve a ejecutar el comando.' -ForegroundColor Yellow
-    Write-Host '  Informar del error: https://github.com/oniereduardo/Spec2Ship-AI-Assistant/issues/new?template=error-instalacion.yml'
-    Write-Host '  Instalacion manual: https://github.com/oniereduardo/Spec2Ship-AI-Assistant/blob/main/docs/windows-install.md#instalaci%C3%B3n-manual'
+    Write-Host '  Informar del error: https://github.com/oniereduardo/Spec2Ship-Project-Assistant/issues/new?template=error-instalacion.yml'
+    Write-Host '  Instalacion manual: https://github.com/oniereduardo/Spec2Ship-Project-Assistant/blob/main/docs/windows-install.md#instalaci%C3%B3n-manual'
     $global:LASTEXITCODE = 1
     return
   }

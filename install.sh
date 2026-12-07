@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Instalador interactivo multiplataforma de Spec2Ship Project Assistant para macOS y Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.sh | bash
 #
 # Opciones (variables de entorno o argumentos):
 #   ORCH_ROOT=~/.ai-orchestrator   carpeta de datos (el código va en $ORCH_ROOT/app)
@@ -17,7 +17,7 @@
 set -euo pipefail
 
 ORCH_ROOT="${ORCH_ROOT:-$HOME/.ai-orchestrator}"
-ORCH_REPO="${ORCH_REPO:-https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git}"
+ORCH_REPO="${ORCH_REPO:-https://github.com/oniereduardo/Spec2Ship-Project-Assistant.git}"
 STATE_DIR="${ORCH_STATE_DIR:-$HOME/.local/state/orquestador}"
 STATE_FILE="$STATE_DIR/install_state.json"
 

@@ -46,16 +46,16 @@ Spec2Ship separa estrictamente el núcleo individual (**Community**) de la front
 **macOS y Linux** (Terminal):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.sh | bash
 ```
 
 **Windows** (PowerShell 5.1 o superior; no hace falta abrirlo como administrador):
 
 ```powershell
-irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 ```
 
-Comprueba Python, Node.js, Git, PostgreSQL y WSL 2 y te ofrece instalar con `winget` lo que falte. Si algo falla, muestra un enlace para [informar del error](https://github.com/oniereduardo/Spec2Ship-AI-Assistant/issues/new?template=error-instalacion.yml) con el mensaje ya rellenado y otro a la instalación manual. ¿Prefieres instalarlo a mano en Windows? Sigue la [instalación manual paso a paso](docs/windows-install.md#instalación-manual).
+Comprueba Python, Node.js, Git, PostgreSQL y WSL 2 y te ofrece instalar con `winget` lo que falte. Si algo falla, muestra un enlace para [informar del error](https://github.com/oniereduardo/Spec2Ship-Project-Assistant/issues/new?template=error-instalacion.yml) con el mensaje ya rellenado y otro a la instalación manual. ¿Prefieres instalarlo a mano en Windows? Sigue la [instalación manual paso a paso](docs/windows-install.md#instalación-manual).
 
 El instalador separa el código (`$ORCH_ROOT/app`, por defecto `~/.ai-orchestrator/app`) de tus datos (`$ORCH_ROOT`: configuración, reglas, habilidades, artefactos y respaldos), compila el panel web, añade `$ORCH_ROOT/bin` al `PATH`, arranca el backend en `http://127.0.0.1:8000` y abre el asistente de primer uso.
 
@@ -69,8 +69,8 @@ Opciones admitidas por `install.sh`:
 
 ```bash
 # 1. Clonar el repositorio
-git clone https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git
-cd Spec2Ship-AI-Assistant
+git clone https://github.com/oniereduardo/Spec2Ship-Project-Assistant.git
+cd Spec2Ship-Project-Assistant
 
 # 2. Preparar el entorno Python y compilar el panel web
 python3 -m venv backend/.venv
@@ -120,7 +120,7 @@ orch update                          # actualiza código, dependencias y reinici
 Spec2Ship impone una **frontera unidireccional estricta** entre el núcleo Community y las extensiones Enterprise: ningún módulo en `backend/app/modules/` ni en `frontend/src/features/` puede importar desde `enterprise/`.
 
 ```text
-Spec2Ship-AI-Assistant/
+Spec2Ship-Project-Assistant/
 ├── LICENSE                         # PolyForm Noncommercial 1.0.0 (Community Edition)
 ├── LICENSE-COMMERCIAL.md           # Términos de Licencia Comercial (Enterprise Edition)
 ├── THIRD_PARTY_NOTICES.md          # Licencias de componentes y skills de terceros
@@ -208,4 +208,4 @@ Este repositorio **ya no se distribuye bajo licencia open-source permisiva/copyl
 
 Para licencias comerciales, evaluaciones de equipo o acuerdos a medida:
 - Consulta la guía técnica en [docs/ENTERPRISE.md](docs/ENTERPRISE.md) y los términos en [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).
-- Abre una consulta con la etiqueta `licensing` en el repositorio oficial ([Spec2Ship-AI-Assistant](https://github.com/oniereduardo/Spec2Ship-AI-Assistant)) o contacta directamente al titular de los derechos de autor indicado en [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).
+- Abre una consulta con la etiqueta `licensing` en el repositorio oficial ([Spec2Ship-Project-Assistant](https://github.com/oniereduardo/Spec2Ship-Project-Assistant)) o contacta directamente al titular de los derechos de autor indicado en [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).

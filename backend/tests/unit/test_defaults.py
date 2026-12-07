@@ -44,7 +44,7 @@ def test_defaults_have_no_personal_data():
     if not terms:
         pytest.skip("sin lista de términos privados (ORCH_PRIVATE_TERMS o ~/.ai-orchestrator/private-terms.txt)")
     PERSONAL = re.compile("|".join(re.escape(t) for t in terms), re.I)
-    REPO_URL = re.compile(r"https://(?:raw\.githubusercontent|github)\.com/[^/\s]+/(?:AI-Orquestor|Spec2Ship-AI-Assistant)(?:\.git)?", re.I)
+    REPO_URL = re.compile(r"https://(?:raw\.githubusercontent|github)\.com/[^/\s]+/(?:AI-Orquestor|Spec2Ship-AI-Assistant|Spec2Ship-Project-Assistant)(?:\.git)?", re.I)
     COPYRIGHT_LINE = re.compile(
         r"^(?:#|//|>)?\s*(?:Required Notice:\s*)?Copyright\s*\(c\)\s*\d{4}[^\n]*$|^Enterprise License issued by[^\n]*$",
         re.I | re.M,

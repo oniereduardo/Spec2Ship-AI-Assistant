@@ -20,13 +20,13 @@ Esta guía te lleva desde cero hasta tener tus proyectos registrados, tus agente
 ### macOS y Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.sh | bash
 ```
 
 ### Windows (PowerShell 5.1+)
 
 ```powershell
-irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 ```
 
 Si algo falla, el instalador muestra un enlace para informar del error y otro a la [instalación manual paso a paso](windows-install.md#instalación-manual), que también puedes elegir desde el principio.

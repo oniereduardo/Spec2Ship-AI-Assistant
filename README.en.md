@@ -42,16 +42,16 @@ See [docs/ENTERPRISE.md](docs/ENTERPRISE.md) for full details on implemented Ent
 **macOS & Linux** (Terminal):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.sh | bash
 ```
 
 **Windows** (PowerShell 5.1+; no need to run it as administrator):
 
 ```powershell
-irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 ```
 
-It checks Python, Node.js, Git, PostgreSQL and WSL 2 and offers to install whatever is missing with `winget`. If something fails, it shows a link to [report the error](https://github.com/oniereduardo/Spec2Ship-AI-Assistant/issues/new?template=error-instalacion.yml) with the message already filled in, and another to the manual install. Prefer to install by hand on Windows? Follow the [step-by-step manual install](docs/windows-install.md#instalación-manual).
+It checks Python, Node.js, Git, PostgreSQL and WSL 2 and offers to install whatever is missing with `winget`. If something fails, it shows a link to [report the error](https://github.com/oniereduardo/Spec2Ship-Project-Assistant/issues/new?template=error-instalacion.yml) with the message already filled in, and another to the manual install. Prefer to install by hand on Windows? Follow the [step-by-step manual install](docs/windows-install.md#instalación-manual).
 
 Options: `ORCH_ROOT=<folder>`, `ORCH_REPO=<git-url>`, `ORCH_PORT=<port>` (default `8000`), `--branch <branch>`, `--no-start`, `--no-path`.
 
@@ -60,8 +60,8 @@ Options: `ORCH_ROOT=<folder>`, `ORCH_REPO=<git-url>`, `ORCH_PORT=<port>` (defaul
 > On Windows, follow the [manual install for Windows](docs/windows-install.md#instalación-manual).
 
 ```bash
-git clone https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git
-cd Spec2Ship-AI-Assistant
+git clone https://github.com/oniereduardo/Spec2Ship-Project-Assistant.git
+cd Spec2Ship-Project-Assistant
 
 python3 -m venv backend/.venv
 backend/.venv/bin/pip install --upgrade pip

@@ -52,5 +52,5 @@ Unless explicitly superseded by a signed commercial agreement between you and th
 To request a Commercial Enterprise License, team evaluation trial, or custom agreement:
 
 - **Copyright Holder:** Onier Eduardo Dip Fajardo
-- **Repository:** <https://github.com/oniereduardo/Spec2Ship-AI-Assistant>
+- **Repository:** <https://github.com/oniereduardo/Spec2Ship-Project-Assistant>
 - **Licensing Inquiries:** Open a licensing inquiry via GitHub Discussions / Issues labeled `licensing` or contact the maintainer directly through the official GitHub profile (`@oniereduardo`).

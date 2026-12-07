@@ -20,13 +20,13 @@ This guide takes you from zero to registering your projects, connecting your AI 
 ### macOS and Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.sh | bash
 ```
 
 ### Windows (PowerShell 5.1+)
 
 ```powershell
-irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 ```
 
 If something fails, the installer shows a link to report the error and another to the [step-by-step manual install](windows-install.md#instalación-manual) (in Spanish), which you can also choose from the start.

@@ -283,7 +283,7 @@ def _import_from_url_impl(url: str, name: str, base: Path, overwrite: bool) -> t
             candidates.append(f"https://raw.githubusercontent.com/{owner}/{repo}/master/SKILL.md")
         for cand in candidates:
             try:
-                req = urllib.request.Request(cand, headers={"User-Agent": "Spec2Ship-AI-Assistant"})
+                req = urllib.request.Request(cand, headers={"User-Agent": "Spec2Ship-Project-Assistant"})
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     text = resp.read().decode("utf-8", errors="replace")
                 fallback = name or (Path(subpath).name if subpath else repo)
@@ -296,7 +296,7 @@ def _import_from_url_impl(url: str, name: str, base: Path, overwrite: bool) -> t
         u = f"https://github.com/{owner}/{repo}/archive/refs/heads/{zip_branch}.zip"
 
     u = _normalize_github_url(u)
-    req = urllib.request.Request(u, headers={"User-Agent": "Spec2Ship-AI-Assistant"})
+    req = urllib.request.Request(u, headers={"User-Agent": "Spec2Ship-Project-Assistant"})
     try:
         with urllib.request.urlopen(req, timeout=25) as resp:
             raw_bytes = resp.read(15 * 1024 * 1024)

@@ -4,7 +4,7 @@
 # que lo ejecuta como archivo. Este script necesita el BOM UTF-8: sin él, Windows PowerShell 5.1 lo lee como ANSI.
 #
 # Uso recomendado:
-#   irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 #   .\install.ps1 [-Resume | --resume] [-WhatIf | --what-if] [-NoStart | --no-start] [-NoPause | --no-pause] [-NoPath | --no-path] [-Branch main]
 #
 # Variables de entorno opcionales:
@@ -73,7 +73,7 @@ function Get-OrchStateDir {
 
 $script:HomeDir   = Get-OrchHomeDir
 $script:Root      = if ($env:ORCH_ROOT) { $env:ORCH_ROOT } else { Join-Path $script:HomeDir '.ai-orchestrator' }
-$script:Repo      = if ($env:ORCH_REPO) { $env:ORCH_REPO } else { 'https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git' }
+$script:Repo      = if ($env:ORCH_REPO) { $env:ORCH_REPO } else { 'https://github.com/oniereduardo/Spec2Ship-Project-Assistant.git' }
 $script:App       = Join-Path $script:Root 'app'
 $script:Bin       = Join-Path $script:Root 'bin'
 $script:LogDir    = Join-Path $script:Root 'logs'
@@ -342,7 +342,7 @@ function Save-InstallState($State, [string]$Path = $script:StateFile, [switch]$F
 }
 
 # Ayuda si la instalación falla: incidencia ya rellenada y guía de instalación manual
-$script:RepoWeb      = 'https://github.com/oniereduardo/Spec2Ship-AI-Assistant'
+$script:RepoWeb      = 'https://github.com/oniereduardo/Spec2Ship-Project-Assistant'
 # Ancla codificada (%C3%B3 = ó): algunas terminales cortan los enlaces en caracteres no ASCII
 $script:ManualDocUrl = "$script:RepoWeb/blob/main/docs/windows-install.md#instalaci%C3%B3n-manual"
 
@@ -420,7 +420,7 @@ function Get-PersistableInstallerPath {
   if (Test-Path $appScript) {
     return $appScript
   }
-  Fail 'No se encuentra el instalador en disco. Ejecútalo con: irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex'
+  Fail 'No se encuentra el instalador en disco. Ejecútalo con: irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex'
 }
 
 function Request-UacElevation([string]$Reason = 'Instalar herramientas del sistema y registrar org en el PATH global') {

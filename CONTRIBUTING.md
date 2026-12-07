@@ -23,8 +23,8 @@ El repositorio separa estrictamente el **código del producto** (`APP_ROOT`) de 
 Requisitos: **Git**, **Python 3.11+**, **Node.js 18+**.
 
 ```bash
-git clone https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git
-cd Spec2Ship-AI-Assistant
+git clone https://github.com/oniereduardo/Spec2Ship-Project-Assistant.git
+cd Spec2Ship-Project-Assistant
 
 # Backend
 python3 -m venv backend/.venv

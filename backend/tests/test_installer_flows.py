@@ -962,13 +962,13 @@ class TestWindowsInstallHelp:
                              encoding="utf-8", env=_pwsh_env(tmp_path, {"USERPROFILE": str(profile)}))
         assert res.returncode == 0, res.stderr
         lines = [line.strip() for line in res.stdout.splitlines()]
-        issue = next(line for line in lines if line.startswith("https://github.com/oniereduardo/Spec2Ship-AI-Assistant/issues/new?"))
+        issue = next(line for line in lines if line.startswith("https://github.com/oniereduardo/Spec2Ship-Project-Assistant/issues/new?"))
         q = {k: v[0] for k, v in parse_qs(urlsplit(issue).query).items()}
         assert q["template"] == "error-instalacion.yml"
         assert q["title"].startswith("[Instalación Windows] Falló: npm ci.")
         assert "%USERPROFILE%\\.ai-orchestrator\\logs" in q["error"] and "maría" not in issue
         assert q["powershell"] and q["so"].startswith("Windows ")
-        assert "https://github.com/oniereduardo/Spec2Ship-AI-Assistant/blob/main/docs/windows-install.md#instalaci%C3%B3n-manual" in lines
+        assert "https://github.com/oniereduardo/Spec2Ship-Project-Assistant/blob/main/docs/windows-install.md#instalaci%C3%B3n-manual" in lines
         # Los campos que rellena la URL existen en el formulario de incidencias
         form = (APP_ROOT / ".github" / "ISSUE_TEMPLATE" / "error-instalacion.yml").read_text(encoding="utf-8")
         for field in ("so", "powershell", "error"):

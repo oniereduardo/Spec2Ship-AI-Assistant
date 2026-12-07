@@ -9,11 +9,12 @@ before="$(cat VERSION 2>/dev/null || echo '?')"
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "✗ Hay cambios sin confirmar en $APP; guárdalos o descártalos antes de actualizar." >&2; exit 1
 fi
-# El repositorio se renombró (AI-Orquestor → Spec2Ship-AI-Assistant): el remoto se actualiza para no depender de la
-# redirección de GitHub, que se perdería si alguien creara otro repositorio con el nombre antiguo.
+# El repositorio se renombró (AI-Orquestor → Spec2Ship-AI-Assistant → Spec2Ship-Project-Assistant): el remoto del
+# repositorio oficial se actualiza para no depender de la redirección de GitHub, que se perdería si alguien creara otro
+# repositorio con un nombre antiguo. Conserva el protocolo (https o ssh) y el sufijo .git; los forks no se tocan.
 origin_url="$(git remote get-url origin 2>/dev/null || true)"
-if [[ "$origin_url" == */AI-Orquestor || "$origin_url" == */AI-Orquestor.git ]]; then
-  git remote set-url origin "${origin_url%/AI-Orquestor*}/Spec2Ship-AI-Assistant${origin_url##*/AI-Orquestor}"
+if [[ "$origin_url" =~ ^(.*[/:]oniereduardo/)(AI-Orquestor|Spec2Ship-AI-Assistant)(\.git)?$ ]]; then
+  git remote set-url origin "${BASH_REMATCH[1]}Spec2Ship-Project-Assistant${BASH_REMATCH[3]}"
   echo "→ Remoto actualizado: $(git remote get-url origin)"
 fi
 echo "→ Descargando cambios ($(git rev-parse --abbrev-ref HEAD))…"
