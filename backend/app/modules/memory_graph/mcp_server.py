@@ -128,19 +128,20 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "name": "test_api_endpoint",
         "description": (
             "Ejecuta una prueba HTTP real contra un endpoint del API Manager o Swagger configurado para el proyecto "
-            "(usando automáticamente su seguridad/IdP: WSO2 IS, OAuth2, Bearer, API Key o Basic sin exponer secretos)."
+            "(usando automáticamente su seguridad/IdP: WSO2 IS, OAuth2, Bearer, API Key o Basic sin exponer secretos). "
+            "Solo lectura (GET, HEAD, OPTIONS) y solo contra la URL base de la integración: las pruebas que modifican "
+            "datos se lanzan desde el panel."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "project_id": {"type": "string", "description": "ID del proyecto."},
-                "method": {"type": "string", "description": "Método HTTP (GET, POST, PUT, PATCH, DELETE).", "default": "GET"},
-                "path": {"type": "string", "description": "Ruta del endpoint (ej. /api/v1/transfers o URL completa)."},
+                "method": {"type": "string", "enum": ["GET", "HEAD", "OPTIONS"], "description": "Método HTTP de solo lectura.", "default": "GET"},
+                "path": {"type": "string", "description": "Ruta del endpoint relativa a la URL base (ej. /api/v1/transfers)."},
                 "manager_id": {"type": "string", "description": "ID de integración API Manager opcional."},
                 "path_params": {"type": "object", "description": "Valores para parámetros de ruta {id}."},
                 "query_params": {"type": "object", "description": "Parámetros de query string."},
                 "headers": {"type": "object", "description": "Cabeceras adicionales no secretas."},
-                "body": {"description": "Payload JSON o texto para POST/PUT/PATCH."},
             },
             "required": ["project_id", "path"],
         },

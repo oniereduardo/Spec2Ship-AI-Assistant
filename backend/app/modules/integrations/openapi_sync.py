@@ -82,9 +82,24 @@ def _basic(user: str, pwd: str) -> str:
     return "Basic " + base64.b64encode(f"{user}:{pwd}".encode()).decode()
 
 
+CREDENTIAL_HEADER_RE = re.compile(r"(authorization|cookie|api[-_]?key|token|secret)", re.I)
+
+
+def build_request(url: str, *, method: str = "GET", headers: dict | None = None,
+                  data: bytes | None = None) -> urllib.request.Request:
+    """Petición saliente con las cabeceras de credenciales como `unredirected`: urllib no las reenvía si el servidor
+    responde con una redirección, así un 30x (a otro host o no) nunca se lleva el token del IdP a otro destino."""
+    req = urllib.request.Request(url, data=data, method=method)
+    for k, v in {"Accept": "application/json", "User-Agent": "Spec2Ship-AI-Assistant", **(headers or {})}.items():
+        if CREDENTIAL_HEADER_RE.search(k):
+            req.add_unredirected_header(k, v)
+        else:
+            req.add_header(k, v)
+    return req
+
+
 def _request(url: str, *, method="GET", headers=None, data: bytes | None = None, verify=True) -> tuple[int, bytes]:
-    req = urllib.request.Request(url, data=data, method=method,
-                                 headers={"Accept": "application/json", "User-Agent": "Spec2Ship-AI-Assistant", **(headers or {})})
+    req = build_request(url, method=method, headers=headers, data=data)
     ctx = None if verify else ssl._create_unverified_context()  # noqa: SLF001 — WSO2 de desarrollo con certificado propio
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT, context=ctx) as r:

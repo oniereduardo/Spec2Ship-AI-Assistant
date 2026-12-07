@@ -10,6 +10,8 @@ import re
 from ..core import settings
 
 EXACT = {
+    "Las pruebas que modifican datos (POST, PUT, PATCH, DELETE) solo se lanzan desde un navegador emparejado con el panel; un agente solo puede usar GET, HEAD u OPTIONS":
+        "Probes that modify data (POST, PUT, PATCH, DELETE) can only be launched from a browser paired with the panel; an agent can only use GET, HEAD or OPTIONS",
     "No se pudo conectar con Basecamp. Revisa tu conexión a internet.":
         "Could not connect to Basecamp. Check your internet connection.",
     "Falta el id de la cuenta de Basecamp: indícalo en Ajustes › Integraciones › Basecamp":
@@ -293,6 +295,8 @@ TEMPLATES = [
     ("La URL base del API Manager debe empezar por http:// o https://", "The API Manager base URL must start with http:// or https://"),
     ("Indica la URL de token del proveedor de identidad (https://…)", "Specify the identity provider token URL (https://…)"),
     ("Esta integración no tiene URL base configurada para probar endpoints en vivo", "This integration has no base URL configured to test live endpoints"),
+    ("La sonda solo puede llamar a la URL base de la integración ({}); no se envían credenciales a otros dominios",
+     "The probe can only call the integration base URL ({0}); credentials are never sent to other domains"),
     ("El proyecto '{}' no tiene ningún API Manager o Swagger configurado", "Project '{0}' has no API Manager or Swagger configured"),
     ("Nodo '{}' no encontrado en la memoria", "Node '{0}' not found in memory"),
 ]
