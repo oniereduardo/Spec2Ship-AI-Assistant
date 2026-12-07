@@ -84,46 +84,64 @@ jobs:
           ORCH_PORT: "8123"
         run: |
           $ErrorActionPreference = 'Stop'
-          # Como en una instalación estándar de EDB: PostgreSQL no está en el PATH
-          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and $_ -notmatch 'PostgreSQL' }) -join ';'
-          if (Get-Command pg_isready -ErrorAction SilentlyContinue) { throw 'pg_isready no debería estar en el PATH' }
+          $stage = 'preparación'
+          # Los fallos se publican como anotación ::error:: (visibles sin iniciar sesión en GitHub)
+          function Fail([string]$msg) {
+            $logs = Join-Path $env:ORCH_ROOT 'logs'
+            $tail = Get-ChildItem $logs -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+              "== $($_.Name): " + ((Get-Content $_.FullName -Tail 15 -ErrorAction SilentlyContinue) -join ' | ') }
+            $detail = ("[$stage] $msg " + ($tail -join ' || ')) -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+            Write-Host "::error title=windows-postgres::$detail"
+            exit 1
+          }
+          try {
+            Write-Host "PostgreSQL instalados: $((Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory | ForEach-Object Name) -join ', ')"
+            Write-Host "Servicios: $((Get-Service 'postgresql*' | ForEach-Object { "$($_.Name)=$($_.Status)" }) -join ', ')"
+            # Como en una instalación estándar de EDB: PostgreSQL no está en el PATH
+            $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and $_ -notmatch 'PostgreSQL' }) -join ';'
+            if (Get-Command pg_isready -ErrorAction SilentlyContinue) { Fail 'pg_isready no debería estar en el PATH' }
 
-          # CA-01: autodetección
-          $det = (& "$env:ORCH_ROOT\start.ps1" -DetectDatabaseOnly | Select-Object -Last 1)
-          Write-Host "Autodetección: $det"
-          if ("$det" -notmatch '^postgresql ') { throw "Se esperaba PostgreSQL y salió: $det" }
+            $stage = 'CA-01 autodetección'
+            $det = (& "$env:ORCH_ROOT\start.ps1" -DetectDatabaseOnly | Select-Object -Last 1)
+            Write-Host "Autodetección: $det"
+            if ("$det" -notmatch '^postgresql ') { Fail "se esperaba PostgreSQL y salió: $det" }
 
-          # CA-02: credenciales malas → SQLite sin colgarse
-          $good = $env:PGPASSWORD; $env:PGPASSWORD = 'incorrecta'
-          $bad = (& "$env:ORCH_ROOT\start.ps1" -DetectDatabaseOnly | Select-Object -Last 1)
-          $env:PGPASSWORD = $good
-          if ("$bad" -ne 'sqlite') { throw "Con contraseña incorrecta se esperaba sqlite y salió: $bad" }
+            $stage = 'CA-02 contraseña incorrecta'
+            $good = $env:PGPASSWORD; $env:PGPASSWORD = 'incorrecta'
+            $bad = (& "$env:ORCH_ROOT\start.ps1" -DetectDatabaseOnly | Select-Object -Last 1)
+            $env:PGPASSWORD = $good
+            if ("$bad" -ne 'sqlite') { Fail "con contraseña incorrecta se esperaba sqlite y salió: $bad" }
 
-          # CA-01: arranque real con PostgreSQL
-          & "$env:ORCH_ROOT\start.ps1"
-          $health = Invoke-RestMethod "http://127.0.0.1:$env:ORCH_PORT/api/health"
-          Write-Host "db_engine=$($health.db_engine)"
-          if ($health.db_engine -ne 'postgresql') { throw "db_engine=$($health.db_engine)" }
+            $stage = 'CA-01 arranque'
+            & "$env:ORCH_ROOT\start.ps1"
+            $health = Invoke-RestMethod "http://127.0.0.1:$env:ORCH_PORT/api/health"
+            Write-Host "db_engine=$($health.db_engine)"
+            if ($health.db_engine -ne 'postgresql') { Fail "db_engine=$($health.db_engine)" }
 
-          # CA-03: copia con pg_dump (start.ps1 añade el bin de PostgreSQL al PATH del backend)
-          $token = (Get-Content "$env:ORCH_ROOT\config.json" -Raw | ConvertFrom-Json).token
-          $hdr = @{ 'Authorization' = "Bearer $token"; 'X-Orchestrator-Client' = 'ci' }
-          $proj = Join-Path $env:RUNNER_TEMP 'proyecto-ci'; New-Item -ItemType Directory -Force -Path $proj | Out-Null
-          Invoke-RestMethod -Method Post -Headers $hdr -ContentType 'application/json' `
-            -Uri "http://127.0.0.1:$env:ORCH_PORT/api/projects" -Body (@{ id = 'ci-p'; name = 'CI Proyecto'; path = $proj } | ConvertTo-Json) | Out-Null
-          $bk = Invoke-RestMethod -Method Post -Headers $hdr -Uri "http://127.0.0.1:$env:ORCH_PORT/api/backup"
-          if (-not $bk.has_db) { throw 'La copia no incluye la base de datos' }
-          $dump = Join-Path "$env:ORCH_ROOT\backups\$($bk.name)" 'orchestrator.pg.sql'
-          if (-not (Test-Path $dump)) { throw "Falta $dump" }
-          & "$env:ORCH_ROOT\stop.ps1"
+            $stage = 'CA-03 copia pg_dump'
+            $token = (Get-Content "$env:ORCH_ROOT\config.json" -Raw | ConvertFrom-Json).token
+            if (-not $token) { Fail 'config.json no tiene token' }
+            $hdr = @{ 'Authorization' = "Bearer $token"; 'X-Orchestrator-Client' = 'ci' }
+            $proj = Join-Path $env:RUNNER_TEMP 'proyecto-ci'; New-Item -ItemType Directory -Force -Path $proj | Out-Null
+            Invoke-RestMethod -Method Post -Headers $hdr -ContentType 'application/json' `
+              -Uri "http://127.0.0.1:$env:ORCH_PORT/api/projects" -Body (@{ id = 'ci-p'; name = 'CI Proyecto'; path = $proj } | ConvertTo-Json) | Out-Null
+            $bk = Invoke-RestMethod -Method Post -Headers $hdr -Uri "http://127.0.0.1:$env:ORCH_PORT/api/backup"
+            if (-not $bk.has_db) { Fail 'la copia no incluye la base de datos' }
+            $dump = Join-Path "$env:ORCH_ROOT\backups\$($bk.name)" 'orchestrator.pg.sql'
+            if (-not (Test-Path $dump)) { Fail "falta $dump" }
+            Write-Host "Volcado: $((Get-Item $dump).Length) bytes · $((Get-Content $dump -TotalCount 12) -match 'Dumped (from|by)' -join ' · ')"
+            & "$env:ORCH_ROOT\stop.ps1"
 
-          # CA-04: restauración en una base nueva
-          & "$env:PG16_BIN\psql.exe" -w -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE spec2ship_restore;"
-          & "$env:PG16_BIN\psql.exe" -w -d spec2ship_restore -v ON_ERROR_STOP=1 -q -f $dump
-          if ($LASTEXITCODE -ne 0) { throw 'La restauración falló' }
-          $n = (& "$env:PG16_BIN\psql.exe" -w -d spec2ship_restore -tAc "SELECT COUNT(*) FROM projects WHERE id='ci-p'").Trim()
-          if ($n -ne '1') { throw "Restauración incompleta: projects ci-p = $n" }
-          Write-Host '✓ Autodetección, arranque, copia y restauración sobre PostgreSQL 16 en Windows'
+            $stage = 'CA-04 restauración'
+            & "$env:PG16_BIN\psql.exe" -w -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE spec2ship_restore;"
+            $out = & "$env:PG16_BIN\psql.exe" -w -d spec2ship_restore -v ON_ERROR_STOP=1 -q -f $dump 2>&1
+            if ($LASTEXITCODE -ne 0) { Fail ("psql -f devolvió $LASTEXITCODE`: " + (($out | Select-Object -Last 5) -join ' | ')) }
+            $n = (& "$env:PG16_BIN\psql.exe" -w -d spec2ship_restore -tAc "SELECT COUNT(*) FROM projects WHERE id='ci-p'").Trim()
+            if ($n -ne '1') { Fail "restauración incompleta: projects ci-p = $n" }
+            Write-Host '✓ Autodetección, arranque, copia y restauración sobre PostgreSQL 16 en Windows'
+          } catch {
+            Fail ($_.Exception.Message + ' @ ' + $_.InvocationInfo.PositionMessage)
+          }
 
       - name: Logs del backend
         if: failure()
@@ -137,4 +155,8 @@ jobs:
           ORCH_DATABASE_URL: postgresql+psycopg://postgres:ci-pass-16@localhost:5432/spec2ship_test
         run: |
           python -m pip install -q -r requirements.txt -r requirements-dev.txt
-          python -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning -rfE tests
+          set -o pipefail
+          python -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning -rfE tests 2>&1 | tee pytest.log || {
+            grep -E "^(FAILED|ERROR) " pytest.log | head -20 | while IFS= read -r l; do echo "::error title=pytest windows-postgres::${l}"; done
+            exit 1
+          }

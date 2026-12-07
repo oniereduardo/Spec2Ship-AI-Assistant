@@ -136,8 +136,15 @@ function Get-PostgresBinDir {
   $cmd = Get-Command 'pg_isready' -ErrorAction SilentlyContinue
   if ($cmd) { return (Split-Path -Parent $cmd.Source) }
   if (Test-IsWindowsPlatform) {
-    $dirs = Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory -ErrorAction SilentlyContinue |
-      Sort-Object { [int]($_.Name -replace '[^0-9].*$', '0') } -Descending
+    $dirs = @(Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory -ErrorAction SilentlyContinue |
+      Sort-Object { [int]($_.Name -replace '[^0-9].*$', '0') } -Descending)
+    # Con varias versiones instaladas, las herramientas de la que está en marcha (servicio postgresql-x64-<ver>):
+    # un pg_dump más nuevo que el servidor genera volcados que la versión del servidor puede no restaurar.
+    $running = @(Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' } |
+      ForEach-Object { ($_.Name -replace '^postgresql-(x64-)?', '') -replace '[^0-9].*$', '' })
+    if ($running.Count -gt 0) {
+      $dirs = @($dirs | Where-Object { $running -contains ($_.Name -replace '[^0-9].*$', '') }) + @($dirs | Where-Object { $running -notcontains ($_.Name -replace '[^0-9].*$', '') })
+    }
     foreach ($d in $dirs) {
       $bin = Join-Path $d.FullName 'bin'
       if (Test-Path (Join-Path $bin 'pg_isready.exe')) { return $bin }
