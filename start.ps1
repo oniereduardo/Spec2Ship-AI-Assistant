@@ -1,10 +1,254 @@
 ﻿# Arranca el backend de Spec2Ship AI Assistant en segundo plano (Windows). Sirve también el panel compilado.
-#   .\start.ps1          solo backend → http://127.0.0.1:$env:ORCH_PORT (por defecto 8000)
-#   .\start.ps1 -Dev     además el servidor de desarrollo del panel (Vite, :5173)
-param([switch]$Dev, [switch]$Api)
+#   .\start.ps1                 solo backend → http://127.0.0.1:$env:ORCH_PORT (por defecto 8000)
+#   .\start.ps1 -Dev            además el servidor de desarrollo del panel (Vite, :5173)
+#   .\start.ps1 -Open           abre el panel web al terminar de arrancar
+#   .\start.ps1 -PreflightOnly  ejecuta solo la validación previa (CA-06) sin levantar servicios
+param(
+  [switch]$Dev,
+  [switch]$Api,
+  [switch]$Open,
+  [switch]$PreflightOnly,
+  [Parameter(ValueFromRemainingArguments = $true)]
+  [string[]]$ExtraArgs
+)
+
 $ErrorActionPreference = 'Stop'
+
+# Normaliza banderas estilo POSIX (--dev, --api, --open, --preflight-only)
+if ($ExtraArgs) {
+  foreach ($arg in $ExtraArgs) {
+    switch ($arg) {
+      '--dev'            { $Dev = $true }
+      '--api'            { $Api = $true }
+      '--open'           { $Open = $true }
+      '--preflight-only' { $PreflightOnly = $true }
+    }
+  }
+}
+
 $App = $PSScriptRoot
-. (Join-Path $App 'bin\_env.ps1')
+if (-not $env:ORCH_ROOT) {
+  $baseHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+  $env:ORCH_ROOT = Join-Path $baseHome '.ai-orchestrator'
+}
+. (Join-Path $App 'bin/_env.ps1')
+
+function Test-IsWindowsPlatform {
+  if ($env:OS -eq 'Windows_NT') { return $true }
+  try { return [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows) } catch { return $true }
+}
+
+function Get-OrchStateFile {
+  if ($env:ORCH_STATE_DIR) { return (Join-Path $env:ORCH_STATE_DIR 'install_state.json') }
+  if ($env:LOCALAPPDATA)   { return (Join-Path $env:LOCALAPPDATA 'orquestador\install_state.json') }
+  $homeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+  return (Join-Path $homeDir '.local/state/orquestador/install_state.json')
+}
+
+function Write-Utf8NoBom([string]$Path, [string]$Text) {
+  $parent = Split-Path -Parent $Path
+  if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+  [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function ConvertTo-HashtableRecursive($InputObject) {
+  if ($null -eq $InputObject) { return $null }
+  if ($InputObject -is [System.Collections.IDictionary]) {
+    $ht = @{}
+    foreach ($k in $InputObject.Keys) { $ht[$k] = ConvertTo-HashtableRecursive $InputObject[$k] }
+    return $ht
+  }
+  if ($InputObject -is [System.Management.Automation.PSCustomObject]) {
+    $ht = @{}
+    foreach ($p in $InputObject.PSObject.Properties) { $ht[$p.Name] = ConvertTo-HashtableRecursive $p.Value }
+    return $ht
+  }
+  return $InputObject
+}
+
+function Compare-SemVer([string]$VersionA, [string]$VersionB) {
+  $a = @([regex]::Matches([string]$VersionA, '\d+') | ForEach-Object { [int]$_.Value })
+  $b = @([regex]::Matches([string]$VersionB, '\d+') | ForEach-Object { [int]$_.Value })
+  while ($a.Count -lt 3) { $a += 0 }
+  while ($b.Count -lt 3) { $b += 0 }
+  for ($i = 0; $i -lt 3; $i++) {
+    if ($a[$i] -gt $b[$i]) { return 1 }
+    if ($a[$i] -lt $b[$i]) { return -1 }
+  }
+  return 0
+}
+
+function Test-YesResponse([string]$InputText, [bool]$DefaultYes = $true) {
+  if ($null -eq $InputText) { return $DefaultYes }
+  $trimmed = $InputText.Trim()
+  if ($trimmed -eq '') { return $DefaultYes }
+  return ($trimmed -match '^(?i)(s|si|sí|y|yes)$')
+}
+
+function Test-PythonAvailable {
+  foreach ($cand in @(@{ cmd = 'py'; args = @('-3') }, @{ cmd = 'python'; args = @() }, @{ cmd = 'python3'; args = @() })) {
+    if (-not (Get-Command $cand.cmd -ErrorAction SilentlyContinue)) { continue }
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+      $global:LASTEXITCODE = 0
+      $out = & $cand.cmd @($cand.args + @('-c', 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')) 2>$null
+      $code = $LASTEXITCODE
+      $ver = ($out | Select-Object -First 1)
+      if ($code -eq 0 -and $ver -and (Compare-SemVer $ver.ToString().Trim() '3.11.0') -ge 0) {
+        return $true
+      }
+    } catch { continue } finally { $ErrorActionPreference = $prev }
+  }
+  return $false
+}
+
+function Test-NodeAvailable {
+  if (-not (Get-Command 'node' -ErrorAction SilentlyContinue)) { return $false }
+  if (-not (Get-Command 'npm' -ErrorAction SilentlyContinue))  { return $false }
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    $global:LASTEXITCODE = 0
+    $out = & node -v 2>$null
+    $code = $LASTEXITCODE
+    $raw = ($out | Select-Object -First 1)
+    if ($code -ne 0 -or -not $raw) { return $false }
+    return ((Compare-SemVer $raw.ToString().Trim().TrimStart('v') '18.0.0') -ge 0)
+  } catch { return $false } finally { $ErrorActionPreference = $prev }
+}
+
+function Test-PostgresAvailable {
+  if (Get-Command 'psql' -ErrorAction SilentlyContinue)       { return $true }
+  if (Get-Command 'pg_isready' -ErrorAction SilentlyContinue) { return $true }
+  if (Test-IsWindowsPlatform) {
+    $pgDirs = Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory -ErrorAction SilentlyContinue
+    foreach ($d in $pgDirs) {
+      if (Test-Path (Join-Path $d.FullName 'bin\psql.exe')) { return $true }
+    }
+  }
+  return $false
+}
+
+function Register-OneShotAutoStartTask {
+  if (-not (Test-IsWindowsPlatform)) { return $false }
+  $taskName = 'OrchestratorAutoStart'
+  try {
+    $scriptPath = Join-Path $App 'start.ps1'
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`" -Open"
+    $trigger = New-ScheduledTaskTrigger -AtLogOn
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+    Write-Host "✓ Auto-arranque temporal '$taskName' programado para el próximo inicio de sesión." -ForegroundColor Green
+    return $true
+  } catch {
+    Write-Host "⚠ No se pudo programar el auto-arranque temporal: $($_.Exception.Message)" -ForegroundColor Yellow
+    return $false
+  }
+}
+
+function Clear-OneShotAutoStartTask {
+  if (-not (Test-IsWindowsPlatform)) { return }
+  $taskName = 'OrchestratorAutoStart'
+  try {
+    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+      Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+      Write-Host "✓ Tarea temporal de auto-arranque '$taskName' eliminada tras el reinicio." -ForegroundColor Green
+    }
+  } catch { }
+}
+
+# ============================================================================
+# CA-06: Pre-flight check contra install_state.json y herramientas requeridas
+# ============================================================================
+
+function Invoke-PreflightCheck {
+  $stateFile = Get-OrchStateFile
+  if (-not (Test-Path $stateFile)) {
+    # Modo retrocompatible: sin install_state.json solo validamos Python >= 3.11 o venv existente
+    $uvicorn = Join-Path $App 'backend\.venv\Scripts\uvicorn.exe'
+    if (-not (Test-Path $uvicorn) -and -not (Test-PythonAvailable)) {
+      Write-Host '✗ Pre-flight check fallido: falta Python 3.11 o superior.' -ForegroundColor Red
+      return 1
+    }
+    return 0
+  }
+
+  $state = $null
+  try {
+    $raw = Get-Content -Raw -Encoding UTF8 $stateFile
+    $state = ConvertTo-HashtableRecursive ($raw | ConvertFrom-Json)
+  } catch {
+    Write-Host "⚠ No se pudo interpretar $stateFile ($($_.Exception.Message)); continuando con validación básica." -ForegroundColor Yellow
+    return 0
+  }
+
+  # 1) Limpieza de tarea temporal de auto-arranque programada antes del reinicio
+  if ($state.auto_start_pending_cleanup -eq $true -and $state.wsl_pending_reboot -ne $true) {
+    Clear-OneShotAutoStartTask
+    $state.auto_start_pending_cleanup = $false
+    $state.timestamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Write-Utf8NoBom -Path $stateFile -Text ($state | ConvertTo-Json -Depth 10)
+  }
+
+  # 2) Bloqueo de arranque si WSL quedó pendiente de reinicio (CA-06)
+  if ($state.wsl_pending_reboot -eq $true) {
+    Write-Host ''
+    Write-Host '⚠ ARRANQUE BLOQUEADO: WSL 2 está pendiente de reinicio (wsl_pending_reboot=true).' -ForegroundColor Yellow
+    Write-Host '  Debes reiniciar Windows antes de iniciar Spec2Ship AI Assistant para evitar errores de virtualización y red.'
+    $interactive = (-not $PreflightOnly) -and (-not $env:CI) -and ($env:ORCH_NON_INTERACTIVE -ne '1')
+    try { if ([Console]::IsInputRedirected) { $interactive = $false } } catch { }
+
+    if ($interactive) {
+      $ans = Read-Host '  ¿Deseas reiniciar ahora y programar el auto-arranque del orquestador al iniciar sesión? [S/n]'
+      if (Test-YesResponse -InputText $ans -DefaultYes $true) {
+        $state.wsl_pending_reboot = $false
+        $state.auto_start_pending_cleanup = $true
+        $state.timestamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        Write-Utf8NoBom -Path $stateFile -Text ($state | ConvertTo-Json -Depth 10)
+        Register-OneShotAutoStartTask | Out-Null
+        Write-Host '→ Reiniciando Windows en 5 segundos…' -ForegroundColor Cyan
+        Start-Sleep -Seconds 5
+        Restart-Computer -Force
+        return 0
+      }
+    }
+    Write-Host '✗ Reinicia el sistema manualmente y vuelve a ejecutar start.ps1 o el acceso directo.' -ForegroundColor Red
+    return 1
+  }
+
+  # 3) Verificar todas las herramientas seleccionadas en install_state.json
+  $missing = @()
+  $sel = if ($state.selected_tools -is [hashtable]) { $state.selected_tools } else { @{} }
+
+  if ($sel.python -eq $true -and -not (Test-PythonAvailable))      { $missing += 'Python >= 3.11' }
+  if ($sel.node -eq $true -and -not (Test-NodeAvailable))          { $missing += 'Node.js >= 18 + npm' }
+  if ($sel.git -eq $true -and -not (Get-Command 'git' -ErrorAction SilentlyContinue)) { $missing += 'Git' }
+  if ($sel.postgresql -eq $true -and -not (Test-PostgresAvailable)) { $missing += 'PostgreSQL (psql / pg_isready)' }
+  if ($sel.wsl -eq $true -and (Test-IsWindowsPlatform) -and -not (Get-Command 'wsl' -ErrorAction SilentlyContinue)) { $missing += 'WSL' }
+
+  if ($missing.Count -gt 0) {
+    Write-Host ''
+    Write-Host '✗ Pre-flight check fallido: faltan herramientas requeridas seleccionadas en install_state.json:' -ForegroundColor Red
+    foreach ($m in $missing) { Write-Host "  - $m" -ForegroundColor Red }
+    Write-Host '  Ejecuta de nuevo install.ps1 para instalar o reparar las dependencias faltantes.' -ForegroundColor Yellow
+    return 1
+  }
+
+  return 0
+}
+
+$preCode = Invoke-PreflightCheck
+if ($preCode -ne 0) {
+  exit $preCode
+}
+if ($PreflightOnly) {
+  Write-Host '✓ Pre-flight check completado sin bloqueos.' -ForegroundColor Green
+  exit 0
+}
+
+# ============================================================================
+# Arranque del backend FastAPI y frontend Vite (si -Dev)
+# ============================================================================
+
 $Logs = Join-Path $env:ORCH_ROOT 'logs'; New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 
 $Backend = Join-Path $App 'backend'
@@ -17,6 +261,7 @@ if (-not (Test-Path $Uvicorn)) {
 }
 if (-not (Test-Path $Uvicorn)) { throw "No se encontró $Uvicorn. Vuelve a ejecutar el instalador." }
 
+# Autodetección de PostgreSQL 16 (S2S-081)
 if (-not $env:ORCH_USE_SQLITE -and -not $env:ORCH_DATABASE_URL) {
   $pgReady = Get-Command pg_isready -ErrorAction SilentlyContinue
   $psqlBin = Get-Command psql -ErrorAction SilentlyContinue
@@ -59,12 +304,12 @@ while ($sw.Elapsed.TotalSeconds -lt 60) {
 }
 if (Test-OrchHealth) {
   Write-Host '✓ API saludable'
+  if ($Open) { Start-Process "$OrchApi/" }
 } else {
   $ErrLog = Join-Path $Logs 'backend.err.log'
   if (Test-Path $ErrLog) {
     Write-Host '--- últimas líneas de backend.err.log ---'
     Get-Content $ErrLog -Tail 25 | ForEach-Object { Write-Host $_ }
   }
-  # «throw» en vez de «exit»: si el instalador invoca este script, no cierra la consola del usuario.
   throw "La API no respondió en 60 s; revisa $ErrLog"
 }
