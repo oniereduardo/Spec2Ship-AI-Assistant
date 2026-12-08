@@ -75,6 +75,29 @@ psql -d postgres -c "CREATE DATABASE spec2ship;"
 ./bin/orch-test    # full backend (isolated PG16) + frontend + i18n EN test suite
 ```
 
+### Uninstall
+
+Removes Spec2Ship from this machine: the `~/.ai-orchestrator` folder (code and data), autostart, the hooks and instructions it installed in your agents, its `spec2ship-memory-graph` MCP, the commit-protection git hooks (your own hooks are never touched), stored secrets, and what the installer left outside the folder. On Windows that is the `PATH` entry, the shortcuts and the scheduled task. On macOS and Linux it is the app or launcher, the `org`/`orch` links in `/usr/local/bin` and the `PATH` line in `~/.zshrc` or `~/.bashrc`. It asks for confirmation before deleting anything.
+
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.ai-orchestrator\app\uninstall.ps1"
+```
+
+```bash
+# macOS and Linux
+~/.ai-orchestrator/app/uninstall.sh
+```
+
+| Option (Windows · macOS/Linux) | What it does |
+| :--- | :--- |
+| `-DryRun` · `--dry-run` | Shows what would be removed, without touching anything |
+| `-KeepData` · `--keep-data` | Keeps `~/.ai-orchestrator`: your projects, tasks, artifacts and backups. Reinstalling brings them back |
+| `-DropDatabase` · `--drop-database` | Also drops the `spec2ship` PostgreSQL database (asks separately). Without it, the database is kept |
+| `-Yes` · `--yes` | Does not ask |
+
+`orch uninstall` does the same from any terminal (`--dry-run`, `--keep-data`, `--drop-database`, `--yes`). Python, Node.js, Git and PostgreSQL are never uninstalled. If you no longer need them, remove them from *Installed apps* (Windows), with `brew uninstall` (macOS) or with your package manager (Linux).
+
 ### Complexity, priority and plan approval
 
 Every task has two independent axes:

@@ -161,6 +161,6 @@ jobs:
           python -m pip install -q -r requirements.txt -r requirements-dev.txt
           set -o pipefail
           python -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning -rfE tests 2>&1 | tee pytest.log || {
-            grep -E "^(FAILED|ERROR) " pytest.log | head -20 | while IFS= read -r l; do echo "::error title=pytest windows-postgres::${l}"; done
+            grep -aE "^(FAILED|ERROR) " pytest.log | head -20 | while IFS= read -r l; do echo "::error title=pytest windows-postgres::${l}"; done
             exit 1
           }

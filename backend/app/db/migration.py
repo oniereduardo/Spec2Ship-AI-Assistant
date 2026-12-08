@@ -540,3 +540,91 @@ def rollback_to_sqlite(backup_dir: Path, target_db_path: Path, target_config_pat
         shutil.copy2(src_cfg, target_config_path)
         restored_cfg = True
     return {"restored_db": str(target_db_path), "restored_config": restored_cfg}
+
+
+# ---------------------------------------------------------------- línea de comandos para el instalador (S2S-113)
+
+def sqlite_counts(sqlite_path: Path) -> dict[str, int]:
+    """Proyectos y tareas en la base SQLite (0 si no existe o no tiene esas tablas)."""
+    out = {"projects": 0, "tasks": 0}
+    if not Path(sqlite_path).is_file():
+        return out
+    src = sqlite3.connect(f"file:{Path(sqlite_path).as_posix()}?mode=ro", uri=True)
+    try:
+        for tbl in out:
+            try:
+                out[tbl] = int(src.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+            except sqlite3.Error:
+                pass
+    finally:
+        src.close()
+    return out
+
+
+def postgres_project_count(pg_url: str) -> int:
+    """Proyectos en la base PostgreSQL (0 si aún no tiene tablas)."""
+    from sqlalchemy import inspect
+    eng = get_engine(pg_url)
+    if not inspect(eng).has_table("projects"):
+        return 0
+    with eng.connect() as conn:
+        return int(conn.execute(text("SELECT COUNT(*) FROM projects")).scalar() or 0)
+
+
+def _cli(argv: list[str] | None = None) -> int:
+    """`python -m app.db.migration status|migrate --sqlite <archivo> --pg <url> [--config config.json]`.
+
+    Lo usa el instalador de Windows para ofrecer la copia de SQLite a PostgreSQL al configurar PostgreSQL. Escribe
+    una sola línea JSON (sin secretos) y sale con 0 si todo fue bien.
+    """
+    import argparse
+    ap = argparse.ArgumentParser(prog="python -m app.db.migration")
+    ap.add_argument("action", choices=["status", "migrate", "auto"])
+    ap.add_argument("--sqlite")
+    ap.add_argument("--pg")
+    ap.add_argument("--config")
+    ap.add_argument("--state-dir", help="carpeta de db_state.json (auto; por defecto ORCH_ROOT)")
+    ap.add_argument("--no-migrate", action="store_true", help="auto: solo decide, no copia datos")
+    a = ap.parse_args(argv)
+    if a.action == "auto":
+        return _cli_auto(a)
+    if not a.sqlite or not a.pg:
+        ap.error("status y migrate necesitan --sqlite y --pg")
+    try:
+        if a.action == "status":
+            src = sqlite_counts(Path(a.sqlite))
+            print(json.dumps({"ok": True, "sqlite_projects": src["projects"], "sqlite_tasks": src["tasks"],
+                              "postgres_projects": postgres_project_count(a.pg)}))
+            return 0
+        rep = migrate_sqlite_to_postgres(Path(a.sqlite), a.pg, config_path=Path(a.config) if a.config else None)
+        print(json.dumps({"ok": rep.ok, "source_counts": rep.source_counts, "target_counts": rep.target_counts,
+                          "errors": rep.errors}, ensure_ascii=False))
+        return 0 if rep.ok else 1
+    except Exception as e:  # sin traza: el instalador muestra el mensaje tal cual
+        print(json.dumps({"ok": False, "errors": [f"{type(e).__name__}: {e}"]}, ensure_ascii=False))
+        return 1
+
+
+def _cli_auto(a: Any) -> int:
+    """S2S-117: lo ejecutan start.sh y start.ps1 con el backend parado. Escribe una línea JSON con engine y url."""
+    from app.core.config import DB_PATH, ORCH_ROOT
+    from app.db import autoselect
+    try:
+        res = autoselect.decide(
+            Path(a.sqlite) if a.sqlite else DB_PATH,
+            orch_root=Path(a.state_dir) if a.state_dir else ORCH_ROOT,
+            pg_url=a.pg,
+            config_path=Path(a.config) if a.config else ORCH_ROOT / "config.json",
+            migrate=not a.no_migrate,
+        )
+    except Exception as e:  # noqa: BLE001 — el arranque sigue con SQLite
+        res = {"engine": "sqlite", "url": "", "reason": "error", "message": "no se pudo comprobar PostgreSQL",
+               "detail": f"{type(e).__name__}: {e}"}
+    print(json.dumps({k: res.get(k) for k in ("engine", "url", "reason", "message", "detail", "needs_credentials",
+                                              "migrated")}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(_cli())

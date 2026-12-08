@@ -605,6 +605,20 @@ export function UpdateOverlay() {
                 "Hay cambios locales sin guardar en el repositorio de Spec2Ship. Guárdalos o descártalos antes de aplicar.",
                 "There are unsaved local changes in the Spec2Ship repository. Commit or discard them before applying.",
               )}
+              {Array.isArray(st?.dirty_files) && st.dirty_files.length > 0 && (
+                <ul
+                  style={{
+                    margin: "6px 0 0",
+                    paddingLeft: 18,
+                    fontFamily: "var(--mono, ui-monospace, monospace)",
+                    fontSize: 11.5,
+                  }}
+                >
+                  {st.dirty_files.map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 

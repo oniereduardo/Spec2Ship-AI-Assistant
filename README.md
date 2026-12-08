@@ -82,7 +82,7 @@ backend/.venv/bin/pip install -r backend/requirements.txt
 psql -d postgres -c "CREATE DATABASE spec2ship;"
 (cd backend && ORCH_DATABASE_URL="postgresql+psycopg://localhost:5432/spec2ship" .venv/bin/alembic upgrade head)
 
-# 4. Arrancar el backend (detecta automáticamente PostgreSQL 16 si existe la BD «spec2ship»)
+# 4. Arrancar el backend (usa PostgreSQL 16 si responde; si la base está vacía y SQLite tiene datos, los copia)
 ./start.sh
 # Modo desarrollo con Vite HMR en http://127.0.0.1:5173:
 # ./start.sh --dev
@@ -112,6 +112,29 @@ orch map                             # regenera PROJECT_MAP.md del proyecto
 orch mcp list                        # lista servidores MCP y agentes conectados
 orch update                          # actualiza código, dependencias y reinicia
 ```
+
+### Desinstalar
+
+Quita Spec2Ship del equipo: la carpeta `~/.ai-orchestrator` (código y datos), el arranque automático, los hooks e instrucciones que instaló en tus agentes, su MCP `spec2ship-memory-graph`, los hooks de git de la protección de commits (los tuyos propios no se tocan), los secretos guardados y lo que el instalador dejó fuera de la carpeta. En Windows eso es la entrada del `PATH`, los accesos directos y la tarea programada. En macOS y Linux son la aplicación o el lanzador, los enlaces `org`/`orch` de `/usr/local/bin` y la línea del `PATH` en `~/.zshrc` o `~/.bashrc`. Pide confirmación antes de borrar nada.
+
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.ai-orchestrator\app\uninstall.ps1"
+```
+
+```bash
+# macOS y Linux
+~/.ai-orchestrator/app/uninstall.sh
+```
+
+| Opción (Windows · macOS/Linux) | Qué hace |
+| :--- | :--- |
+| `-DryRun` · `--dry-run` | Muestra qué se quitaría, sin tocar nada |
+| `-KeepData` · `--keep-data` | Conserva `~/.ai-orchestrator`: tus proyectos, tareas, artefactos y copias. Si vuelves a instalar, los recuperas |
+| `-DropDatabase` · `--drop-database` | Borra también la base `spec2ship` de PostgreSQL (pide confirmación aparte). Sin esta opción se conserva |
+| `-Yes` · `--yes` | No pregunta |
+
+`orch uninstall` hace lo mismo desde cualquier terminal (`--dry-run`, `--keep-data`, `--drop-database`, `--yes`). No desinstala Python, Node.js, Git ni PostgreSQL. Si ya no los usas, quítalos desde *Aplicaciones instaladas* (Windows), con `brew uninstall` (macOS) o con el gestor de paquetes (Linux).
 
 ### Complejidad, prioridad y aprobación del plan
 

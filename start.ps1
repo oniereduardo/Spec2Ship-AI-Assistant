@@ -232,7 +232,34 @@ function Get-PostgresBinDir {
 # Nunca pide contraseña (psql -w) ni aborta: en PowerShell 5.1 la salida de error de un ejecutable nativo con
 # ErrorActionPreference=Stop es un error terminante, así que se evalúa con 'Continue'. Las credenciales salen de
 # PGUSER/PGPASSWORD o pgpass.conf, igual que las usará psycopg en el backend.
+# Deja en $script:OrchDbReason por qué no se usa PostgreSQL (no-server, auth, role, no-db, error) (S2S-113).
+$script:OrchDbReason = ''
+$script:OrchDbError = ''
+# S2S-117: con el backend parado, el backend decide la base (python -m app.db.migration auto): crea «spec2ship» si
+# falta y copia los datos de SQLite cuando PostgreSQL está vacío. Devuelve su JSON o $null si no se pudo ejecutar
+# (entonces se usa la detección con psql de Resolve-OrchDatabaseUrl).
+function Invoke-OrchDatabaseAuto {
+  if ($env:ORCH_USE_SQLITE -or $env:ORCH_DATABASE_URL) { return $null }
+  $py = Join-Path $Backend $(if (Test-IsWindowsPlatform) { '.venv\Scripts\python.exe' } else { '.venv/bin/python' })
+  if (-not (Test-Path $py)) { return $null }
+  $prevPref = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  Push-Location $Backend
+  try {
+    # stdout: una línea JSON; stderr (progreso de la copia) va directo a la consola
+    $lines = @(& $py -m app.db.migration auto)
+    $json = $lines | Where-Object { "$_".Trim().StartsWith('{') } | Select-Object -Last 1
+    if (-not $json) { return $null }
+    return ($json | ConvertFrom-Json)
+  } catch {
+    return $null
+  } finally {
+    Pop-Location
+    $ErrorActionPreference = $prevPref
+  }
+}
+
 function Resolve-OrchDatabaseUrl {
+  $script:OrchDbReason = ''; $script:OrchDbError = ''
   if ($env:ORCH_USE_SQLITE) { return $null }
   if ($env:ORCH_DATABASE_URL) { return $env:ORCH_DATABASE_URL }
   $bin = Get-PostgresBinDir
@@ -247,19 +274,41 @@ function Resolve-OrchDatabaseUrl {
   try {
     $global:LASTEXITCODE = 0
     & $pgReady -q 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { return $null }
+    if ($LASTEXITCODE -ne 0) { $script:OrchDbReason = 'no-server'; return $null }
     $global:LASTEXITCODE = 0
-    $hasDb = (& $psql -w -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>$null | Select-Object -First 1)
-    if ($LASTEXITCODE -eq 0 -and "$hasDb".Trim() -eq '1') {
+    $raw = @(& $psql -w -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>&1)
+    $code = $LASTEXITCODE
+    $hasDb = ($raw | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | Select-Object -First 1)
+    if ($code -eq 0 -and "$hasDb".Trim() -eq '1') {
       return 'postgresql+psycopg://localhost:5432/spec2ship'
     }
+    $script:OrchDbError = (($raw | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) -join ' ').Trim()
+    $script:OrchDbReason = if ($code -eq 0) { 'no-db' }
+      elseif ($script:OrchDbError -match 'role ".+" does not exist|el rol .+ no existe') { 'role' }
+      elseif ($script:OrchDbError -match 'password|contrase|autentifica|autentica|fe_sendauth') { 'auth' }
+      else { 'error' }
     return $null
   } catch {
+    $script:OrchDbReason = 'error'; $script:OrchDbError = $_.Exception.Message
     return $null
   } finally {
     $ErrorActionPreference = $prevPref
     $env:PGCONNECT_TIMEOUT = $prevTimeout
   }
+}
+
+# Por qué se usa SQLite habiendo PostgreSQL instalado y cómo arreglarlo (S2S-113)
+function Get-OrchSqliteFallbackMessage {
+  $pgUser = if ($env:PGUSER) { $env:PGUSER } else { $env:USERNAME }
+  $why = switch ($script:OrchDbReason) {
+    'no-server' { 'PostgreSQL está instalado pero no responde en localhost:5432 (¿servicio parado?)' }
+    'auth'      { "PostgreSQL rechazó la contraseña del usuario «$pgUser» o no hay ninguna guardada" }
+    'role'      { "PostgreSQL no tiene el usuario «$pgUser» (define PGUSER=postgres)" }
+    'no-db'     { 'falta la base spec2ship en PostgreSQL' }
+    default     { "PostgreSQL devolvió un error: $($script:OrchDbError)" }
+  }
+  $fix = "powershell -ExecutionPolicy Bypass -File `"$(Join-Path $App 'scripts\install-windows.ps1')`" -ConfigurePostgres"
+  return @("• Se usa SQLite porque $why.", "  Para configurarlo, ejecuta como administrador: $fix")
 }
 
 function Register-OneShotAutoStartTask {
@@ -373,6 +422,8 @@ function Invoke-PreflightCheck {
 if ($DetectDatabaseOnly) {
   $url = Resolve-OrchDatabaseUrl
   if ($url) { Write-Output "postgresql $url" } else { Write-Output 'sqlite' }
+  # El motivo va a la salida de error: la salida normal sigue siendo una sola línea (la leen el instalador y CI)
+  if (-not $url -and $script:OrchDbReason) { Get-OrchSqliteFallbackMessage | ForEach-Object { [Console]::Error.WriteLine($_) } }
   exit 0
 }
 
@@ -408,15 +459,28 @@ if ($pgBin -and (($env:PATH -split [IO.Path]::PathSeparator) -notcontains $pgBin
   # El backend hereda el PATH: así encuentra pg_dump para las copias de seguridad
   $env:PATH = $pgBin + [IO.Path]::PathSeparator + $env:PATH
 }
-$dbUrl = Resolve-OrchDatabaseUrl
-if ($dbUrl) {
-  $env:ORCH_DATABASE_URL = $dbUrl
-  Write-Host '• Base de datos: PostgreSQL 16 (spec2ship)'
-} elseif (-not $env:ORCH_USE_SQLITE -and $pgBin) {
-  Write-Host '• PostgreSQL no respondió o falta la base spec2ship (revisa PGUSER/PGPASSWORD): se usa SQLite' -ForegroundColor Yellow
+$backendUp = [bool](Test-OrchHealth)
+$auto = if ($backendUp) { $null } else { Invoke-OrchDatabaseAuto }
+if ($auto) {
+  # S2S-117: decisión de app.db.migration auto (crea la base y copia los datos de SQLite si hace falta)
+  if ($auto.engine -eq 'postgresql' -and $auto.url) {
+    $env:ORCH_DATABASE_URL = [string]$auto.url
+    Write-Host '• Base de datos: PostgreSQL 16 (spec2ship)'
+  } elseif ($auto.message -and $auto.reason -notin @('no-server', 'forced')) {
+    Write-Host "⚠ Spec2Ship usa SQLite: $($auto.message). Resuélvelo en el panel: Ajustes › Sistema › Base de datos." -ForegroundColor Yellow
+  }
+} elseif (-not $backendUp) {
+  $dbUrl = Resolve-OrchDatabaseUrl
+  if ($dbUrl) {
+    $env:ORCH_DATABASE_URL = $dbUrl
+    Write-Host '• Base de datos: PostgreSQL 16 (spec2ship)'
+  } elseif (-not $env:ORCH_USE_SQLITE -and $pgBin) {
+    # S2S-113: el motivo concreto y cómo arreglarlo, en lugar de pasar a SQLite sin explicación
+    Get-OrchSqliteFallbackMessage | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+  }
 }
 
-if (Test-OrchHealth) {
+if ($backendUp) {
   Write-Host "• Backend ya escuchando en :$($env:ORCH_PORT)"
 } else {
   $proc = Start-Process -WindowStyle Hidden -PassThru -FilePath $Uvicorn `
@@ -428,7 +492,8 @@ if (Test-OrchHealth) {
 
 if ($Dev) {
   Push-Location (Join-Path $App 'frontend')
-  if (-not (Test-Path 'node_modules')) { npm install --no-audit --no-fund | Out-Null }
+  # npm ci no reescribe package-lock.json: un lock modificado bloquearía la siguiente actualización desde el panel.
+  if (-not (Test-Path 'node_modules')) { npm ci --no-audit --no-fund | Out-Null }
   $fe = Start-Process -WindowStyle Hidden -PassThru -FilePath 'cmd.exe' -ArgumentList '/c', 'npm run dev' `
     -RedirectStandardOutput (Join-Path $Logs 'frontend.log') -RedirectStandardError (Join-Path $Logs 'frontend.err.log')
   Set-Content -Path (Join-Path $Logs 'frontend.pid') -Value $fe.Id

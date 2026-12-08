@@ -14,8 +14,19 @@ if ($originUrl -match '^(.*[/:]oniereduardo/)(AI-Orquestor|Spec2Ship-AI-Assistan
   git remote set-url origin ($Matches[1] + 'Spec2Ship-Project-Assistant' + $Matches[3])
   Write-Host "→ Remoto actualizado: $(git remote get-url origin)"
 }
+# La actualización desde el panel deja la instalación anclada al tag publicado (sin rama): se vuelve a la rama
+# recordada (por defecto main) para que git pull pueda seguir.
+& git symbolic-ref --quiet HEAD 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  $branch = (& git config --get spec2ship.branch 2>$null)
+  if (-not $branch) { $branch = 'main' }
+  Write-Host "→ La instalación está en la versión publicada $(git describe --tags --always); vuelve a la rama $branch…"
+  git checkout --quiet $branch
+  if ($LASTEXITCODE -ne 0) { Write-Host "✗ No se pudo volver a la rama $branch."; exit 1 }
+}
 Write-Host "→ Descargando cambios ($(git rev-parse --abbrev-ref HEAD))…"
 git pull --ff-only --quiet
+if ($LASTEXITCODE -ne 0) { Write-Host '✗ git pull falló; revisa la conexión o el estado del repositorio.'; exit 1 }
 Write-Host '→ Dependencias del backend…'
 & (Join-Path $App 'backend\.venv\Scripts\python.exe') -m pip install -q -r (Join-Path $App 'backend\requirements.txt')
 Write-Host '→ Dependencias y compilación del panel…'

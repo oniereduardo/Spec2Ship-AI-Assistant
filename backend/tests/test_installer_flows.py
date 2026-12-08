@@ -976,9 +976,304 @@ class TestWindowsInstallHelp:
 
     def test_failure_path_calls_the_help(self):
         text = INSTALL_PS1.read_text(encoding="utf-8-sig")
-        catch = text[text.index("    Install-Orch\n    $global:LASTEXITCODE = 0"):]
+        catch = text[text.index("{ Install-Orch }\n    $global:LASTEXITCODE = 0"):]
         assert "Show-InstallHelp $_.Exception.Message" in catch.split("} finally {")[0]
 
     def test_manual_guide_anchor_exists(self):
         guide = (APP_ROOT / "docs" / "windows-install.md").read_text(encoding="utf-8")
         assert "\n## Instalación manual\n" in guide and "\n## Instalación automática\n" in guide
+
+
+# ============================================================================
+# S2S-113: progreso visible con winget y PostgreSQL configurado de verdad
+# ============================================================================
+
+_FAKE_PSQL = r"""#!/bin/sh
+# psql simulado: un servidor con el usuario postgres, la contraseña de $FAKE_PG_STATE/password y la base
+# spec2ship si existe $FAKE_PG_STATE/db. Lee la contraseña como libpq: PGPASSWORD o pgpass.conf.
+S="$FAKE_PG_STATE"
+echo "$*" >> "$S/psql-args.log"
+pass="$PGPASSWORD"
+if [ -z "$pass" ] && [ -f "$APPDATA/postgresql/pgpass.conf" ]; then
+  pass=$(grep '^localhost:5432:\*:postgres:' "$APPDATA/postgresql/pgpass.conf" | head -1 | cut -d: -f5)
+fi
+if [ -n "$FAKE_HBA" ] && grep -q '^host all postgres 127.0.0.1/32 trust' "$FAKE_HBA"; then pass=$(cat "$S/password"); fi
+user="${PGUSER:-postgres}"; db=postgres; prev=""
+for a in "$@"; do [ "$prev" = "-U" ] && user="$a"; [ "$prev" = "-d" ] && db="$a"; prev="$a"; done
+if [ "$user" != "postgres" ]; then echo "psql: error: FATAL:  role \"$user\" does not exist" >&2; exit 2; fi
+if [ "$pass" != "$(cat "$S/password")" ]; then
+  echo "psql: error: FATAL:  ${FAKE_PG_AUTH_MSG:-password authentication failed for user \"postgres\"}" >&2; exit 2
+fi
+if [ "$db" = "spec2ship" ] && [ ! -f "$S/db" ]; then echo 'psql: error: FATAL:  database "spec2ship" does not exist' >&2; exit 2; fi
+case "$*" in
+  *"CREATE DATABASE spec2ship"*) touch "$S/db"; exit 0;;
+  *"pg_database"*) [ -f "$S/db" ] && echo 1; exit 0;;
+  *"-f -"*) cat > "$S/stdin.sql"; exit 0;;
+  *) echo 1; exit 0;;
+esac
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Usa winget/psql simulados con scripts sh; en Windows real lo cubre windows-postgres.yml")
+class TestWindowsInstallerS2S113:
+    """S2S-113: barra de progreso al instalar con winget y PostgreSQL listo para Spec2Ship (o el motivo de SQLite)."""
+
+    @staticmethod
+    def _bin(tmp_path: Path, *, ready_code: int = 0, winget: str | None = None) -> Path:
+        b = tmp_path / "fakebin"
+        b.mkdir(exist_ok=True)
+        (b / "pg_isready").write_text(f"#!/bin/sh\nexit {ready_code}\n", encoding="utf-8")
+        (b / "psql").write_text(_FAKE_PSQL, encoding="utf-8")
+        if winget is not None:
+            (b / "winget").write_text("#!/bin/sh\n" + winget, encoding="utf-8")
+        for f in b.iterdir():
+            f.chmod(0o755)
+        return b
+
+    @staticmethod
+    def _state(tmp_path: Path, password: str = "clave-buena", db: bool = False) -> Path:
+        s = tmp_path / "pgstate"
+        s.mkdir(exist_ok=True)
+        (s / "password").write_text(password, encoding="utf-8")
+        if db:
+            (s / "db").touch()
+        return s
+
+    def _run(self, tmp_path: Path, body: str, fake: Path, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        root = tmp_path / "orch-root"
+        (root / "logs").mkdir(parents=True, exist_ok=True)
+        env = _pwsh_env(tmp_path, {
+            "PATH": f"{fake}:/usr/bin:/bin", "ORCH_ROOT": str(root), "ORCH_STATE_DIR": str(tmp_path / "state"),
+            "APPDATA": str(tmp_path / "appdata"), "FAKE_PG_STATE": str(tmp_path / "pgstate"), **(extra or {})})
+        for k in ("PGUSER", "PGPASSWORD", "ORCH_DATABASE_URL", "ORCH_USE_SQLITE"):
+            if not extra or k not in extra:
+                env.pop(k, None)
+        code = f"""
+        $ErrorActionPreference = 'Stop'
+        . '{INSTALL_PS1}'
+        $script:PgReadyWaitSeconds = 1
+        $global:progress = New-Object System.Collections.ArrayList
+        function Write-Progress {{ param($Activity, $Status, [int]$Id, [int]$ParentId, [int]$PercentComplete = -1, [switch]$Completed)
+          [void]$global:progress.Add([pscustomobject]@{{ id = $Id; status = $Status; pct = $PercentComplete; done = [bool]$Completed }}) }}
+        {body}
+        """
+        return subprocess.run([pwsh, "-NoProfile", "-Command", code], env=env, capture_output=True, text=True, timeout=90)
+
+    @staticmethod
+    def _json(res: subprocess.CompletedProcess) -> dict:
+        assert res.returncode == 0, res.stderr + res.stdout
+        line = [ln for ln in res.stdout.splitlines() if ln.startswith("JSON:")][-1]
+        return json.loads(line[5:])
+
+    # --- CA-01, CA-02: progreso visible ------------------------------------------------------------------
+    def test_ca01_ca02_winget_install_shows_progress_heartbeat_and_reaches_100(self, tmp_path):
+        fake = self._bin(tmp_path, winget='echo "winget $*"\nsleep 3\nexit 0\n')
+        res = self._run(tmp_path, """
+          $script:ToolSeconds.git = 4; $script:ToolSeconds.node = 4
+          $a = Install-ToolWithWinget -Tool 'git' -Index 1 -Total 2 -HeartbeatSeconds 1 -PollMilliseconds 200
+          $b = Install-ToolWithWinget -Tool 'node' -Index 2 -Total 2 -HeartbeatSeconds 1 -PollMilliseconds 200
+          Write-Output ('JSON:' + (@{ a = $a; b = $b; p = @($global:progress) } | ConvertTo-Json -Depth 4 -Compress))
+        """, fake)
+        r = self._json(res)
+        assert r["a"] is True and r["b"] is True
+        child = [p for p in r["p"] if p["id"] == 2 and not p["done"]]
+        overall = [p["pct"] for p in r["p"] if p["id"] == 1 and not p["done"]]
+        assert child and all("No cierres esta ventana" in p["status"] for p in child)
+        assert any("suele tardar 1-2 min" in p["status"] for p in child)
+        assert max(p["pct"] for p in child) < 100  # el 100 % solo al terminar winget
+        assert overall == sorted(overall) and overall[-1] == 100 and any(0 < x < 100 for x in overall)
+        assert any(p["id"] == 1 and p["done"] for p in r["p"])
+        out = res.stdout
+        assert "Instalando Git 2.x (1 de 2) con winget" in out and "No cierres esta ventana" in out
+        assert "… Git 2.x ·" in out  # latido en texto, visible aunque la consola no pinte la barra
+        assert "Git 2.x instalado · 100 %" in out and "Node.js 18+ LTS y npm instalado · 100 %" in out
+        assert "winget install --id Git.Git" in (tmp_path / "orch-root" / "logs" / "install-git.log").read_text()
+
+    def test_winget_failure_reports_code_and_log_tail(self, tmp_path):
+        fake = self._bin(tmp_path, winget='echo "Installer failed: 0x80070005"\nexit 5\n')
+        res = self._run(tmp_path, """
+          $ok = Install-ToolWithWinget -Tool 'python' -HeartbeatSeconds 1 -PollMilliseconds 100
+          Write-Output ('JSON:' + (@{ ok = $ok } | ConvertTo-Json -Compress))
+        """, fake)
+        assert self._json(res)["ok"] is False
+        assert "winget devolvió el código 5" in res.stdout and "0x80070005" in res.stdout
+        assert "install-python.log" in res.stdout
+
+    def test_ca09_postgres_password_goes_in_a_temporary_option_file_not_in_argv(self, tmp_path):
+        args_file = tmp_path / "winget-args.txt"
+        winget = (f'echo "$@" > "{args_file}"\n'
+                  'prev=""; for a in "$@"; do case "$prev" in --override) of=$(echo "$a" | sed \'s/.*--optionfile "\\{0,1\\}\\([^"]*\\)"\\{0,1\\}.*/\\1/\'); cp "$of" "' + str(tmp_path / "copia.ini") + '";; esac; prev="$a"; done\n'
+                  'exit 0\n')
+        fake = self._bin(tmp_path, winget=winget)
+        res = self._run(tmp_path, """
+          $script:PgNewPassword = 'S3creta-no-visible'
+          $ok = Install-ToolWithWinget -Tool 'postgresql' -HeartbeatSeconds 1 -PollMilliseconds 100
+          Write-Output ('JSON:' + (@{ ok = $ok } | ConvertTo-Json -Compress))
+        """, fake)
+        assert self._json(res)["ok"] is True
+        argv = args_file.read_text()
+        assert "--mode unattended" in argv and "--optionfile" in argv and "S3creta-no-visible" not in argv
+        assert (tmp_path / "copia.ini").read_text() == "superpassword=S3creta-no-visible\nserverport=5432\n"
+        optfile = re.search(r"--optionfile (\S+\.ini)", argv).group(1)
+        assert not Path(optfile).exists(), "el archivo de opciones con la contraseña debe borrarse"
+        assert "S3creta-no-visible" not in res.stdout + res.stderr
+
+    # --- CA-03: PostgreSQL recién instalado ----------------------------------------------------------------
+    def test_ca03_fresh_install_saves_credentials_creates_database_and_never_prints_password(self, tmp_path):
+        self._state(tmp_path, password="Nueva-123")
+        fake = self._bin(tmp_path)
+        res = self._run(tmp_path, """
+          $r = Initialize-OrchPostgres -NewPassword 'Nueva-123'
+          Write-Output ('JSON:' + (@{ r = $r; pguser = $env:PGUSER } | ConvertTo-Json -Compress))
+        """, fake)
+        r = self._json(res)
+        assert r["r"]["engine"] == "postgresql" and r["pguser"] == "postgres"
+        assert (tmp_path / "pgstate" / "db").exists()
+        pgpass = (tmp_path / "appdata" / "postgresql" / "pgpass.conf").read_text()
+        assert pgpass == "localhost:5432:*:postgres:Nueva-123\n127.0.0.1:5432:*:postgres:Nueva-123\n"
+        assert "Nueva-123" not in res.stdout + res.stderr
+        assert "Nueva-123" not in (tmp_path / "pgstate" / "psql-args.log").read_text()
+        assert "Spec2Ship usará PostgreSQL" in res.stdout
+
+    # --- CA-04: ya instalado, sin credenciales, el usuario escribe la contraseña ------------------------------
+    def test_ca04_existing_postgres_asks_password_saves_it_and_keeps_other_pgpass_lines(self, tmp_path):
+        self._state(tmp_path, password="la-de-siempre")
+        (tmp_path / "appdata" / "postgresql").mkdir(parents=True)
+        (tmp_path / "appdata" / "postgresql" / "pgpass.conf").write_text("db.example.com:5432:*:otro:xyz\n")
+        fake = self._bin(tmp_path)
+        res = self._run(tmp_path, """
+          function Test-InteractiveConsole { $true }
+          $global:answers = New-Object System.Collections.Queue
+          '1', 'mala', '1', 'la-de-siempre' | ForEach-Object { $global:answers.Enqueue($_) }
+          function Read-Host { param([string]$Prompt, [switch]$AsSecureString)
+            $v = $global:answers.Dequeue(); Write-Host "[pregunta] $Prompt"
+            if ($AsSecureString) { return (ConvertTo-SecureString $v -AsPlainText -Force) } else { return $v } }
+          $r = Initialize-OrchPostgres
+          Write-Output ('JSON:' + (@{ r = $r } | ConvertTo-Json -Compress))
+        """, fake)
+        r = self._json(res)
+        assert r["r"]["engine"] == "postgresql"
+        assert res.stdout.count("¿Qué quieres hacer?") == 2  # la contraseña mala vuelve al menú
+        assert "Restablecerla" in res.stdout and "Seguir con SQLite" in res.stdout
+        pgpass = (tmp_path / "appdata" / "postgresql" / "pgpass.conf").read_text().splitlines()
+        assert pgpass == ["db.example.com:5432:*:otro:xyz", "localhost:5432:*:postgres:la-de-siempre",
+                          "127.0.0.1:5432:*:postgres:la-de-siempre"]
+        assert (tmp_path / "pgstate" / "db").exists()
+        assert "la-de-siempre" not in res.stdout
+
+    # --- CA-06: no sabe la contraseña: SQLite con motivo y cómo cambiarlo ---------------------------------------
+    def test_ca06_user_chooses_sqlite_or_no_console_and_summary_explains_how_to_switch(self, tmp_path):
+        self._state(tmp_path, password="desconocida")
+        fake = self._bin(tmp_path)
+        res = self._run(tmp_path, """
+          function Test-InteractiveConsole { $true }
+          function Read-Host { param([string]$Prompt, [switch]$AsSecureString) return '3' }
+          $a = Initialize-OrchPostgres
+          function Test-InteractiveConsole { $false }
+          $b = Initialize-OrchPostgres
+          Show-DatabaseSummary $b
+          Write-Output ('JSON:' + (@{ a = $a; b = $b } | ConvertTo-Json -Compress))
+        """, fake)
+        r = self._json(res)
+        assert r["a"]["engine"] == "sqlite" and r["a"]["reason"] == "skipped"
+        assert r["b"]["engine"] == "sqlite" and r["b"]["reason"] == "auth"
+        assert "Base de datos: SQLite, porque PostgreSQL rechazó la contraseña" in res.stdout
+        assert "install-windows.ps1" in res.stdout and "-ConfigurePostgres" in res.stdout
+        assert not (tmp_path / "appdata" / "postgresql" / "pgpass.conf").exists()
+
+    # --- CA-05: instalación a medias o servidor parado ----------------------------------------------------------
+    def test_ca05_server_down_and_missing_database_are_explained_or_completed(self, tmp_path):
+        self._state(tmp_path, password="ci-pass")
+        fake = self._bin(tmp_path, ready_code=2)
+        res = self._run(tmp_path, """
+          $r = Initialize-OrchPostgres
+          Write-Output ('JSON:' + (@{ r = $r } | ConvertTo-Json -Compress))
+        """, fake)
+        assert self._json(res)["r"]["reason"] == "no-server"
+        # Con credenciales ya configuradas (PGUSER/PGPASSWORD, como en CI) y sin la base: la crea, sin tocar pgpass
+        (tmp_path / "fakebin" / "pg_isready").write_text("#!/bin/sh\nexit 0\n")
+        res = self._run(tmp_path, """
+          $r = Initialize-OrchPostgres
+          Write-Output ('JSON:' + (@{ r = $r } | ConvertTo-Json -Compress))
+        """, fake, {"PGUSER": "postgres", "PGPASSWORD": "ci-pass"})
+        assert self._json(res)["r"]["engine"] == "postgresql"
+        assert (tmp_path / "pgstate" / "db").exists() and "Base spec2ship creada" in res.stdout
+        assert not (tmp_path / "appdata" / "postgresql" / "pgpass.conf").exists()
+
+    def test_failure_reasons_in_english_and_spanish_and_pgpass_escaping(self, tmp_path):
+        fake = self._bin(tmp_path)
+        res = self._run(tmp_path, """
+          $r = @{
+            en_auth = Get-PostgresFailReason 'FATAL:  password authentication failed for user "postgres"'
+            es_auth = Get-PostgresFailReason 'FATAL:  la autentificación password falló para el usuario «postgres»'
+            nopass  = Get-PostgresFailReason 'fe_sendauth: no password supplied'
+            es_role = Get-PostgresFailReason 'FATAL:  el rol «maria» no existe'
+            en_role = Get-PostgresFailReason 'FATAL:  role "maria" does not exist'
+            down    = Get-PostgresFailReason 'could not connect to server: Connection refused'
+            esc     = ConvertTo-PgPassField 'a:b\\c'
+          }
+          Write-Output ('JSON:' + ($r | ConvertTo-Json -Compress))
+        """, fake)
+        r = self._json(res)
+        assert r == {"en_auth": "auth", "es_auth": "auth", "nopass": "auth", "es_role": "role", "en_role": "role",
+                     "down": "no-server", "esc": "a\\:b\\\\c"}
+
+    def test_reset_password_uses_temporary_local_trust_and_restores_pg_hba(self, tmp_path):
+        self._state(tmp_path, password="olvidada")
+        fake = self._bin(tmp_path)
+        data = tmp_path / "PostgreSQL 16" / "data"
+        data.mkdir(parents=True)
+        hba = data / "pg_hba.conf"
+        original = "# TYPE DATABASE USER ADDRESS METHOD\r\nhost all all 127.0.0.1/32 scram-sha-256\r\n"
+        hba.write_bytes(original.encode())
+        res = self._run(tmp_path, f"""
+          function Test-IsAdmin {{ $true }}
+          function Get-PostgresService {{ [pscustomobject]@{{ Name = 'postgresql-x64-16'; Status = 'Running' }} }}
+          function Get-ItemProperty {{ [pscustomobject]@{{ ImagePath = '"C:\\pg\\pg_ctl.exe" runservice -N "postgresql-x64-16" -D "{data}" -w' }} }}
+          $global:restarts = 0
+          function Restart-Service {{ $global:restarts++ }}
+          $ok = Reset-PostgresPassword '{fake}' "N'ueva"
+          Write-Output ('JSON:' + (@{{ ok = $ok; restarts = $global:restarts }} | ConvertTo-Json -Compress))
+        """, fake, {"FAKE_HBA": str(hba)})
+        r = self._json(res)
+        assert r == {"ok": True, "restarts": 2}
+        assert hba.read_bytes() == original.encode(), "pg_hba.conf debe quedar exactamente como estaba"
+        assert not (data / "pg_hba.conf.s2s-bak").exists()
+        assert (tmp_path / "pgstate" / "stdin.sql").read_text().strip() == "ALTER USER postgres WITH PASSWORD 'N''ueva';"
+        assert "N'ueva" not in (tmp_path / "pgstate" / "psql-args.log").read_text() + res.stdout
+
+    # --- CA-07: la ventana original tras la elevación UAC --------------------------------------------------------
+    def test_ca07_original_window_says_install_continues_in_admin_window(self):
+        src = INSTALL_PS1.read_text(encoding="utf-8-sig")
+        uac = src[src.index("function Request-UacElevation"):src.index("function Refresh-SessionPath")]
+        assert "La instalación continúa en la ventana de Administrador" in uac and "puedes cerrarla" in uac
+        assert "-ConfigurePostgres" in uac  # el modo solo-PostgreSQL sobrevive a la elevación
+
+    # --- CA-08: start.ps1 dice por qué usa SQLite y cómo arreglarlo ----------------------------------------------
+    @pytest.mark.parametrize("password,db,extra,expected", [
+        ("otra", True, {}, "rechazó la contraseña"),
+        ("clave", False, {"PGPASSWORD": "clave"}, "falta la base spec2ship"),
+        ("clave", True, {"PGUSER": "maria", "PGPASSWORD": "clave"}, "no tiene el usuario «maria»"),
+    ])
+    def test_ca08_start_ps1_explains_why_sqlite(self, tmp_path, password, db, extra, expected):
+        pwsh = _find_pwsh()
+        if not pwsh:
+            pytest.skip("pwsh no disponible")
+        self._state(tmp_path, password=password, db=db)
+        fake = self._bin(tmp_path)
+        env = _pwsh_env(tmp_path, {"PATH": f"{fake}:/usr/bin:/bin", "APPDATA": str(tmp_path / "appdata"),
+                                   "FAKE_PG_STATE": str(tmp_path / "pgstate"), **extra})
+        for k in ("PGUSER", "PGPASSWORD", "ORCH_DATABASE_URL", "ORCH_USE_SQLITE"):
+            if k not in extra:
+                env.pop(k, None)
+        res = subprocess.run([pwsh, "-NoProfile", "-File", str(START_PS1), "-DetectDatabaseOnly"],
+                             env=env, capture_output=True, text=True, timeout=30)
+        assert res.returncode == 0 and res.stdout.strip() == "sqlite"
+        assert expected in res.stderr and "-ConfigurePostgres" in res.stderr
+
+    def test_installer_and_start_ps1_still_parse_and_keep_bom(self):
+        for p in (INSTALL_PS1, START_PS1):
+            assert p.read_bytes().startswith(b"\xef\xbb\xbf")

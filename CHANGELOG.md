@@ -5,7 +5,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [0.3.0] - 2026-12-08
+
 ### Añadido
+- **Paso automático de SQLite a PostgreSQL (`S2S-117`):**
+  - Al arrancar, también al terminar una actualización desde el panel, Spec2Ship crea la base `spec2ship` si PostgreSQL responde con las credenciales guardadas. Si PostgreSQL está vacío y SQLite tiene datos, los copia, conserva SQLite intacto y lo avisa en el panel.
+  - Si la copia falla o falta la contraseña, sigue con SQLite y explica el motivo. Si PostgreSQL ya tiene proyectos, no copia nada.
+  - Nueva tarjeta **Ajustes › Sistema › Base de datos**: muestra la base en uso y permite escribir la contraseña de `postgres` y pasar a PostgreSQL sin ejecutar scripts. En Windows permite también restablecerla: solo hay que aceptar el aviso de UAC (nuevo `install-windows.ps1 -ConfigurePostgres -ResetPassword`, sin preguntas).
+  - Antes, `start.sh` y `start.ps1` pasaban a PostgreSQL en cuanto existía la base, aunque estuviera vacía, y el panel arrancaba sin proyectos.
 - **Asignación automática y trabajo en paralelo entre agentes (`S2S-108`):**
   - Las tareas llevan **rol requerido** (`required_role`, del catálogo de Agentes) y se asignan solas al crearlas o planificarlas: agente **activo** con ese rol y menos carga; si los del rol están inactivos, el activo disponible; si no hay activos, el inactivo con el rol. Nunca a un agente deshabilitado. Ajuste «Asignar tareas automáticamente» y aviso en el buzón del agente.
   - **Reservas de archivos:** una tarea en implementación reserva los archivos de su plan, sus commits y sus relevos. `orch files check|claim|locks`, aviso en `orch claim` y hook `pre-commit` opcional (un solo interruptor en Ajustes para todos los proyectos, también los que se registren después) que impide a un agente commitear archivos reservados por otro.
@@ -90,6 +97,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - La carpeta de datos sigue siendo `~/.ai-orchestrator`.
 
 ### Corregido
+- **Actualizar desde el panel (`S2S-116`):**
+  - `orch-update` vuelve a la rama de la instalación (la recuerda `git config spec2ship.branch`, por defecto `main`) cuando el panel la dejó en el tag publicado. Antes, `git pull` fallaba.
+  - Si hay cambios locales que bloquean «Aplicar actualización», el panel nombra los archivos.
+  - En Windows, una actualización cuyo `git checkout`, `pip` o `npm` falla queda en error con el paso que falló. Antes se daba por completada.
+  - La actualización ejecuta siempre `npm ci`: una versión con dependencias nuevas del panel compila. El arranque sin `node_modules` también usa `npm ci` y no reescribe `package-lock.json`, que bloqueaba la siguiente actualización.
+  - `apply_update.sh` ya no aborta sin locale UTF-8 (`$TAG…` leía el byte de «…» como parte del nombre de la variable).
+- **Desinstalación (`S2S-114`):** `orch uninstall` fallaba siempre (importaba `app.services.uninstall`, que ya no existe). Ahora también retira el MCP de Spec2Ship de los agentes, los hooks de git de la protección de commits (nunca uno ajeno), la entrada del `PATH`, los accesos directos y la tarea programada en Windows, y los lanzadores, enlaces de `/usr/local/bin` y la línea del perfil de shell en macOS/Linux. Nuevos `uninstall.ps1` y `uninstall.sh` (paran Spec2Ship, piden confirmación y, en Windows, borran la carpeta al terminar), opción `--drop-database` y sección «Desinstalar» en el README.
+- **Instalador de Windows (`S2S-113`):**
+  - Muestra una barra de progreso al instalar con `winget` (global «N de M» y por herramienta, con el tiempo que lleva, lo que suele tardar y «No cierres esta ventana») y un aviso en texto cada 30 s. Antes, PostgreSQL tardaba minutos sin mostrar nada y parecía colgado.
+  - Deja PostgreSQL listo para Spec2Ship: contraseña de `postgres` elegida o generada, guardada en `pgpass.conf` con `PGUSER`, y base `spec2ship` creada. Antes se instalaba sin credenciales y Spec2Ship pasaba a SQLite sin explicar por qué.
+  - Con PostgreSQL ya instalado o a medias: arranca el servicio si está parado y deja escribir o restablecer la contraseña, o seguir con SQLite con el motivo. Nuevo modo `install-windows.ps1 -ConfigurePostgres` para hacerlo después. Si los datos estaban en SQLite y la base de PostgreSQL está vacía, ofrece copiarlos (`python -m app.db.migration status|migrate`).
+  - `start.ps1` explica por qué usa SQLite (servicio parado, contraseña, usuario, falta la base) y cómo arreglarlo. La ventana original indica que la instalación continúa en la de administrador.
 - **Asistente (Paso 2 · Proyectos):** sustituido el `<select>` nativo de analizador por un menú desplegable `.glass` (`AnalyzerSelect`) alineado exactamente con el ancho y borde de cada tarjeta de proyecto (sin desfase ni desbordamiento, y con apertura hacia arriba si falta espacio abajo).
 - **Tablero:** con nombres de proyecto largos o ventanas estrechas, el código de la tarea bajaba a una segunda línea. Ahora la cabecera de la tarjeta ocupa una línea, la etiqueta del proyecto se recorta con «…» (nombre completo al pasar el ratón) y el código y el número quedan arriba a la derecha.
 - **Instalador:**

@@ -417,9 +417,27 @@ if [[ ! -x .venv/bin/uvicorn ]]; then
   "$PY" -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q -r requirements.txt
 fi
 
-if [[ -z "${ORCH_USE_SQLITE:-}" && -z "${ORCH_DATABASE_URL:-}" ]] && command -v pg_isready >/dev/null 2>&1 && pg_isready -q 2>/dev/null; then
-  if command -v psql >/dev/null 2>&1 && PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-3}" psql -w -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>/dev/null | grep -q 1; then
-    export ORCH_DATABASE_URL="postgresql+psycopg://localhost:5432/spec2ship"
+# S2S-117: con el backend parado, elige la base y, si PostgreSQL está vacío y SQLite tiene datos, los copia
+# (SQLite se conserva). Si algo falla sigue con SQLite y el panel explica por qué (Ajustes › Sistema).
+if [[ -z "${ORCH_USE_SQLITE:-}" && -z "${ORCH_DATABASE_URL:-}" ]] && ! port_in_use "$ORCH_PORT"; then
+  db_json="$(.venv/bin/python -m app.db.migration auto | tail -n 1)" || db_json=""
+  db_pick="$(printf '%s' "$db_json" | .venv/bin/python -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.read() or "{}")
+except ValueError:
+    d = {}
+url = d.get("url", "") if d.get("engine") == "postgresql" else ""
+quiet = d.get("reason") in ("", None, "no-server", "forced")
+print(url + "\t" + ("" if url or quiet else d.get("message", "")))
+' 2>/dev/null || true)"
+  db_url="${db_pick%%$'\t'*}"
+  db_msg="${db_pick#*$'\t'}"
+  if [[ -n "$db_url" ]]; then
+    export ORCH_DATABASE_URL="$db_url"
+    echo "• Base de datos: PostgreSQL (spec2ship)"
+  elif [[ -n "$db_msg" ]]; then
+    echo "⚠ Spec2Ship usa SQLite: ${db_msg}. Resuélvelo en el panel: Ajustes › Sistema › Base de datos." >&2
   fi
 fi
 
@@ -433,7 +451,7 @@ fi
 
 if [[ $DEV == 1 ]]; then
   cd "$APP/frontend"
-  [[ -d node_modules ]] || { echo "→ Instalando dependencias del frontend…"; npm install --no-audit --no-fund >/dev/null; }
+  [[ -d node_modules ]] || { echo "→ Instalando dependencias del frontend…"; npm ci --no-audit --no-fund >/dev/null; }
   if port_in_use 5173; then
     echo "• Frontend ya escuchando en :5173"
   else

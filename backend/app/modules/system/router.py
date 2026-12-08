@@ -4,8 +4,8 @@ import platform
 import shutil
 import sys
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from app.core.config import APP_ROOT, ORCH_ROOT, app_version
 from app.modules.agents import instructions
@@ -80,5 +80,56 @@ def set_autostart(body: AutostartIn):
         raise HTTPException(400, "Cambiar el arranque automático exige confirmación explícita")
     try:
         return autostart.enable() if body.enabled else autostart.disable()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ── S2S-117: base de datos (Ajustes › Sistema) ────────────────────────────────────────────────────────────────────
+
+def _only_paired_panel(request: Request) -> None:
+    """Guardar una contraseña o reiniciar Spec2Ship solo desde un navegador emparejado: un agente tiene el token
+    Bearer, pero no la cookie HttpOnly del panel."""
+    from app.core import panel_session
+    if not panel_session.valid(request.cookies.get(panel_session.COOKIE)):
+        raise HTTPException(403, "Cambiar la base de datos solo se puede desde un navegador emparejado con el panel")
+
+
+@router.get("/database")
+def database_status():
+    from app.modules.system import database_switch
+    return database_switch.status()
+
+
+class PostgresPasswordIn(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+    user: str = Field(default="postgres", pattern=r"^[A-Za-z_][A-Za-z0-9_.-]{0,62}$")
+
+
+@router.post("/database/credentials")
+def database_credentials(body: PostgresPasswordIn, request: Request):
+    from app.modules.system import database_switch
+    _only_paired_panel(request)
+    try:
+        return database_switch.save_password_and_restart(body.password, body.user)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/database/reset-postgres")
+def database_reset_postgres(request: Request):
+    from app.modules.system import database_switch
+    _only_paired_panel(request)
+    try:
+        return database_switch.reset_and_restart()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/database/retry")
+def database_retry(request: Request):
+    from app.modules.system import database_switch
+    _only_paired_panel(request)
+    try:
+        return database_switch.retry()
     except ValueError as e:
         raise HTTPException(400, str(e))

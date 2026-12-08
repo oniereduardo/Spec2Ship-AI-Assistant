@@ -45,7 +45,12 @@ trap on_err ERR
 
 cd "$APP_ROOT"
 
-set_state "applying" 25 "Aplicando archivos de la versión $TAG…"
+# Se recuerda la rama antes de anclar la instalación al tag: orch-update vuelve a ella para seguir con git pull.
+if branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)"; then
+  git config spec2ship.branch "$branch"
+fi
+
+set_state "applying" 25 "Aplicando archivos de la versión ${TAG}…"
 git checkout --detach --force "refs/tags/$TAG"
 
 set_state "applying" 50 "Actualizando dependencias del backend…"
@@ -56,9 +61,8 @@ fi
 if [[ -d "$APP_ROOT/frontend" ]] && command -v npm >/dev/null 2>&1; then
   set_state "applying" 75 "Compilando interfaz web…"
   cd "$APP_ROOT/frontend"
-  if [[ ! -d node_modules ]]; then
-    npm install --no-audit --no-fund >/dev/null
-  fi
+  # npm ci siempre: la versión nueva puede traer dependencias nuevas y npm ci no reescribe package-lock.json.
+  npm ci --no-audit --no-fund >/dev/null
   npm run build >/dev/null
   cd "$APP_ROOT"
 fi

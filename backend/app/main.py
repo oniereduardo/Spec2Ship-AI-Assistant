@@ -108,6 +108,11 @@ async def lifespan(_: FastAPI):
     _refresh_agent_instructions()
     _refresh_agent_mcp_tokens()
     _reassign_from_disabled_agents()
+    try:  # S2S-117: aviso si el arranque copió los datos a PostgreSQL o tuvo que seguir con SQLite
+        from .modules.system import database_switch
+        database_switch.notify_startup()
+    except Exception:  # noqa: BLE001 — nunca impide arrancar
+        logging.getLogger(__name__).exception("No se pudo avisar del estado de la base de datos")
     try:
         from .modules.tasks.git_guard import refresh_on_startup
         refresh_on_startup()  # S2S-108: hooks pre-commit al día

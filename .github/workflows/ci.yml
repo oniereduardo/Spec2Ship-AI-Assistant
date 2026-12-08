@@ -59,8 +59,9 @@ jobs:
         working-directory: backend
         shell: bash
         run: |
-          grep -E "^(FAILED|ERROR) " pytest.log | head -20 | while IFS= read -r l; do echo "::error title=pytest::${l}"; done
-          grep -E "^E  " pytest.log | head -30 | sed 's/%/%25/g' | paste -sd '\n' - | sed ':a;N;$!ba;s/\n/%0A/g' | sed 's/^/::error title=pytest (detalle)::/' || true
+          # -a: con alguna salida no UTF-8 grep tomaba el log por binario y solo decía «Binary file pytest.log matches»
+          grep -aE "^(FAILED|ERROR) " pytest.log | head -20 | while IFS= read -r l; do echo "::error title=pytest::${l}"; done
+          grep -aE "^E  " pytest.log | head -30 | sed 's/%/%25/g' | paste -sd '\n' - | sed ':a;N;$!ba;s/\n/%0A/g' | sed 's/^/::error title=pytest (detalle)::/' || true
       - name: Panel (dependencias, pruebas y compilación)
         working-directory: frontend
         run: |
@@ -157,3 +158,37 @@ jobs:
           } catch {
             Fail ($_.Exception.Message + ' @ ' + $_.InvocationInfo.PositionMessage)
           }
+
+      # S2S-114: uninstall.ps1 quita la carpeta, el PATH, los accesos directos y el estado del instalador
+      - name: uninstall.ps1 lo quita todo (Windows PowerShell 5.1)
+        shell: powershell
+        env:
+          ORCH_ROOT: ${{ runner.temp }}\orch
+          ORCH_PORT: "8123"
+        run: |
+          function Fail([string]$msg) { Write-Host "::error title=uninstall-windows::$($msg -replace '%', '%25')"; exit 1 }
+          $bin = "$env:ORCH_ROOT\bin"
+          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spec2Ship Project Assistant.lnk'
+          function Test-InPath([string]$Scope) { return ((([Environment]::GetEnvironmentVariable('Path', $Scope)) -split ';') -contains $bin) }
+          Write-Host "Antes: PATH usuario=$(Test-InPath 'User') · PATH sistema=$(Test-InPath 'Machine') · acceso directo=$(Test-Path $lnk)"
+          & "$env:ORCH_ROOT\app\uninstall.ps1" -DryRun
+          if ($LASTEXITCODE -ne 0) { Fail "uninstall.ps1 -DryRun salió con $LASTEXITCODE" }
+          if (-not (Test-Path "$env:ORCH_ROOT\config.json")) { Fail '-DryRun no debe borrar nada' }
+          $out = & "$env:ORCH_ROOT\app\uninstall.ps1" -Yes *>&1 | Out-String
+          $rc = $LASTEXITCODE
+          Write-Host $out
+          $tail = (($out -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 15) -join ' | ')
+          if ($rc -ne 0) { Fail "uninstall.ps1 salió con ${rc}: $tail" }
+          for ($i = 0; $i -lt 30 -and (Test-Path $env:ORCH_ROOT); $i++) { Start-Sleep -Seconds 1 }
+          $left = @()
+          if (Test-Path $env:ORCH_ROOT) { $left += "carpeta $env:ORCH_ROOT ($((Get-ChildItem $env:ORCH_ROOT -Recurse -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object FullName) -join ', '))" }
+          if (Test-InPath 'User') { $left += 'entrada en el PATH de usuario' }
+          if (Test-InPath 'Machine') { $left += 'entrada en el PATH del sistema' }
+          if (Test-Path $lnk) { $left += 'acceso directo del Escritorio' }
+          if (Test-Path "$env:LOCALAPPDATA\orquestador") { $left += 'estado del instalador' }
+          if ($left) {
+            $procs = Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath) $($_.CommandLine)" -like "*$env:ORCH_ROOT*" } |
+              ForEach-Object { "$($_.ProcessId) $($_.Name)" }
+            Fail ('Tras desinstalar quedó: ' + ($left -join '; ') + " · procesos: $($procs -join ', ') · salida: $tail")
+          }
+          Write-Host 'Desinstalación completa: no queda nada de Spec2Ship.'

@@ -18,6 +18,7 @@ import DeleteProjectModal from "@/features/projects/components/DeleteProjectModa
 import TeamRolesPanel from "@/features/projects/components/TeamRolesPanel";
 import ProjectInfoModal from "@/features/projects/components/ProjectInfoModal";
 import { UpdateCard } from "@/features/settings/components/UpdateManager";
+import { DatabaseCard } from "@/features/settings/components/DatabaseCard";
 import { AgentModal, HookPreviewModal } from "@/features/agents/components/AgentModals";
 import { Btn, Seg, inputStyle } from "@/shared/components/Form";
 import {
@@ -1352,23 +1353,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
         </Card>
       </div>
 
-      {openOnboarding && (
-        <Card>
-          <CardRow
-            last
-            title={L("Asistente de configuración inicial", "Initial setup wizard")}
-            sub={L(
-              "Revisa idioma, tema, carpeta de proyectos, agentes e instrucciones en un único flujo guiado.",
-              "Review language, theme, projects folder, agents, and instructions in a single guided flow.",
-            )}
-          >
-            <Btn onClick={openOnboarding}>
-              <Icon name="sliders" size={12} />{" "}
-              {L("Abrir asistente", "Open wizard")}
-            </Btn>
-          </CardRow>
-        </Card>
-      )}
+      
     </>
   );
 }
@@ -5040,6 +5025,7 @@ function SystemSection() {
   return (
     <>
       <UpdateCard />
+      <DatabaseCard />
       <Card>
         <CardHead
           title={L("Comprobaciones", "System checks")}

@@ -17,12 +17,41 @@ irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/m
 
 El instalador:
 
-1. Comprueba Python 3.11+, Node.js 18+, Git, PostgreSQL 16 y WSL 2, y te ofrece instalar con `winget` lo que falte, explicando para qué sirve cada cosa.
-2. Descarga el código en `%USERPROFILE%\.ai-orchestrator\app` y separa tus datos (configuración, reglas, artefactos y copias) en `%USERPROFILE%\.ai-orchestrator`.
-3. Prepara el backend (Python) y compila el panel web.
-4. Crea el comando `org` (y `orch`), un acceso directo en el Escritorio y arranca el panel en `http://127.0.0.1:8000`.
+1. Comprueba Python 3.11+, Node.js 18+, Git, PostgreSQL 16 y WSL 2, y te ofrece instalar con `winget` lo que falte, explicando para qué sirve cada cosa. Primero te pregunta por todas y después las instala seguidas, con una barra de progreso, el tiempo que lleva cada una y lo que suele tardar (PostgreSQL, 3-6 minutos). **No cierres la ventana** aunque parezca que no avanza.
+2. Deja PostgreSQL listo para Spec2Ship: te pide una contraseña para el usuario `postgres` (o genera una segura), la guarda en `%APPDATA%\postgresql\pgpass.conf`, define `PGUSER` y crea la base `spec2ship`. Si PostgreSQL ya estaba instalado y no tiene la contraseña, te deja escribirla, restablecerla o seguir con SQLite. La contraseña nunca se muestra.
+3. Descarga el código en `%USERPROFILE%\.ai-orchestrator\app` y separa tus datos (configuración, reglas, artefactos y copias) en `%USERPROFILE%\.ai-orchestrator`.
+4. Prepara el backend (Python) y compila el panel web.
+5. Crea el comando `org` (y `orch`), un acceso directo en el Escritorio y arranca el panel en `http://127.0.0.1:8000`.
+
+Al terminar te dice qué base de datos usará Spec2Ship y, si es SQLite, por qué.
+
+Si el instalador pide permisos de administrador, abre una ventana nueva y la instalación continúa en ella: la ventana original te lo indica y ya puedes cerrarla.
 
 Si instalas WSL 2, Windows pide reiniciar: el instalador continúa solo al volver a iniciar sesión.
+
+### Pasar a PostgreSQL más tarde o reparar una instalación a medias
+
+Cada vez que Spec2Ship arranca (también al terminar una actualización desde el panel), comprueba PostgreSQL antes de abrir la base:
+
+- Si PostgreSQL responde y las credenciales guardadas funcionan, crea la base `spec2ship` si falta.
+- Si PostgreSQL no tiene proyectos y SQLite sí tiene datos, los copia. SQLite se conserva intacto como copia, y el panel avisa con el número de proyectos y tareas copiados.
+- Si PostgreSQL ya tiene proyectos, no copia ni borra nada.
+- Si algo falla, sigue con SQLite y el panel explica el motivo.
+
+Lo único que no puede hacer solo es averiguar la contraseña de `postgres`. En ese caso, ve a **Ajustes › Sistema › Base de datos** en el panel:
+
+- **Escribe la contraseña** y pulsa «Guardar y pasar a PostgreSQL». Spec2Ship la comprueba, la guarda en `%APPDATA%\postgresql\pgpass.conf` y se reinicia. Al arrancar copia tus datos.
+- **¿No la recuerdas?** Pulsa «Restablecer la contraseña». Windows pide permiso de administrador (UAC). Spec2Ship genera una contraseña nueva, la guarda, crea la base y se reinicia. Los programas que usen la contraseña antigua de `postgres` tendrán que usar la nueva.
+
+El navegador tiene que estar emparejado con el panel (Ajustes › General).
+
+Desde PowerShell también puedes hacerlo, con el mismo resultado:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.ai-orchestrator\app\scripts\install-windows.ps1" -ConfigurePostgres
+```
+
+Para copiar los datos a mano, sigue el [§5 de la guía de PostgreSQL](windows-postgresql-wsl2.md#5-migrar-datos-desde-sqlite).
 
 ### Si algo falla
 
@@ -37,11 +66,21 @@ Compress-Archive "$env:USERPROFILE\.ai-orchestrator\logs","$env:LOCALAPPDATA\orq
 | Archivo | Contenido |
 | :--- | :--- |
 | `logs\install-<fecha>.log` | Todo lo que mostró el instalador (`-admin.log` si se ejecutó como administrador) |
+| `logs\db_switch.log` | Paso a PostgreSQL lanzado desde el panel (Ajustes › Sistema › Base de datos) |
 | `logs\ultimo-paso-fallido.log` | Salida completa del paso que falló (`git`, `pip`, `npm`…) |
+| `logs\install-<herramienta>.log` | Salida de `winget` al instalar esa herramienta (`postgresql`, `python`…) |
 | `logs\backend.log`, `logs\backend.err.log` | Arranque del backend, si llegó a arrancar |
 | `%LOCALAPPDATA%\orquestador\install_state.json` | Qué herramientas eligió instalar y en qué paso se quedó |
 
 Puedes volver a ejecutar el comando cuando quieras: retoma lo que falte y no borra tus datos.
+
+## Desinstalar
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.ai-orchestrator\app\uninstall.ps1"
+```
+
+Quita la carpeta de datos, la entrada del `PATH`, los accesos directos, la tarea programada, el arranque automático y lo que Spec2Ship instaló en tus agentes y repositorios. Con `-KeepData` conserva tus datos; con `-DryRun` solo muestra qué quitaría. Más detalles en el [README](../README.md#desinstalar).
 
 ## Instalación manual
 
