@@ -390,21 +390,7 @@ function EmptyBoard({ project, projects, go, onNew }) {
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 520 }}>
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-.01em' }}>{L('El agente aún no ha creado tareas', 'No tasks created yet')}</h2>
-        <p style={{ margin: 0, color: 'var(--muted)', lineHeight: 1.6 }}>{L('Las tareas aparecen aquí en cuanto un agente empieza a trabajar. Lánzale un encargo desde tu IDE o crea una desde la terminal y verás cómo se mueve por las cuatro fases.', 'Tasks appear here as soon as an agent starts working. Assign a task from your IDE or terminal and watch it move through all four phases.')}</p>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 8px 8px 14px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--bg)', maxWidth: '100%' }}>
-        <span className="mono trunc" style={{ fontSize: 12 }}><span style={{ color: 'var(--muted)' }}>$ </span>{cmd}</span>
-        <button className="hv" onClick={() => { try { navigator.clipboard.writeText(cmd) } catch { /* */ } toast(L('Comando copiado', 'Command copied'), L('portapapeles', 'clipboard')) }} style={{ padding: '3px 9px', borderRadius: 5, border: '1px solid var(--line)', fontSize: 11.5 }}>{L('Copiar', 'Copy')}</button>
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-        <button className="btnp" onClick={onNew} disabled={!projects.length} style={{ padding: '7px 14px', borderRadius: 7, background: 'var(--acc)', color: 'var(--accfg)', fontWeight: 500 }}>{L('Crear una tarea', 'Create a task')}</button>
-        <Btn type="button" onClick={seed} loading={busy}>{L('Cargar tareas de ejemplo', 'Load sample tasks')}</Btn>
-        <button className="hv" onClick={() => go('docs', 'core-rules/00-orchestrator-protocol.md')} style={{ padding: '7px 14px', borderRadius: 7, border: '1px solid var(--line)' }}>{L('Revisar reglas de Spec2Ship', 'Review Spec2Ship rules')}</button>
-      </div>
-      <div className="mono" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', justifyContent: 'center', fontSize: 11, color: 'var(--muted)', paddingTop: 6 }}>
-        <span style={{ color: '#2FB67C' }}>✓ {L('backend conectado', 'backend connected')}</span>
-        <span style={{ color: projects.length ? '#2FB67C' : 'var(--muted)' }}>{projects.length ? '✓' : '○'} {L(`${projects.length} proyecto${projects.length === 1 ? '' : 's'} registrado${projects.length === 1 ? '' : 's'}`, `${projects.length} project${projects.length === 1 ? '' : 's'} registered`)}</span>
-        {agents.length ? <span style={{ color: '#2FB67C' }}>✓ {agents[0][0]} {L(`visto hace ${agents[0][1]} s`, `seen ${agents[0][1]}s ago`)}</span> : <span>○ {L('sin actividad del agente', 'no agent activity')}</span>}
+        <p style={{ margin: 0, color: 'var(--muted)', lineHeight: 1.6 }}>{L('Las tareas aparecen aquí en cuanto un agente empieza a trabajar. Lánzale un encargo desde tu IDE o desde la ventana de chat en la pantalla Agentes y verás cómo se mueve por las cuatro fases.', 'Tasks appear here as soon as an agent starts working. Assign a task from your IDE or chat on Agents screen and watch it move through all four phases.')}</p>
       </div>
     </div>
   )
@@ -441,6 +427,19 @@ function CxBadge({ t, lang, long = false }) {
     </span>
   )
 }
+
+function PrioBadge({ t, lang, long = false }) {
+  const pr = PRIORITY[t.priority] ? t.priority : 'medium'
+  const p = PRIORITY[pr]
+  const word = lang === 'en' ? 'Priority' : 'Prioridad'
+  return (
+    <span className="mono" title={`${word} ${priorityLabel(pr, lang).toLowerCase()}`}
+      style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: tint(p.color, 0.14), color: p.color, flex: 'none', whiteSpace: 'nowrap' }}>
+      {long ? `${word}: ${priorityLabel(pr, lang)}` : priorityLabel(pr, lang)}
+    </span>
+  )
+}
+
 function PrioBars({ t, lang }) {
   return (
     <span style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'flex-end', gap: 2, height: 11 }} role="img" aria-label={`${lang === 'en' ? 'Priority' : 'Prioridad'} ${priorityLabel(t.priority, lang).toLowerCase()}`}>
@@ -680,14 +679,16 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {t && <>
               <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>{t.code || `#${t.id}`}</span>
-              <ProjBadge p={p} />
+              <ProjectIcon project={p} size={18} />
               <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 10.5, padding: '2px 7px', borderRadius: 5, border: '1px solid var(--line)' }}><Dot c={STATUS[t.status].color} />{statusLabel(t.status, lang)}</span>
               {t.task_type && TASK_TYPE[t.task_type] && <span className="mono" style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 5, background: tint(TASK_TYPE[t.task_type].color, 0.14), color: TASK_TYPE[t.task_type].color }}>{taskTypeLabel(t.task_type, lang)}</span>}
-              <span style={{ fontSize: 11.5, color: PRIORITY[t.priority].color }}>● {priorityLabel(t.priority, lang)}</span>
+              <PrioBadge t={t} lang={lang} long />
               <CxBadge t={t} lang={lang} long />
             </>}
-            {t && <button className="hv" onClick={() => onEdit(t)} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}><Icon name="edit" size={13} />{L('Editar', 'Edit')}</button>}
-            <button className="hv" onClick={onClose} aria-label={L('Cerrar', 'Close')} style={{ marginLeft: t ? 0 : 'auto', width: 30, height: 30, borderRadius: 7, display: 'grid', placeItems: 'center' }}><Icon name="close" size={15} stroke={2} /></button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexShrink: 0 }}>
+              {t && <button className="hv" onClick={() => onEdit(t)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12, whiteSpace: 'nowrap' }}><Icon name="edit" size={13} />{L('Editar', 'Edit')}</button>}
+              <button className="hv" onClick={onClose} aria-label={L('Cerrar', 'Close')} style={{ width: 30, height: 30, borderRadius: 7, display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="close" size={15} stroke={2} /></button>
+            </div>
           </div>
           {t ? <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-.01em', lineHeight: 1.35 }}>{t.title}</h2> : <div className="skel" style={{ height: 24, width: '70%' }} />}
           {t && (
