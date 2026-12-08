@@ -2,6 +2,7 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import HTTPException, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -64,6 +65,23 @@ def _refresh_agent_instructions() -> None:
         pass
 
 
+def _refresh_agent_mcp_tokens() -> None:
+    """Los agentes con el MCP del orquestador instalado llevan el token actual (si no, reciben 401 y piden OAuth)."""
+    try:
+        from .modules.integrations.mcps_service import refresh_local_mcp_headers
+        from .modules.system import notifications
+        done = refresh_local_mcp_headers()
+        if done:
+            files = ", ".join(sorted({d["file"].replace(str(Path.home()), "~") for d in done}))
+            notifications.create(
+                "Conexión MCP de los agentes reparada",
+                f"Se actualizó el token del MCP de Spec2Ship en {files}. Reinicia esos agentes o vuelve a conectar el MCP.",
+                kind="agents", level="info", link="mcps",
+            )
+    except Exception:  # el arranque nunca falla por esto
+        pass
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     events.bind_loop(asyncio.get_running_loop())
@@ -78,6 +96,7 @@ async def lifespan(_: FastAPI):
     from .modules.system import updater
     updater.schedule_startup_check()
     _refresh_agent_instructions()
+    _refresh_agent_mcp_tokens()
     from .modules.memory_graph import watcher as git_watcher
     git_watcher.start()
     try:
@@ -183,7 +202,9 @@ def create_app() -> FastAPI:
 
         @application.get("/{full_path:path}", include_in_schema=False)
         def spa(full_path: str):
-            if full_path == "api" or full_path.startswith("api/"):
+            # .well-known: un cliente MCP que recibe 401 busca aquí OAuth; con el HTML del panel fallaba con un
+            # error de JSON en vez de decir que el token no vale
+            if full_path == "api" or full_path.startswith(("api/", ".well-known/")):
                 raise HTTPException(404, f"No existe la ruta /{full_path}")
             target = (FRONTEND_DIST / full_path).resolve()
             if full_path and FRONTEND_DIST in target.parents and target.is_file():

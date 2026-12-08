@@ -109,4 +109,10 @@ def patch_settings(body: SettingsPatch, request: Request):
 def regenerate_token():
     token = settings.rotate_token()
     publish("settings.updated", {"token": "rotated"})
-    return {"token": token}
+    # Los agentes con el MCP del orquestador instalado llevan el token en su configuración: se actualiza con él
+    from app.modules.integrations.mcps_service import refresh_local_mcp_headers
+    try:
+        refreshed = refresh_local_mcp_headers()
+    except Exception:  # noqa: BLE001 — regenerar el token no falla por una configuración ajena
+        refreshed = []
+    return {"token": token, "agents_updated": [r["file"] for r in refreshed]}

@@ -479,6 +479,62 @@ def _local_orch_mcp_headers(agent_name: str = "mcp") -> dict[str, str]:
     return headers
 
 
+def refresh_local_mcp_headers() -> list[dict[str, str]]:
+    """Repara el token del MCP del orquestador en las configuraciones de los agentes.
+
+    El token va en la cabecera `Authorization` de cada agente; si se regenera (Ajustes › Token) o cambia, el agente
+    recibe 401 y su cliente MCP lo interpreta como «necesita autenticación» (OpenCode intenta OAuth y falla con un
+    error de JSON). Recorre las configuraciones conocidas y actualiza solo las entradas que apuntan al MCP local
+    (`http://127.0.0.1:<puerto>/api/mcp`) con un token distinto. Copia `.bak` antes de escribir. Devuelve
+    [{"file", "entry"}] de lo corregido."""
+    from app.core import settings as _settings
+
+    token = str((_settings.load() or {}).get("token") or "").strip()
+    if not token:
+        return []
+    want = f"Bearer {token}"
+    fixed: list[dict[str, str]] = []
+    seen: set[Path] = set()
+    for family in _AGENT_MCP_REL_PATHS:
+        for path in _agent_mcp_paths(family):
+            if path in seen or not path.is_file():
+                continue
+            seen.add(path)
+            try:
+                raw = path.read_text(encoding="utf-8")
+                data = json.loads(raw)
+            except (OSError, json.JSONDecodeError):
+                continue  # JSONC u otro formato: no se toca
+            if not isinstance(data, dict):
+                continue
+            changed: list[str] = []
+            for root_key in ("mcp", "mcpServers"):
+                bucket = data.get(root_key)
+                if not isinstance(bucket, dict):
+                    continue
+                for name, entry in bucket.items():
+                    if not isinstance(entry, dict):
+                        continue
+                    if not _is_local_orch_mcp_url(str(entry.get("url") or entry.get("serverUrl") or "")):
+                        continue
+                    headers = entry.get("headers") if isinstance(entry.get("headers"), dict) else {}
+                    if headers.get("Authorization") == want and headers.get("X-Orchestrator-Client"):
+                        continue
+                    entry["headers"] = {**headers, "X-Orchestrator-Client": headers.get("X-Orchestrator-Client") or "mcp",
+                                        "Authorization": want}
+                    changed.append(str(name))
+            if changed:
+                try:
+                    path.with_suffix(path.suffix + ".bak").write_text(raw, encoding="utf-8")
+                    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                except OSError:
+                    continue
+                fixed.extend({"file": str(path), "entry": n} for n in changed)
+    if fixed:
+        publish("mcp.updated", {"id": "spec2ship-memory-graph", "refreshed_tokens": len(fixed)})
+    return fixed
+
+
 def _format_agent_mcp_entry(family: str, server: dict[str, Any], *, agent_name: str = "mcp") -> tuple[str, dict[str, Any]]:
     stype = server.get("type")
     if stype not in ("http", "sse", "stdio"):
