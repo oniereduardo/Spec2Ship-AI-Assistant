@@ -16,7 +16,8 @@ from ..core.config import APP_ROOT, ORCH_ROOT
 DEFAULTS_DIR = APP_ROOT / "defaults"
 # Reglas y skills de serie añadidas desde que existe `.orch-seeded.json` (S2S-107). En una instalación anterior sin
 # ese registro, todo lo demás cuenta como ya copiado (si falta, es porque el usuario lo borró) y solo se añaden estas.
-INTRODUCED_WITH_REGISTRY = {"core-rules/05-task-classification-standard.md", "skills/task-classification"}
+INTRODUCED_WITH_REGISTRY = {"core-rules/05-task-classification-standard.md", "skills/task-classification",
+                            "core-rules/06-multi-agent-coordination-standard.md"}  # 06: S2S-108
 
 
 def seed() -> list[str]:

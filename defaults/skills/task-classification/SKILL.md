@@ -1,6 +1,6 @@
 ---
 name: task-classification
-description: Procedimiento (GLOBAL_TASK_CLASSIFICATION_STANDARD) para que el agente asigne complejidad, horas y prioridad a una tarea a partir de la petición del usuario, con ejemplos resueltos.
+description: Procedimiento (GLOBAL_TASK_CLASSIFICATION_STANDARD) para que el agente asigne complejidad, horas, prioridad y rol requerido a una tarea a partir de la petición del usuario, con ejemplos resueltos.
 triggers:
   - crear una tarea nueva a partir de una petición del usuario (orch task new)
   - escribir o rehacer el plan de una tarea (orch plan)
@@ -21,8 +21,9 @@ Aplica `core-rules/05-task-classification-standard.md`. **Complejidad** = cuánt
    - **+1 nivel** por cada factor presente (máximo crítica): migración o cambio de esquema · contrato de API o evento que cambia · seguridad, autenticación o secretos · integración externa · varios proyectos · reaperturas o QA bloqueado previos en esos módulos · incertidumbre que exige investigar.
    - Horas dentro del rango: baja ≤ 2 h · media 2–6 h · alta 6–16 h · crítica 16–40 h. Más de 40 h → divide.
 5. **Prioridad**: lo que diga el usuario manda. Si no dice nada: producción caída, seguridad o pérdida de datos → crítica; bloquea otras tareas o tiene fecha cercana → alta; mejora planificada → media; documentación o aspecto → baja. Un bugfix hereda al menos la prioridad de lo que rompe.
-6. **Justifica** en el objetivo de la ficha en una línea («Complejidad alta: cambia el esquema y el contrato de pagos; prioridad alta: bloquea S2S-120»).
-7. **Crea la tarea con su plan**: `orch task new "Título" -f plan.md --complexity <nivel> --priority <nivel> --hours <N>`. Si la complejidad es alta o crítica, espera «APROBADO» en `orch inbox` antes de implementar.
+6. **Rol requerido** (regla 05 §6): código → `developer`; solo documentación → `docs`; CI o instalación → `devops`; solo pruebas → `tester`; UI sin lógica → `designer`; investigación → `researcher`.
+7. **Justifica** en el objetivo de la ficha en una línea («Complejidad alta: cambia el esquema y el contrato de pagos; prioridad alta: bloquea S2S-120»).
+8. **Crea la tarea con su plan y sin `--agent`**: `orch task new "Título" -f plan.md --complexity <nivel> --priority <nivel> --role <rol> --hours <N>`. Spec2Ship la asigna al agente activo con ese rol (`06-multi-agent-coordination-standard.md`). Si la complejidad es alta o crítica, espera «APROBADO» en `orch inbox` antes de implementar.
 
 ## Ejemplos resueltos
 

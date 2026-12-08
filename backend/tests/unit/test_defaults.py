@@ -56,7 +56,8 @@ def test_seed_adds_new_defaults_to_an_existing_install_once(tmp_path, monkeypatc
     assert (tmp_path / "skills" / "task-classification" / "SKILL.md").exists()
     # Solo las novedades: las reglas y skills de serie anteriores que faltan las borró el usuario y no vuelven
     assert {c for c in created if c.startswith(("core-rules", "skills"))} == {
-        "core-rules/05-task-classification-standard.md", "skills/task-classification"}
+        "core-rules/05-task-classification-standard.md", "skills/task-classification",
+        "core-rules/06-multi-agent-coordination-standard.md"}  # 06: S2S-108
     assert not (tmp_path / "skills" / "flutter-dio").exists()
     # El usuario borra la regla 05: no vuelve en el siguiente arranque
     (tmp_path / "core-rules" / "05-task-classification-standard.md").unlink()

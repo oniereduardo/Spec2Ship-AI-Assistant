@@ -11,6 +11,7 @@ Toda tarea nueva o refactorizada debe alinearse con la tarjeta del Kanban —don
 - **Código y Título:** Código único de tarea (ej. `S2S-020`) y título claro orientado a acción. No repetir el nombre del proyecto dentro del título ni de la ficha, ya que la tarjeta Kanban lo identifica visualmente.
 - **Tipo:** `Nueva Funcionalidad` | `Modificación` | `Bugfix` | `Refactor`
 - **Estimación, Complejidad y Prioridad:** Horas estimadas, complejidad (`Baja` ≤ 2 h / `Media` 2–6 h / `Alta` 6–16 h / `Crítica` 16–40 h) y prioridad (`Urgente` / `Alta` / `Media` / `Baja`), sincronizadas con la tarjeta. Formato: `- **Estimación, Complejidad y Prioridad:** 6 h · Complejidad **Alta** · Prioridad **Media**`. La complejidad decide el tiempo asignado y si el plan necesita aprobación; la prioridad, el orden de implementación. Cómo elegirlas: `core-rules/05-task-classification-standard.md`.
+- **Rol requerido:** Rol del catálogo de Agentes que necesita la tarea (`developer`, `docs`, `devops`, `tester`, `designer`, `researcher`…); decide a qué agente se asigna (`core-rules/06-multi-agent-coordination-standard.md`). Formato: `- **Rol requerido:** `developer``. Puede omitirse si es `developer`.
 - **Objetivo / Valor:** Qué problema resuelve o qué capacidad habilita (máximo 2 líneas).
 - **Dependencias / Prerrequisitos:** Tareas previas, variables de entorno, servicios externos o herramientas requeridas.
 
