@@ -6,6 +6,7 @@
 # Uso recomendado:
 #   irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 #   .\install.ps1 [-Resume | --resume] [-WhatIf | --what-if] [-NoStart | --no-start] [-NoPause | --no-pause] [-NoPath | --no-path] [-Branch main]
+#   .\scripts\install-windows.ps1 -ConfigurePostgres   solo deja PostgreSQL listo para Spec2Ship (contraseña, base spec2ship)
 #
 # Variables de entorno opcionales:
 #   ORCH_ROOT       carpeta de datos (por defecto %USERPROFILE%\.ai-orchestrator)
@@ -26,6 +27,8 @@ param(
   [switch]$NoPause,
   [Alias('no-path')]
   [switch]$NoPath,
+  [Alias('configure-postgres')]
+  [switch]$ConfigurePostgres,
   [string]$Branch = '',
   [Parameter(ValueFromRemainingArguments = $true)]
   [string[]]$ExtraArgs
@@ -42,6 +45,7 @@ if ($ExtraArgs) {
       '^--?no-?start$' { $NoStart = $true }
       '^--?no-?pause$' { $NoPause = $true }
       '^--?no-?path$'  { $NoPath = $true }
+      '^--?configure-?postgres$' { $ConfigurePostgres = $true }
       '^--?branch$'   {
         if ($i + 1 -lt $ExtraArgs.Count) {
           $Branch = $ExtraArgs[$i + 1]
@@ -437,6 +441,7 @@ function Request-UacElevation([string]$Reason = 'Instalar herramientas del siste
   if ($NoStart) { $argList += '-NoStart' }
   if ($NoPause) { $argList += '-NoPause' }
   if ($NoPath)  { $argList += '-NoPath' }
+  if ($ConfigurePostgres) { $argList += '-ConfigurePostgres' }
   if ($Branch)  { $argList += @('-Branch', $Branch) }
 
   if ($WhatIf) {
@@ -445,6 +450,9 @@ function Request-UacElevation([string]$Reason = 'Instalar herramientas del siste
   }
   Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList
   Write-Ok 'Instalador relanzado en una ventana con permisos de Administrador.'
+  Write-Host ''
+  Write-Host '  → La instalación continúa en la ventana de Administrador que se acaba de abrir.' -ForegroundColor Cyan
+  Write-Host '    Sigue allí los pasos; esta ventana ya no hace nada y puedes cerrarla.' -ForegroundColor Cyan
   Write-Info "  Su registro quedará en $script:LogDir (install-<fecha>-admin.log)."
   return $true
 }
@@ -706,32 +714,462 @@ function Show-ToolEducation([string]$Tool, [string]$Reason = 'no está instalado
   Write-Host "  └─ Descarga manual:  $($edu.url)" -ForegroundColor DarkGray
 }
 
-function Install-ToolWithWinget([string]$Tool) {
+# Tiempo habitual de cada instalación con winget, para la barra de progreso (S2S-113)
+$script:ToolSeconds = @{ git = 90; node = 90; python = 120; postgresql = 300 }
+$script:ToolTimeText = @{ git = '1-2 min'; node = '1-2 min'; python = '1-3 min'; postgresql = '3-6 min' }
+# winget: «ya instalado» o «sin actualización aplicable» no son fallos
+$script:WingetOkCodes = @(0, -1978335189, -1978335135)
+
+function Format-Elapsed([int]$Seconds) {
+  if ($Seconds -lt 60) { return "$Seconds s" }
+  return ('{0} min {1:D2} s' -f [math]::Floor($Seconds / 60), ($Seconds % 60))
+}
+
+# Avanza en línea recta hasta el 90 % en el tiempo habitual y después se acerca al 95 % sin llegar:
+# el 100 % solo se muestra cuando winget termina de verdad.
+function Get-EstimatedPercent([double]$Elapsed, [double]$Expected) {
+  if ($Expected -le 0 -or $Elapsed -le 0) { return 0 }
+  if ($Elapsed -le $Expected) { return [int][math]::Floor(90 * $Elapsed / $Expected) }
+  return [int][math]::Min(94, 90 + [math]::Floor(5 * (1 - [math]::Exp(-($Elapsed - $Expected) / $Expected))))
+}
+
+# Comillas para la línea de comandos de Windows (Start-Process une los argumentos sin citarlos en PowerShell 5.1)
+function ConvertTo-CmdArg([string]$Value) {
+  if ($Value -notmatch '[\s"]') { return $Value }
+  return '"' + ($Value -replace '"', '\"') + '"'
+}
+
+# Opciones del instalador de EDB para una instalación desatendida con contraseña conocida. La contraseña va en un
+# archivo de opciones temporal (no en la línea de comandos, que ven otros procesos); se borra al terminar.
+function New-PostgresOptionFile([string]$Password) {
+  $file = Join-Path ([System.IO.Path]::GetTempPath()) ('s2s-pg-' + [guid]::NewGuid().ToString('N') + '.ini')
+  Write-Utf8NoBom -Path $file -Text ("superpassword=$Password`nserverport=5432`n")
+  return $file
+}
+
+function Install-ToolWithWinget {
+  param(
+    [string]$Tool,
+    [int]$Index = 1,
+    [int]$Total = 1,
+    [int]$HeartbeatSeconds = 30,
+    [int]$PollMilliseconds = 1000
+  )
   $edu = Get-ToolEducation $Tool
   if (-not $edu.winget_id) { return $false }
+  $timeText = $script:ToolTimeText[$Tool]
   if ($WhatIf) {
-    Write-Host "  [WHATIF] Ejecutaría: winget install --id $($edu.winget_id) --exact --accept-source-agreements --accept-package-agreements" -ForegroundColor DarkGray
+    Write-Host "  [WHATIF] Ejecutaría: winget install --id $($edu.winget_id) --exact --accept-source-agreements --accept-package-agreements ($timeText)" -ForegroundColor DarkGray
     return $true
   }
   if (-not (Get-Command 'winget' -ErrorAction SilentlyContinue)) {
     Write-Warn "winget no está disponible en este equipo. Instala $($edu.title) manualmente desde: $($edu.url)"
     return $false
   }
-  Write-Host "  → Instalando $($edu.title) con winget ($($edu.winget_id))…"
-  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-  try {
-    & winget install --id $edu.winget_id --exact --source winget --accept-source-agreements --accept-package-agreements --silent
-    $ok = ($LASTEXITCODE -eq 0)
-  } finally {
-    $ErrorActionPreference = $prev
-  }
-  Refresh-SessionPath
-  if ($ok) {
-    Write-Ok "$($edu.title) instalado correctamente."
+  $wingetArgs = @('install', '--id', $edu.winget_id, '--exact', '--source', 'winget',
+    '--accept-source-agreements', '--accept-package-agreements')
+  $optionFile = $null
+  if ($Tool -eq 'postgresql' -and $script:PgNewPassword) {
+    $optionFile = New-PostgresOptionFile $script:PgNewPassword
+    $wingetArgs += @('--override', "--mode unattended --unattendedmodeui none --optionfile `"$optionFile`"")
   } else {
-    Write-Warn "winget devolvió código $LASTEXITCODE para $($edu.winget_id). Puedes instalarlo manualmente en $($edu.url)."
+    $wingetArgs += '--silent'
+  }
+  $logDir = if (Test-Path $script:LogDir) { $script:LogDir } else { [System.IO.Path]::GetTempPath() }
+  $log = Join-Path $logDir "install-$Tool.log"
+  $errLog = Join-Path $logDir "install-$Tool.err.log"
+  $expected = [double]$script:ToolSeconds[$Tool]
+  $titleShort = ($edu.title -split ' \(')[0]
+
+  Write-Host ''
+  Write-Host "  → Instalando $titleShort ($Index de $Total) con winget · suele tardar $timeText." -ForegroundColor Cyan
+  Write-Host '    No cierres esta ventana: aunque no veas cambios, la instalación sigue en marcha.' -ForegroundColor Yellow
+  $started = Get-Date
+  $code = 1
+  try {
+    $argLine = ($wingetArgs | ForEach-Object { ConvertTo-CmdArg $_ }) -join ' '
+    $proc = Start-Process -FilePath 'winget' -ArgumentList $argLine -NoNewWindow -PassThru `
+      -RedirectStandardOutput $log -RedirectStandardError $errLog
+    $null = $proc.Handle  # PowerShell 5.1: sin leer Handle, ExitCode queda vacío al terminar
+    $lastBeat = 0
+    while (-not $proc.HasExited) {
+      $elapsed = [int]((Get-Date) - $started).TotalSeconds
+      $pct = Get-EstimatedPercent $elapsed $expected
+      $overall = [int][math]::Floor((($Index - 1) + $pct / 100) / $Total * 100)
+      Write-Progress -Id 1 -Activity 'Instalando herramientas' -Status "$titleShort ($Index de $Total) · $overall %" -PercentComplete $overall
+      Write-Progress -Id 2 -ParentId 1 -Activity "Instalando $titleShort" `
+        -Status "$pct % · $(Format-Elapsed $elapsed) · suele tardar $timeText · No cierres esta ventana" -PercentComplete $pct
+      if ($elapsed - $lastBeat -ge $HeartbeatSeconds) {
+        $lastBeat = $elapsed
+        Write-Host "    … $titleShort · $pct % · $(Format-Elapsed $elapsed) (suele tardar $timeText)" -ForegroundColor DarkGray
+      }
+      Start-Sleep -Milliseconds $PollMilliseconds
+    }
+    $proc.WaitForExit()
+    $code = $proc.ExitCode
+  } finally {
+    if ($optionFile) { Remove-Item $optionFile -Force -ErrorAction SilentlyContinue }
+    Write-Progress -Id 2 -ParentId 1 -Activity "Instalando $titleShort" -Completed
+  }
+  $overallDone = [int][math]::Floor($Index / $Total * 100)
+  Write-Progress -Id 1 -Activity 'Instalando herramientas' -Status "$titleShort ($Index de $Total) · $overallDone %" -PercentComplete $overallDone
+  if ($Index -ge $Total) { Write-Progress -Id 1 -Activity 'Instalando herramientas' -Completed }
+  Refresh-SessionPath
+  $took = Format-Elapsed ([int]((Get-Date) - $started).TotalSeconds)
+  $ok = $script:WingetOkCodes -contains [int]$code
+  if ($ok) {
+    Write-Ok "$titleShort instalado · 100 % · $took."
+  } else {
+    Write-Warn "winget devolvió el código $code para $($edu.winget_id) tras $took. Puedes instalarlo manualmente en $($edu.url)."
+    Get-Content $log, $errLog -Tail 15 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    Write-Info "    Registro completo: $log"
   }
   return $ok
+}
+
+# Instala con winget, en orden, las herramientas aceptadas; devuelve las que quedaron instaladas.
+function Install-ToolQueue([string[]]$Tools) {
+  $done = @()
+  if (-not $Tools -or $Tools.Count -eq 0) { return $done }
+  $names = ($Tools | ForEach-Object { (((Get-ToolEducation $_).title) -split ' \(')[0] }) -join ', '
+  Write-Section "Instalando $($Tools.Count) herramienta(s): $names"
+  for ($i = 0; $i -lt $Tools.Count; $i++) {
+    if (Install-ToolWithWinget -Tool $Tools[$i] -Index ($i + 1) -Total $Tools.Count) { $done += $Tools[$i] }
+  }
+  return $done
+}
+
+# ============================================================================
+# S2S-113: PostgreSQL configurado de verdad (contraseña, credenciales guardadas, base spec2ship)
+# ============================================================================
+
+$script:PgNewPassword = $null
+$script:DbResult = $null
+$script:PgReadyWaitSeconds = 30  # tras instalar, el servicio tarda unos segundos en aceptar conexiones
+
+function New-RandomPassword([int]$Length = 24) {
+  $chars = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  $bytes = New-Object byte[] $Length
+  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+  return -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
+}
+
+function Read-SecretText([string]$Prompt) {
+  $sec = Read-Host $Prompt -AsSecureString
+  if (-not $sec -or $sec.Length -eq 0) { return '' }
+  $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+  try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+# Contraseña del usuario «postgres» para una instalación nueva: la elige el usuario o se genera una segura.
+# Nunca se muestra: Spec2Ship la guarda en pgpass.conf.
+function Read-NewPostgresPassword {
+  if ($WhatIf -or -not (Test-InteractiveConsole)) { return (New-RandomPassword) }
+  Write-Info '  Contraseña del usuario «postgres» de PostgreSQL. Pulsa Enter para que Spec2Ship genere una segura;'
+  Write-Info '  la guardará en tu perfil (pgpass.conf) para no pedírtela nunca más.'
+  for ($i = 0; $i -lt 3; $i++) {
+    $a = Read-SecretText '  Contraseña (Enter = generar)'
+    if (-not $a) { Write-Ok 'Se generará una contraseña segura.'; return (New-RandomPassword) }
+    $b = Read-SecretText '  Repítela'
+    if ($a -ceq $b) { return $a }
+    Write-Warn 'Las contraseñas no coinciden. Prueba otra vez.'
+  }
+  Write-Warn 'Se generará una contraseña segura.'
+  return (New-RandomPassword)
+}
+
+# Carpeta bin de PostgreSQL: PATH o instalación estándar de EDB en Program Files (prefiere la versión en marcha).
+function Get-OrchPostgresBin {
+  $cmd = Get-Command 'pg_isready' -ErrorAction SilentlyContinue
+  if ($cmd) { return (Split-Path -Parent $cmd.Source) }
+  if (-not (Test-IsWindowsPlatform)) { return $null }
+  $dirs = @(Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory -ErrorAction SilentlyContinue |
+    Sort-Object { [int]($_.Name -replace '[^0-9].*$', '0') } -Descending)
+  $running = @(Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' } |
+    ForEach-Object { ($_.Name -replace '^postgresql-(x64-)?', '') -replace '[^0-9].*$', '' })
+  if ($running.Count -gt 0) {
+    $dirs = @($dirs | Where-Object { $running -contains ($_.Name -replace '[^0-9].*$', '') }) +
+      @($dirs | Where-Object { $running -notcontains ($_.Name -replace '[^0-9].*$', '') })
+  }
+  foreach ($d in $dirs) {
+    $bin = Join-Path $d.FullName 'bin'
+    if (Test-Path (Join-Path $bin 'pg_isready.exe')) { return $bin }
+  }
+  return $null
+}
+
+function Get-PgTool([string]$Bin, [string]$Name) {
+  $ext = if (Test-IsWindowsPlatform) { '.exe' } else { '' }
+  return (Join-Path $Bin "$Name$ext")
+}
+
+function Get-PostgresService {
+  if (-not (Test-IsWindowsPlatform)) { return $null }
+  $all = @(Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+  if ($all.Count -eq 0) { return $null }
+  $run = @($all | Where-Object { $_.Status -eq 'Running' })
+  if ($run.Count -gt 0) { return $run[0] }
+  return $all[0]
+}
+
+# Arranca el servicio si una instalación interrumpida (o un reinicio) lo dejó parado.
+function Start-PostgresServiceIfStopped {
+  $svc = Get-PostgresService
+  if (-not $svc -or $svc.Status -eq 'Running') { return }
+  if (-not (Test-IsAdmin)) {
+    Write-Warn "El servicio $($svc.Name) está parado y arrancarlo necesita permisos de administrador."
+    return
+  }
+  try {
+    Start-Service -Name $svc.Name -ErrorAction Stop
+    Write-Ok "Servicio $($svc.Name) arrancado."
+  } catch {
+    Write-Warn "No se pudo arrancar el servicio $($svc.Name): $($_.Exception.Message)"
+  }
+}
+
+function Wait-PostgresReady([string]$Bin, [int]$Seconds = 30) {
+  $ready = Get-PgTool $Bin 'pg_isready'
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    for ($i = 0; $i -lt $Seconds; $i++) {
+      $global:LASTEXITCODE = 0
+      & $ready -h localhost -p 5432 -q 2>$null | Out-Null
+      if ($LASTEXITCODE -eq 0) { return $true }
+      Start-Sleep -Seconds 1
+    }
+    return $false
+  } finally { $ErrorActionPreference = $prev }
+}
+
+# Ejecuta psql sin pedir nunca contraseña (-w). Con -Password la pasa por el entorno de este proceso (PGPASSWORD),
+# nunca por la línea de comandos. Devuelve @{ code; out; err }.
+function Invoke-OrchPsql {
+  param([string]$Bin, [string]$User, [string]$Database = 'postgres', [string]$Sql, [string]$Password, [string]$StdinSql)
+  $psql = Get-PgTool $Bin 'psql'
+  $prevPwd = $env:PGPASSWORD; $prevTimeout = $env:PGCONNECT_TIMEOUT; $prevEnc = $env:PGCLIENTENCODING
+  $prevOut = $OutputEncoding
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    if ($Password) { $env:PGPASSWORD = $Password }
+    # Windows PowerShell 5.1 manda ASCII por la tubería a los ejecutables: una contraseña con tildes se estropearía
+    if ($StdinSql) { $OutputEncoding = New-Object System.Text.UTF8Encoding $false; $env:PGCLIENTENCODING = 'UTF8' }
+    if (-not $env:PGCONNECT_TIMEOUT) { $env:PGCONNECT_TIMEOUT = '5' }
+    $global:LASTEXITCODE = 0
+    $psqlArgs = @('-w', '-h', 'localhost', '-p', '5432', '-U', $User, '-d', $Database, '-v', 'ON_ERROR_STOP=1', '-tA')
+    if ($StdinSql) { $raw = @($StdinSql | & $psql @psqlArgs -q -f - 2>&1) } else { $raw = @(& $psql @psqlArgs -c $Sql 2>&1) }
+    $code = $LASTEXITCODE
+    $err = ($raw | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) -join ' '
+    $out = ($raw | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_".Trim() }) -join "`n"
+    return @{ code = $code; out = $out; err = $err }
+  } finally {
+    $ErrorActionPreference = $prev
+    $OutputEncoding = $prevOut
+    $env:PGPASSWORD = $prevPwd
+    $env:PGCONNECT_TIMEOUT = $prevTimeout
+    $env:PGCLIENTENCODING = $prevEnc
+  }
+}
+
+# Motivo de un fallo de conexión de psql (mensajes en inglés o en español, según el idioma del servidor).
+function Get-PostgresFailReason([string]$ErrText) {
+  if ($ErrText -match 'role ".+" does not exist|el rol .+ no existe') { return 'role' }
+  if ($ErrText -match 'password|contrase|autentifica|autentica|fe_sendauth') { return 'auth' }
+  if ($ErrText -match 'could not connect|Connection refused|no se pudo conectar|timeout') { return 'no-server' }
+  return 'error'
+}
+
+function Get-DbReasonText([string]$Reason, [string]$User = 'postgres') {
+  switch ($Reason) {
+    'declined'  { return 'elegiste no usar PostgreSQL' }
+    'no-bin'    { return 'no se encuentran las herramientas de PostgreSQL (psql, pg_isready)' }
+    'no-server' { return 'el servidor PostgreSQL no responde en localhost:5432 (¿servicio parado?)' }
+    'auth'      { return "PostgreSQL rechazó la contraseña del usuario «$User» o no hay ninguna guardada" }
+    'role'      { return "PostgreSQL no tiene el usuario «$User»" }
+    'no-db'     { return 'no se pudo crear la base spec2ship' }
+    'skipped'   { return 'elegiste seguir con SQLite' }
+    'not-installed' { return 'PostgreSQL no quedó instalado' }
+    default     { return 'PostgreSQL devolvió un error inesperado' }
+  }
+}
+
+function Get-PgPassFile {
+  if ($env:APPDATA) { return (Join-Path $env:APPDATA 'postgresql\pgpass.conf') }
+  return (Join-Path (Get-OrchHomeDir) '.pgpass')
+}
+
+function ConvertTo-PgPassField([string]$Value) {
+  return (($Value -replace '\\', '\\') -replace ':', '\:')
+}
+
+# Guarda la contraseña en pgpass.conf (lo leen psql, pg_dump y el backend) y PGUSER como variable de usuario.
+# Sustituye solo las líneas de localhost:5432 de ese usuario; conserva las demás.
+function Save-PostgresCredential([string]$User, [string]$Password) {
+  $file = Get-PgPassFile
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+  $u = ConvertTo-PgPassField $User
+  $p = ConvertTo-PgPassField $Password
+  $keep = @()
+  if (Test-Path $file) {
+    $pattern = '^(localhost|127\.0\.0\.1):5432:\*:' + [regex]::Escape($u) + ':'
+    $keep = @(Get-Content $file -ErrorAction SilentlyContinue | Where-Object { $_ -and $_ -notmatch $pattern })
+  }
+  $lines = $keep + @("localhost:5432:*:${u}:$p", "127.0.0.1:5432:*:${u}:$p")
+  Write-Utf8NoBom -Path $file -Text (($lines -join "`n") + "`n")
+  if (-not (Test-IsWindowsPlatform)) { try { & chmod 600 $file 2>$null } catch { } }
+  $env:PGUSER = $User
+  if (Test-IsWindowsPlatform) {
+    [Environment]::SetEnvironmentVariable('PGUSER', $User, 'User')
+    # Una PGPASSWORD de usuario antigua tendría prioridad sobre pgpass.conf: se actualiza en lugar de dejarla obsoleta
+    if ([Environment]::GetEnvironmentVariable('PGPASSWORD', 'User')) {
+      [Environment]::SetEnvironmentVariable('PGPASSWORD', $Password, 'User')
+    }
+  }
+  if ($env:PGPASSWORD) { $env:PGPASSWORD = $Password }
+  Write-Ok "Credenciales de PostgreSQL guardadas para «$User» en $file"
+}
+
+# Restablece la contraseña de «postgres» con acceso local temporal (trust solo para 127.0.0.1 y ::1) y deja
+# pg_hba.conf como estaba. Necesita permisos de administrador.
+function Reset-PostgresPassword([string]$Bin, [string]$NewPassword) {
+  $svc = Get-PostgresService
+  if (-not $svc) { Write-Warn 'No se encuentra el servicio de PostgreSQL.'; return $false }
+  if (-not (Test-IsAdmin)) { Write-Warn 'Restablecer la contraseña necesita permisos de administrador.'; return $false }
+  $image = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$($svc.Name)" -ErrorAction SilentlyContinue).ImagePath
+  $m = [regex]::Match([string]$image, '-D\s+"([^"]+)"')
+  if (-not $m.Success) { Write-Warn "No se encuentra la carpeta de datos de $($svc.Name)."; return $false }
+  $hba = Join-Path $m.Groups[1].Value 'pg_hba.conf'
+  $backup = "$hba.s2s-bak"
+  if (-not (Test-Path $hba)) { Write-Warn "No existe $hba."; return $false }
+  Write-Info "  → Restableciendo la contraseña de «postgres» (servicio $($svc.Name))…"
+  $original = [System.IO.File]::ReadAllText($hba)
+  Copy-Item $hba $backup -Force
+  $ok = $false
+  try {
+    $trust = "host all postgres 127.0.0.1/32 trust`r`nhost all postgres ::1/128 trust`r`n"
+    [System.IO.File]::WriteAllText($hba, $trust + $original)
+    Restart-Service -Name $svc.Name -Force -ErrorAction Stop
+    if (-not (Wait-PostgresReady $Bin 30)) { throw 'el servidor no volvió a responder' }
+    $sql = "ALTER USER postgres WITH PASSWORD '" + ($NewPassword -replace "'", "''") + "';"
+    $r = Invoke-OrchPsql -Bin $Bin -User 'postgres' -StdinSql $sql
+    $ok = ($r.code -eq 0)
+    if (-not $ok) { Write-Warn "psql no pudo cambiar la contraseña: $($r.err)" }
+  } catch {
+    Write-Warn "No se pudo restablecer la contraseña: $($_.Exception.Message)"
+  } finally {
+    [System.IO.File]::WriteAllText($hba, $original)
+    Remove-Item $backup -Force -ErrorAction SilentlyContinue
+    try { Restart-Service -Name $svc.Name -Force -ErrorAction Stop } catch { Write-Warn "Reinicia el servicio $($svc.Name) a mano." }
+    $null = Wait-PostgresReady $Bin 30
+  }
+  if ($ok) { Write-Ok 'Contraseña de «postgres» restablecida; pg_hba.conf quedó como estaba.' }
+  return $ok
+}
+
+function Read-PostgresChoice([string]$ReasonText) {
+  Write-Warn "Spec2Ship no puede entrar en PostgreSQL: $ReasonText."
+  Write-Info '  ¿Qué quieres hacer?'
+  Write-Info '    1) Escribir la contraseña del usuario «postgres»'
+  Write-Info '    2) Restablecerla (necesita administrador; otros programas que la usen tendrán que usar la nueva)'
+  Write-Info '    3) Seguir con SQLite (podrás pasar a PostgreSQL más tarde)'
+  $ans = "$(Read-Host '  Opción [1]')".Trim()
+  if ($ans -eq '') { return '1' }
+  return $ans
+}
+
+function New-DbResult([string]$Engine, [string]$Reason = '', [string]$User = 'postgres') {
+  $text = if ($Reason) { Get-DbReasonText $Reason $User } else { '' }
+  return @{ engine = $Engine; reason = $Reason; reason_text = $text }
+}
+
+# Deja PostgreSQL listo para Spec2Ship o explica por qué se usará SQLite. Devuelve @{ engine; reason; reason_text }.
+#   -NewPassword: contraseña con la que se acaba de instalar PostgreSQL (se prueba primero y se guarda)
+function Initialize-OrchPostgres([string]$NewPassword) {
+  Write-Section 'Base de datos PostgreSQL'
+  if ($WhatIf) {
+    Write-Host '  [WHATIF] Comprobaría la conexión, guardaría las credenciales y crearía la base spec2ship.' -ForegroundColor DarkGray
+    return (New-DbResult 'postgresql')
+  }
+  $bin = Get-OrchPostgresBin
+  if (-not $bin) { return (New-DbResult 'sqlite' 'no-bin') }
+  Start-PostgresServiceIfStopped
+  Write-Info '  → Comprobando que PostgreSQL responde en localhost:5432…'
+  if (-not (Wait-PostgresReady $bin $script:PgReadyWaitSeconds)) { return (New-DbResult 'sqlite' 'no-server') }
+
+  $user = if ($NewPassword) { 'postgres' } elseif ($env:PGUSER) { $env:PGUSER } else { 'postgres' }
+  # 1) Lo que ya hay configurado (PGUSER/PGPASSWORD, pgpass.conf) o la contraseña de la instalación nueva
+  $r = Invoke-OrchPsql -Bin $bin -User $user -Sql 'SELECT 1' -Password $NewPassword
+  $password = if ($r.code -eq 0) { $NewPassword } else { $null }
+  $reason = if ($r.code -eq 0) { '' } else { Get-PostgresFailReason $r.err }
+  if ($reason -eq 'no-server') { return (New-DbResult 'sqlite' 'no-server' $user) }
+  if ($reason -and $user -ne 'postgres') {
+    $user = 'postgres'  # un PGUSER que no existe o no entra: se intenta con el superusuario
+    $r = Invoke-OrchPsql -Bin $bin -User $user -Sql 'SELECT 1'
+    $reason = if ($r.code -eq 0) { '' } else { Get-PostgresFailReason $r.err }
+  }
+
+  # 2) Sin acceso: escribir la contraseña, restablecerla o seguir con SQLite
+  $tries = 0
+  while ($reason) {
+    if (-not (Test-InteractiveConsole)) { return (New-DbResult 'sqlite' $reason $user) }
+    $choice = Read-PostgresChoice (Get-DbReasonText $reason $user)
+    if ($choice -eq '1') {
+      $tries++
+      $typed = Read-SecretText '  Contraseña de «postgres»'
+      if (-not $typed) { continue }
+      $r = Invoke-OrchPsql -Bin $bin -User 'postgres' -Sql 'SELECT 1' -Password $typed
+      if ($r.code -eq 0) { $user = 'postgres'; $password = $typed; $reason = ''; break }
+      $reason = Get-PostgresFailReason $r.err
+      if ($tries -ge 3) { Write-Warn 'Tres intentos fallidos.' }
+    } elseif ($choice -eq '2') {
+      $newPwd = Read-NewPostgresPassword
+      if (Reset-PostgresPassword $bin $newPwd) { $user = 'postgres'; $password = $newPwd; $reason = ''; break }
+    } elseif ($choice -eq '3') {
+      return (New-DbResult 'sqlite' 'skipped' $user)
+    } else {
+      Write-Warn 'Elige 1, 2 o 3.'
+    }
+  }
+
+  # 3) Guardar las credenciales usadas (nunca se muestran) y crear la base
+  if ($password) { Save-PostgresCredential $user $password }
+  $has = Invoke-OrchPsql -Bin $bin -User $user -Sql "SELECT 1 FROM pg_database WHERE datname='spec2ship'"
+  if ($has.code -eq 0 -and $has.out -ne '1') {
+    $mk = Invoke-OrchPsql -Bin $bin -User $user -Sql 'CREATE DATABASE spec2ship'
+    if ($mk.code -ne 0) {
+      Write-Warn "No se pudo crear la base spec2ship: $($mk.err)"
+      return (New-DbResult 'sqlite' 'no-db' $user)
+    }
+    Write-Ok 'Base spec2ship creada.'
+  }
+  # 4) Comprobación final como la hará start.ps1: solo con lo guardado (PGUSER y pgpass.conf o PGPASSWORD)
+  $final = Invoke-OrchPsql -Bin $bin -User $user -Database 'spec2ship' -Sql 'SELECT 1'
+  if ($final.code -ne 0) {
+    $why = Get-PostgresFailReason $final.err
+    Write-Warn "La conexión con las credenciales guardadas falló: $($final.err)"
+    return (New-DbResult 'sqlite' $why $user)
+  }
+  Write-Ok "Spec2Ship usará PostgreSQL (base spec2ship, usuario «$user»)."
+  return (New-DbResult 'postgresql' '' $user)
+}
+
+function Get-ConfigurePostgresCommand {
+  $installer = Join-Path $script:App 'scripts\install-windows.ps1'
+  return "powershell -ExecutionPolicy Bypass -File `"$installer`" -ConfigurePostgres"
+}
+
+function Show-DatabaseSummary($Result) {
+  if (-not $Result) { return }
+  if ($Result.engine -eq 'postgresql') {
+    Write-Ok 'Base de datos: PostgreSQL 16 (spec2ship)'
+    return
+  }
+  Write-Warn "Base de datos: SQLite, porque $($Result.reason_text)."
+  if ($Result.reason -ne 'declined') {
+    Write-Info '  Para pasar a PostgreSQL cuando quieras, ejecuta como administrador:'
+    Write-Info "    $(Get-ConfigurePostgresCommand)"
+  }
 }
 
 # ============================================================================
@@ -1076,7 +1514,9 @@ function Install-Orch {
   }
 
   # --- Paso 2: Instalación interactiva y educativa (CA-02) ------------------
+  # Primero se pregunta por todas las herramientas y después se instalan seguidas, con barra de progreso (S2S-113).
   Write-Section 'Resolución interactiva de dependencias (CA-02)'
+  $queue = @()
 
   # Herramientas obligatorias: Git, Node.js, Python
   foreach ($tool in @('git', 'node', 'python')) {
@@ -1089,8 +1529,7 @@ function Install-Orch {
     $reason = if ($info.outdated) { "versión $($info.version) desactualizada" } elseif ($info.installed) { 'instalación incompleta' } else { 'no instalado' }
     Show-ToolEducation -Tool $tool -Reason $reason
     if (Read-YesNoPrompt "¿Deseas instalar/actualizar $tool automáticamente ahora?" -DefaultYes $true) {
-      $installed = Install-ToolWithWinget -Tool $tool
-      if ($installed) { $state.installed_tools[$tool] = $true }
+      $queue += $tool
     } else {
       $edu = Get-ToolEducation $tool
       if (-not $WhatIf) {
@@ -1098,6 +1537,29 @@ function Install-Orch {
       }
     }
   }
+
+  # PostgreSQL 16 (opcional/recomendado). La contraseña de «postgres» se decide antes de instalarlo.
+  $pgWanted = $false
+  if ($scan.postgresql.ok) {
+    $state.selected_tools.postgresql = $true
+    $state.installed_tools.postgresql = $true
+    $pgWanted = $true
+  } else {
+    $pgReason = if ($scan.postgresql.outdated) { "versión $($scan.postgresql.version) anterior a 16" } else { 'motor recomendado para grafo relacional cross-project' }
+    Show-ToolEducation -Tool 'postgresql' -Reason $pgReason
+    if (Read-YesNoPrompt '¿Deseas instalar/actualizar PostgreSQL 16 ahora?' -DefaultYes $true) {
+      $state.selected_tools.postgresql = $true
+      $script:PgNewPassword = Read-NewPostgresPassword
+      $queue += 'postgresql'
+      $pgWanted = $true
+    } else {
+      $state.selected_tools.postgresql = $false
+      $script:DbResult = New-DbResult 'sqlite' 'declined'
+    }
+  }
+
+  $installedNow = @(Install-ToolQueue -Tools $queue)
+  foreach ($tool in $installedNow) { $state.installed_tools[$tool] = $true }
 
   # Re-validar requisitos obligatorios reales (fuera de -WhatIf)
   if (-not $WhatIf) {
@@ -1110,21 +1572,15 @@ function Install-Orch {
     $state.installed_tools.python = $true
   }
 
-  # PostgreSQL 16 (opcional/recomendado)
-  if ($scan.postgresql.ok) {
-    $state.selected_tools.postgresql = $true
-    $state.installed_tools.postgresql = $true
-  } else {
-    $pgReason = if ($scan.postgresql.outdated) { "versión $($scan.postgresql.version) anterior a 16" } else { 'motor recomendado para grafo relacional cross-project' }
-    Show-ToolEducation -Tool 'postgresql' -Reason $pgReason
-    if (Read-YesNoPrompt '¿Deseas instalar/actualizar PostgreSQL 16 ahora?' -DefaultYes $true) {
-      $state.selected_tools.postgresql = $true
-      if (Install-ToolWithWinget -Tool 'postgresql') {
-        $state.installed_tools.postgresql = $true
-      }
+  # PostgreSQL listo para Spec2Ship: contraseña guardada y base spec2ship (o el motivo para usar SQLite)
+  if ($pgWanted) {
+    if (-not $WhatIf -and -not $scan.postgresql.ok) {
+      $script:DbResult = New-DbResult 'sqlite' 'not-installed'
     } else {
-      $state.selected_tools.postgresql = $false
+      $script:DbResult = Initialize-OrchPostgres -NewPassword $script:PgNewPassword
     }
+    $script:PgNewPassword = $null
+    if ($script:DbResult.engine -ne 'postgresql') { Show-DatabaseSummary $script:DbResult }
   }
 
   # WSL 2 (opcional en Windows, con flujo de reinicio y reanudación CA-04)
@@ -1199,6 +1655,7 @@ function Install-Orch {
   Write-Ok "Spec2Ship Project Assistant $verLabel instalado correctamente"
   Write-Info "  Código: $script:App"
   Write-Info "  Datos:  $script:Root"
+  Show-DatabaseSummary $script:DbResult
 
   # --- Paso 6: Arranque inicial (omitido si hay reinicio WSL pendiente) -----
   if ($state.wsl_pending_reboot) {
@@ -1228,6 +1685,22 @@ function Install-Orch {
   }
 }
 
+# Solo PostgreSQL (-ConfigurePostgres): para pasar a PostgreSQL después de instalar o reparar una instalación a medias.
+function Invoke-ConfigurePostgresOnly {
+  Write-Host "🛰  Spec2Ship Project Assistant — Configurar PostgreSQL" -ForegroundColor Cyan
+  if ((Test-IsWindowsPlatform) -and -not (Test-IsAdmin) -and -not $WhatIf) {
+    if (Request-UacElevation -Reason 'arrancar el servicio de PostgreSQL o restablecer su contraseña') { return }
+  }
+  $script:DbResult = Initialize-OrchPostgres
+  Write-Host ''
+  Show-DatabaseSummary $script:DbResult
+  if ($script:DbResult.engine -eq 'postgresql') {
+    $migrate = Join-Path $script:App 'docs\windows-postgresql-wsl2.md'
+    Write-Info '  Reinicia Spec2Ship para usarla (stop.ps1 y start.ps1 en la carpeta de datos).'
+    Write-Info "  Si ya tenías datos en SQLite, pásalos a PostgreSQL con el §5 de $migrate."
+  }
+}
+
 # Solo ejecuta el flujo principal si NO está siendo dot-sourced (permite pruebas unitarias limpias)
 if ($MyInvocation.InvocationName -ne '.') {
   try {
@@ -1242,7 +1715,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         Write-Host "  ! No se pudo crear el registro $script:LogFile`: $($_.Exception.Message)" -ForegroundColor Yellow
       }
     }
-    Install-Orch
+    if ($ConfigurePostgres) { Invoke-ConfigurePostgresOnly } else { Install-Orch }
     $global:LASTEXITCODE = 0
   } catch {
     Write-Host ''
