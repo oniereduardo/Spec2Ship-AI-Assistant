@@ -231,3 +231,19 @@ def test_ca09_missing_required_role_is_added_and_backfilled(tmp_path):
         assert add_missing_columns(conn) == ["tasks.required_role"]
     got = list(sqlite3.connect(db).execute("SELECT required_role, agent FROM tasks ORDER BY id"))
     assert got == [("docs", "OpenCode"), ("docs", ""), ("developer", "Claude Code")]
+
+
+def test_ca06_startup_turns_global_on_if_hooks_were_installed_per_project(client, root):
+    from app.modules.tasks import git_guard
+
+    settings.update({"git_guard": False})
+    alpha = {"id": "alpha", "name": "Alpha", "path": str(root / "repos" / "alpha")}
+    hook = root / "repos" / "alpha" / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\n# spec2ship-git-guard versión antigua\nexit 1\n")
+    git_guard.refresh_on_startup()
+    assert settings.load()["git_guard"] is True
+    assert "-eq 3 ] && exit 1" in hook.read_text()  # reescrito con la versión actual
+    assert client.put("/api/git-guard", json={"enabled": False}).json()["enabled"] is False
+    assert not hook.exists() and git_guard._status(alpha)["enabled"] is False
+    git_guard.refresh_on_startup()  # apagado y sin hooks: sigue apagado
+    assert settings.load()["git_guard"] is False

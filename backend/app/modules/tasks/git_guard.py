@@ -121,24 +121,17 @@ def ensure_for_project(p: dict) -> None:
 
 
 def refresh_on_startup() -> None:
-    """Al arrancar: reescribe los hooks instalados con la versión actual. Si venías de activarlo proyecto a proyecto
-    (antes de que fuera un ajuste global) y no hay ajuste guardado, la protección queda activada para todos."""
-    import json
-
+    """Al arrancar: reescribe los hooks instalados con la versión actual. Con el ajuste apagado no queda ningún hook
+    suyo (apagarlo los quita todos), así que si hay alguno instalado viene de cuando se activaba proyecto a proyecto:
+    la protección queda activada para todos."""
     from app.core import settings
-    from app.core.settings import CONFIG_FILE
-    try:
-        raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
-    except (OSError, ValueError):
-        raw = {}
     projects = _projects()
     installed = [p for p in projects if (_status(p) or {}).get("enabled")]
-    if "git_guard" not in raw and installed:
+    if installed and not settings.load().get("git_guard"):
         settings.update({"git_guard": True})
-    enabled = bool(settings.load().get("git_guard"))
-    for p in (projects if enabled else installed):
-        try:
-            _apply(p, True)
-        except OSError:
-            pass
-
+    if settings.load().get("git_guard"):
+        for p in projects:
+            try:
+                _apply(p, True)
+            except OSError:
+                pass
