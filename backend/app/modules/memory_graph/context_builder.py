@@ -164,8 +164,9 @@ _DESC_MAX = 160
 _EXCERPT_MAX = 600
 # Parte del presupuesto que se reserva siempre a los nodos, aunque las reglas obligatorias ocupen mucho
 _MIN_ITEMS_SHARE = 0.25
-_SEEDED_BOOST = 0.25
-# Menor que la distancia entre un grado y el siguiente (10/2 − 10/3 ≈ 1,67): la búsqueda no salta de nivel
+# Menor que la distancia entre un grado y el siguiente (10/2 − 10/3 ≈ 1,67): la búsqueda no salta de nivel.
+# El empujón es proporcional a la mejor puntuación de la búsqueda (no un factor con tope): con un factor fijo, las
+# puntuaciones altas (≈9-11 en proyectos pequeños) llegaban todas al tope y la consulta dejaba de ordenar.
 _SEEDED_BOOST_MAX = 1.5
 
 
@@ -310,6 +311,7 @@ def build_context(
         )
         for item in hs["items"]:
             hybrid_boost[item["id"]] = float(item["score"])
+    top_boost = max((v for v in hybrid_boost.values() if v > 0), default=1.0)
 
     mandatory_rules_out: list[MandatoryRuleDTO] = []
     other_candidates: list[ContextItemDTO] = []
@@ -325,7 +327,7 @@ def build_context(
         )
         if nid in hybrid_boost:
             # En modo tarea la cercanía a sus módulos manda; la búsqueda solo ordena dentro de cada nivel
-            boost = min(hybrid_boost[nid] * _SEEDED_BOOST, _SEEDED_BOOST_MAX) if seeded else hybrid_boost[nid]
+            boost = _SEEDED_BOOST_MAX * hybrid_boost[nid] / top_boost if seeded else hybrid_boost[nid]
             score = round(score + boost, 3)
         light_node = _strip_heavy_meta(raw_node)
         item = ContextItemDTO(node=light_node, depth=depth, score=score, via_cross_project=via_cross)
