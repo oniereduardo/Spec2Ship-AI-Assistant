@@ -321,6 +321,7 @@ TEMPLATES = [
      "complexity requires it) before starting."),
     # S2S-108: rol requerido y hook pre-commit
     ("Rol «{}» desconocido. Roles válidos: {}", "Unknown role «{0}». Valid roles: {1}"),
+    ("Nombre de base no válido: {}", "Invalid database name: {0}"),  # S2S-114
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]

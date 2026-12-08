@@ -46,6 +46,7 @@ import argparse
 import json
 from typing import Literal, overload
 import os
+from pathlib import Path
 import subprocess
 import sys
 import urllib.error
@@ -463,6 +464,91 @@ def local_version() -> str:
         return "?"
 
 
+def _backend_python() -> Path | None:
+    backend = Path(__file__).resolve().parent.parent / "backend"
+    for cand in (backend / ".venv" / "bin" / "python", backend / ".venv" / "Scripts" / "python.exe"):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _detect_database_url() -> None:
+    """Como start.sh/start.ps1: si responde PostgreSQL con la base spec2ship (credenciales de libpq), la usa."""
+    if os.environ.get("ORCH_USE_SQLITE") or os.environ.get("ORCH_DATABASE_URL"):
+        return
+    try:
+        import psycopg
+        with psycopg.connect("host=localhost port=5432 dbname=spec2ship connect_timeout=3"):
+            os.environ["ORCH_DATABASE_URL"] = "postgresql+psycopg://localhost:5432/spec2ship"
+    except Exception:
+        pass
+
+
+def _uninstall_report(res: dict) -> str:
+    if res.get("dry_run"):
+        lines = ["Simulación de desinstalación (--dry-run): no se ha tocado nada.",
+                 f"  Hooks de agentes: {len(res['hooks'])}",
+                 f"  Bloques de instrucciones: {len(res['instructions'])}",
+                 f"  MCP de Spec2Ship en: {', '.join(res['mcp_agents']) or 'ningún agente'}",
+                 f"  Hooks de git de la protección de commits: {len(res['git_hooks'])}"
+                 + (f" (no se pudo leer la lista de proyectos: {res['git_hooks_error']})" if res.get("git_hooks_error") else ""),
+                 f"  Arranque automático: {'sí' if res['autostart'] else 'no'}",
+                 f"  Secretos: {len(res['secrets'])}"]
+        lines += [f"  {i.get('label') or i['kind']}: {i['target']}" + (f" ({i['scope']})" if i.get("scope") else "")
+                  for i in res["os_items"]]
+        lines.append(f"  Base de datos ({res['database']}): " + ("se borraría" if res["drop_database"] else "se conserva"))
+        lines.append(f"  Carpeta de datos ({res['root']}): " + ("se borraría" if res["remove_root"] else "se conserva"))
+        return "\n".join(lines)
+    lines = ["✓ Spec2Ship desinstalado de este equipo:",
+             f"  {len(res['removed_hooks'])} hooks y {len(res['removed_instructions'])} bloques de instrucciones de agentes",
+             f"  MCP retirado de: {', '.join(res['removed_mcp']) or 'ningún agente'}",
+             f"  {len(res['removed_git_hooks'])} hooks de git de la protección de commits",
+             f"  Arranque automático: {'retirado' if res['autostart_removed'] else 'no había'}",
+             f"  {len(res['removed_os_items'])} accesos, entradas del PATH y archivos del instalador",
+             f"  {len(res['cleared_secrets'])} secretos borrados"]
+    if res.get("database_dropped"):
+        lines.append(f"  Base de datos {res['database_dropped']} borrada")
+    if res.get("root_pending"):
+        lines.append(f"  La carpeta {res['root']} se borrará al cerrar este proceso")
+    elif res.get("root_removed"):
+        lines.append(f"  Carpeta {res['root']} borrada")
+    else:
+        lines.append(f"  Carpeta de datos conservada: {res['root']}")
+    for e in res.get("errors") or []:
+        lines.append(f"  ⚠ {e}")
+    lines.append("Python, Node.js, Git y PostgreSQL siguen instalados: quítalos desde el sistema si ya no los usas.")
+    return "\n".join(lines)
+
+
+def uninstall_cmd(a, J) -> None:
+    py = _backend_python()
+    # La desinstalación importa el backend: con el Python del sistema (macOS/Linux) faltarían sus dependencias
+    if py and Path(sys.executable).resolve() != py.resolve() and not os.environ.get("ORCH_UNINSTALL_REEXEC"):
+        os.environ["ORCH_UNINSTALL_REEXEC"] = "1"
+        os.execv(str(py), [str(py), str(Path(__file__).resolve()), *sys.argv[1:]])
+    import importlib
+    backend_dir = Path(__file__).resolve().parent.parent / "backend"
+    if str(backend_dir) not in sys.path:
+        sys.path.insert(0, str(backend_dir))
+    _detect_database_url()
+    _un = importlib.import_module("app.modules.system.uninstall")
+    if a.dry_run:
+        res = _un.run_uninstall(dry_run=True, keep_data=a.keep_data, drop_database=a.drop_database)
+        return out(res) if J else print(_uninstall_report(res))
+    if not a.yes:
+        what = "y BORRAR tus datos (proyectos, tareas, artefactos y copias)" if not a.keep_data else "conservando tus datos"
+        ans = input(f"¿Desinstalar Spec2Ship de este equipo {what}? [s/N] ").strip().lower()
+        if ans not in ("s", "si", "sí", "y", "yes"):
+            print("Cancelado.")
+            return
+        if a.drop_database and _un.database_url():
+            ans = input("¿Borrar también la base spec2ship de PostgreSQL? No se puede deshacer. [s/N] ").strip().lower()
+            if ans not in ("s", "si", "sí", "y", "yes"):
+                a.drop_database = False
+    res = _un.run_uninstall(dry_run=False, keep_data=a.keep_data, drop_database=a.drop_database)
+    return out(res) if J else print(_uninstall_report(res))
+
+
 def main():
     # Órdenes que no necesitan el backend.
     if len(sys.argv) >= 2 and sys.argv[1] in ("version", "--version"):
@@ -617,43 +703,17 @@ def main():
     x.add_argument("--param", action="append", default=[], help="parámetro clave=valor (repetible)")
     x.add_argument("--confirm", action="store_true", help="(obsoleto) las acciones externas o de repositorio solo se confirman desde el panel")
 
-    un = sub.add_parser("uninstall", help="desinstala hooks, instrucciones, arranque automático y secretos de Spec2Ship")
+    un = sub.add_parser("uninstall", help="desinstala Spec2Ship de este equipo (hooks, instrucciones, MCP, accesos, datos)")
     un.add_argument("--dry-run", action="store_true", help="muestra qué se eliminaría sin tocar nada")
     un.add_argument("--keep-data", action="store_true", help="conserva la carpeta de datos ~/.ai-orchestrator")
+    un.add_argument("--drop-database", action="store_true", help="borra también la base spec2ship de PostgreSQL")
     un.add_argument("--yes", "-y", action="store_true", help="confirma sin preguntar")
 
     a = ap.parse_args()
     J = a.json
 
     if a.cmd == "uninstall":
-        import importlib
-        from pathlib import Path as _Path
-        backend_dir = _Path(__file__).resolve().parent.parent / "backend"
-        if str(backend_dir) not in sys.path:
-            sys.path.insert(0, str(backend_dir))
-        _un = importlib.import_module("app.services.uninstall")
-        if a.dry_run:
-            res = _un.run_uninstall(dry_run=True, keep_data=a.keep_data)
-            if J:
-                return out(res)
-            print("Simulación de desinstalación (--dry-run):")
-            print(f"  Hooks a retirar: {len(res['hooks'])}")
-            print(f"  Bloques de instrucciones: {len(res['instructions'])}")
-            print(f"  Arranque automático: {'sí' if res['autostart'] else 'no'}")
-            print(f"  Secretos a borrar: {len(res['secrets'])}")
-            print(f"  Carpeta de datos ({res['root']}): {'se borraría' if res['remove_root'] else 'se conserva'}")
-            return
-        if not a.yes:
-            ans = input("¿Desinstalar Spec2Ship de este equipo? [s/N] ").strip().lower()
-            if ans not in ("s", "si", "sí", "y", "yes"):
-                print("Cancelado.")
-                return
-        res = _un.run_uninstall(dry_run=False, keep_data=a.keep_data)
-        return out(res, None if J else (
-            f"✓ Desinstalación completada: {len(res['removed_hooks'])} hooks, "
-            f"{len(res['removed_instructions'])} bloques de instrucciones, "
-            f"{len(res['cleared_secrets'])} secretos borrados."
-        ))
+        return uninstall_cmd(a, J)
 
     if a.cmd == "status":
         st = call("GET", "/api/actions/workflow-status")
