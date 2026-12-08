@@ -314,8 +314,8 @@ function GitGuardRow() {
       sub={
         <>
           {L(
-            "Hook pre-commit en todos los proyectos (también en los que registres después): un agente no puede commitear archivos reservados por la tarea en implementación de otro agente. Tus commits solo reciben un aviso.",
-            "Pre-commit hook in every project (including ones you register later): an agent cannot commit files reserved by another agent's task in progress. Your own commits only get a warning.",
+            "Un agente no puede commitear archivos reservados por la tarea en implementación de otro agente. Los commits hechos por un usuario solo reciben un aviso.",
+            "An agent cannot commit files reserved by another agent's task in progress. The user's commits only receive a warning.",
           )}
           {g?.enabled && foreign.length > 0 && (
             <span style={{ display: "block", marginTop: 6, color: "#F0B429" }}>
