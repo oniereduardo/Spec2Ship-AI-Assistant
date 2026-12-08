@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# S2S-119 / S2S-120: deja PostgreSQL listo para Spec2Ship en macOS y Linux.
+#
+#   postgres_admin.sh setup <usuario> <archivo-con-contraseña>
+#
+# Lo lanzan el instalador (install.sh, con sudo) y el panel (Ajustes › Sistema › Base de datos, con el diálogo de
+# administrador de macOS o pkexec en Linux). Como root:
+#   1. Inicializa el clúster si falta (Fedora: postgresql-setup --initdb; Arch: initdb) y arranca el servicio.
+#   2. Entra como «postgres» por el socket (peer). Si no puede (EDB en macOS), añade un acceso «trust» temporal solo
+#      para postgres en 127.0.0.1/::1 y deja pg_hba.conf como estaba al terminar.
+#   3. Crea o actualiza el rol <usuario> (LOGIN CREATEDB, con la contraseña) y la base spec2ship.
+#   4. Comprueba la conexión por TCP con esa contraseña. Si pg_hba.conf la rechaza (Fedora usa «ident»), añade dos
+#      líneas scram-sha-256 solo para ese rol, con copia .s2s-bak que se restaura si no funciona.
+# Sin root (PostgreSQL de Homebrew, que es del propio usuario) hace lo mismo como el usuario.
+#
+# La contraseña nunca va en la línea de comandos: llega en un archivo 0600 y a psql por la entrada estándar.
+# El archivo lo crea y lo borra quien llama, que también guarda la contraseña en ~/.pgpass del usuario.
+set -euo pipefail
+
+ACTION="${1:-}"
+DB_USER="${2:-}"
+PWFILE="${3:-}"
+DB_NAME="spec2ship"
+PORT="${S2S_PG_PORT:-5432}"
+IS_ROOT="${S2S_PGADMIN_ROOT:-$([[ "$(id -u)" == "0" ]] && echo 1 || echo 0)}"
+
+say() { printf '  → %s\n' "$*"; }
+die() { printf '✗ %s\n' "$*" >&2; exit 1; }
+
+[[ "$ACTION" == "setup" ]] || die "Uso: postgres_admin.sh setup <usuario> <archivo-con-contraseña>"
+[[ "$DB_USER" =~ ^[A-Za-z_][A-Za-z0-9_.-]{0,62}$ ]] || die "Nombre de usuario no válido: $DB_USER"
+[[ -r "$PWFILE" ]] || die "No se puede leer el archivo de la contraseña"
+PW="$(head -n 1 "$PWFILE")"
+[[ "$PW" =~ ^[A-Za-z0-9]{16,64}$ ]] || die "La contraseña generada no tiene el formato esperado"
+
+# Herramientas de PostgreSQL aunque no estén en el PATH (Homebrew keg-only, EDB, Debian, PGDG en Fedora)
+for d in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin /Library/PostgreSQL/16/bin \
+         /Applications/Postgres.app/Contents/Versions/latest/bin /usr/lib/postgresql/16/bin /usr/pgsql-16/bin; do
+  [[ -d "$d" ]] && PATH="$PATH:$d"
+done
+export PATH
+command -v psql >/dev/null 2>&1 || die "No se encuentra psql"
+
+ADMIN_MODE="self"   # self: el usuario actual (Homebrew) · peer: postgres por el socket · tcp: postgres con trust temporal
+TRUST_HBA=""; TRUST_PID=""
+
+as_postgres() {
+  if command -v runuser >/dev/null 2>&1; then runuser -u postgres -- "$@"; else sudo -n -u postgres "$@"; fi
+}
+
+psql_admin() {
+  case "$ADMIN_MODE" in
+    peer) (cd /tmp && as_postgres psql -X -q -w -v ON_ERROR_STOP=1 -d postgres "$@") ;;
+    tcp)  psql -X -q -w -v ON_ERROR_STOP=1 -h localhost -p "$PORT" -U postgres -d postgres "$@" ;;
+    *)    psql -X -q -w -v ON_ERROR_STOP=1 -p "$PORT" -d postgres "$@" ;;
+  esac
+}
+
+reload_server() {
+  if [[ -n "$TRUST_PID" ]]; then kill -HUP "$TRUST_PID" 2>/dev/null || true; sleep 1; return; fi
+  psql_admin -tAc 'SELECT pg_reload_conf()' >/dev/null
+  sleep 1
+}
+
+restore_trust() {
+  if [[ -n "$TRUST_HBA" && -f "$TRUST_HBA.s2s-trust-bak" ]]; then
+    cat "$TRUST_HBA.s2s-trust-bak" > "$TRUST_HBA"
+    rm -f "$TRUST_HBA.s2s-trust-bak"
+    [[ -n "$TRUST_PID" ]] && kill -HUP "$TRUST_PID" 2>/dev/null || true
+    TRUST_HBA=""
+  fi
+}
+trap restore_trust EXIT
+
+# --- 1. Servidor inicializado y en marcha (solo root en Linux) ----------------------------------------------------
+start_server() {
+  [[ "$IS_ROOT" == "1" && "$(uname -s)" == "Linux" ]] || return 0
+  if command -v postgresql-setup >/dev/null 2>&1 && [[ ! -f /var/lib/pgsql/data/PG_VERSION ]]; then
+    say "Inicializando el clúster de PostgreSQL (postgresql-setup --initdb)…"
+    postgresql-setup --initdb
+  elif [[ -d /var/lib/postgres && ! -f /var/lib/postgres/data/PG_VERSION ]] && command -v initdb >/dev/null 2>&1; then
+    say "Inicializando el clúster de PostgreSQL (initdb)…"
+    as_postgres initdb -D /var/lib/postgres/data --auth-local=peer --auth-host=scram-sha-256
+  fi
+  if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files postgresql.service >/dev/null 2>&1; then
+    systemctl enable --now postgresql >/dev/null 2>&1 || systemctl start postgresql
+  elif command -v service >/dev/null 2>&1; then
+    service postgresql start || true
+  fi
+}
+
+wait_ready() {
+  local i
+  for i in $(seq 1 30); do
+    pg_isready -q -h localhost -p "$PORT" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# --- 2. Acceso de administración -----------------------------------------------------------------------------------
+find_data_dir() {
+  local d
+  d="$(ps -axo command 2>/dev/null | sed -n 's/.*postgres.* -D *"\{0,1\}\([^" ]*\).*/\1/p' | head -n 1)"
+  [[ -n "$d" && -f "$d/postmaster.pid" ]] && { printf '%s' "$d"; return 0; }
+  for d in /Library/PostgreSQL/*/data /var/lib/pgsql/data /var/lib/postgres/data /var/lib/postgresql/*/main; do
+    [[ -f "$d/postmaster.pid" ]] && { printf '%s' "$d"; return 0; }
+  done
+  return 1
+}
+
+open_admin() {
+  if [[ "$IS_ROOT" != "1" ]]; then
+    ADMIN_MODE="self"
+    psql_admin -tAc 'SELECT 1' >/dev/null 2>&1 && return 0
+    die "No se puede entrar en PostgreSQL como $(id -un) por el socket local"
+  fi
+  if id postgres >/dev/null 2>&1; then
+    ADMIN_MODE="peer"
+    psql_admin -tAc 'SELECT 1' >/dev/null 2>&1 && return 0
+  fi
+  # Acceso «trust» temporal para postgres en 127.0.0.1/::1 (como en Windows); se deshace al salir
+  local dir hba
+  dir="$(find_data_dir)" || die "No se encuentra la carpeta de datos de PostgreSQL"
+  hba="$dir/pg_hba.conf"
+  [[ -f "$hba" ]] || die "No existe $hba"
+  TRUST_PID="$(head -n 1 "$dir/postmaster.pid")"
+  cp -p "$hba" "$hba.s2s-trust-bak"
+  TRUST_HBA="$hba"
+  { printf 'host all postgres 127.0.0.1/32 trust\nhost all postgres ::1/128 trust\n'; cat "$hba.s2s-trust-bak"; } > "$hba"
+  kill -HUP "$TRUST_PID"
+  sleep 1
+  ADMIN_MODE="tcp"
+  psql_admin -tAc 'SELECT 1' >/dev/null || die "PostgreSQL no aceptó el acceso temporal de administración"
+}
+
+# --- 3. Rol y base -------------------------------------------------------------------------------------------------
+create_role_and_db() {
+  # Usuario y contraseña ya validados (sin comillas): van por la entrada estándar, no en la línea de comandos.
+  psql_admin <<SQL
+\\set u '$DB_USER'
+\\set p '$PW'
+SELECT format('CREATE ROLE %I LOGIN CREATEDB', :'u') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'u') \\gexec
+SELECT format('ALTER ROLE %I WITH LOGIN CREATEDB PASSWORD %L', :'u', :'p') \\gexec
+SELECT format('CREATE DATABASE %I OWNER %I', '$DB_NAME', :'u') WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '$DB_NAME') \\gexec
+SQL
+}
+
+# --- 4. Conexión por TCP con contraseña ----------------------------------------------------------------------------
+tcp_login() {
+  PGPASSWORD="$PW" PGCONNECT_TIMEOUT=5 psql -X -q -w -h localhost -p "$PORT" -U "$DB_USER" -d "$DB_NAME" -tAc 'SELECT 1' 2>&1
+}
+
+allow_password_login() {
+  local hba out
+  hba="$(psql_admin -tAc 'SHOW hba_file' | head -n 1)"
+  [[ -n "$hba" && -f "$hba" ]] || die "No se encuentra pg_hba.conf"
+  say "Permitiendo que «${DB_USER}» entre con contraseña por localhost (pg_hba.conf, copia en $hba.s2s-bak)…"
+  local lines
+  lines="$(printf 'host all %s 127.0.0.1/32 scram-sha-256\nhost all %s ::1/128 scram-sha-256' "$DB_USER" "$DB_USER")"
+  cp -p "$hba" "$hba.s2s-bak"
+  { printf '%s\n' "$lines"; cat "$hba.s2s-bak"; } > "$hba"
+  reload_server
+  if out="$(tcp_login)"; then
+    rm -f "$hba.s2s-bak"
+    # Con el acceso temporal activo, la copia que se restaurará al salir también debe llevar estas líneas
+    if [[ "$TRUST_HBA" == "$hba" && -f "$hba.s2s-trust-bak" ]]; then
+      { printf '%s\n' "$lines"; cat "$hba.s2s-trust-bak"; } > "$hba.s2s-trust-bak.tmp"
+      cat "$hba.s2s-trust-bak.tmp" > "$hba.s2s-trust-bak"
+      rm -f "$hba.s2s-trust-bak.tmp"
+    fi
+    return 0
+  fi
+  cat "$hba.s2s-bak" > "$hba"
+  rm -f "$hba.s2s-bak"
+  reload_server
+  die "PostgreSQL sigue rechazando la contraseña de «${DB_USER}»: $out"
+}
+
+start_server
+say "Esperando a que PostgreSQL responda en localhost:${PORT}…"
+wait_ready || die "PostgreSQL no responde en localhost:$PORT"
+open_admin
+say "Creando el usuario «${DB_USER}» y la base «${DB_NAME}»…"
+create_role_and_db
+tcp_login >/dev/null || allow_password_login
+restore_trust
+say "PostgreSQL listo: base «${DB_NAME}», usuario «${DB_USER}»."
