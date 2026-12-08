@@ -59,6 +59,14 @@ Compress-Archive "$env:USERPROFILE\.ai-orchestrator\logs","$env:LOCALAPPDATA\orq
 
 Puedes volver a ejecutar el comando cuando quieras: retoma lo que falte y no borra tus datos.
 
+## Desinstalar
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.ai-orchestrator\app\uninstall.ps1"
+```
+
+Quita la carpeta de datos, la entrada del `PATH`, los accesos directos, la tarea programada, el arranque automático y lo que Spec2Ship instaló en tus agentes y repositorios. Con `-KeepData` conserva tus datos; con `-DryRun` solo muestra qué quitaría. Más detalles en el [README](../README.md#desinstalar).
+
 ## Instalación manual
 
 Usa **PowerShell** en todos los pasos. Los comandos asumen la carpeta por defecto, `%USERPROFILE%\.ai-orchestrator`.

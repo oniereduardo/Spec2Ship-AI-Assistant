@@ -90,6 +90,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - La carpeta de datos sigue siendo `~/.ai-orchestrator`.
 
 ### Corregido
+- **Desinstalación (`S2S-114`):** `orch uninstall` fallaba siempre (importaba `app.services.uninstall`, que ya no existe). Ahora también retira el MCP de Spec2Ship de los agentes, los hooks de git de la protección de commits (nunca uno ajeno), la entrada del `PATH`, los accesos directos y la tarea programada en Windows, y los lanzadores, enlaces de `/usr/local/bin` y la línea del perfil de shell en macOS/Linux. Nuevos `uninstall.ps1` y `uninstall.sh` (paran Spec2Ship, piden confirmación y, en Windows, borran la carpeta al terminar), opción `--drop-database` y sección «Desinstalar» en el README.
 - **Instalador de Windows (`S2S-113`):**
   - Muestra una barra de progreso al instalar con `winget` (global «N de M» y por herramienta, con el tiempo que lleva, lo que suele tardar y «No cierres esta ventana») y un aviso en texto cada 30 s. Antes, PostgreSQL tardaba minutos sin mostrar nada y parecía colgado.
   - Deja PostgreSQL listo para Spec2Ship: contraseña de `postgres` elegida o generada, guardada en `pgpass.conf` con `PGUSER`, y base `spec2ship` creada. Antes se instalaba sin credenciales y Spec2Ship pasaba a SQLite sin explicar por qué.
