@@ -546,11 +546,22 @@ def inbox(agent: str = USER, unread: bool = True, project_id: Optional[str] = No
         return rows(conn.execute(sql, (*args, limit)))
 
 
+MAX_CONVERSATION = 500
+
+
 def conversation(agent: str, limit: int = 50, include_tasks: bool = True):
     """Conversación entre el usuario y un agente: la general y, salvo include_tasks=false, también la de sus tareas
     (cada mensaje lleva task_code/task_title para identificarla)."""
     where = "(m.sender=? AND m.recipient=?) OR (m.sender=? AND m.recipient IN (?, '*'))"
     with session() as conn:
+        # S2S-112: lo que el agente te escribió y no has leído siempre llega al chat (si quedara fuera de los últimos
+        # `limit`, el contador del botón «Chat» nunca bajaría); hasta MAX_CONVERSATION mensajes.
+        older = conn.execute(
+            "SELECT COUNT(*) FROM messages m WHERE (" + where + ") AND m.created_at >= (SELECT MIN(created_at) FROM "
+            "messages WHERE read_at IS NULL AND sender=? AND recipient=?" + ("" if include_tasks else " AND task_id IS NULL") + ")"
+            + ("" if include_tasks else " AND m.task_id IS NULL"),
+            (agent, USER, USER, agent, agent, USER)).fetchone()[0]
+        limit = min(max(limit, older), MAX_CONVERSATION)
         return list(reversed(rows(conn.execute(
             "SELECT m.*, rp.sender reply_sender, rp.body reply_body, rp.kind reply_kind, "
             "t.code task_code, t.title task_title FROM messages m "
@@ -568,8 +579,19 @@ class ReadIn(BaseModel):
 def mark_read(body: ReadIn):
     with session() as conn:
         if body.ids:
-            n = conn.execute(f"UPDATE messages SET read_at=?, read_by=? WHERE read_at IS NULL AND id IN ({','.join('?' * len(body.ids))})",
-                             (now(), body.reader, *body.ids)).rowcount
+            marks = ",".join("?" * len(body.ids))
+            # Como en WhatsApp: leer un mensaje deja leídos los anteriores (de antes de ese instante) que ese mismo remitente
+            # te envió (S2S-112).
+            latest = conn.execute(f"SELECT sender, recipient, MAX(created_at) AS last_at FROM messages WHERE id IN ({marks}) "
+                                  "GROUP BY sender, recipient", tuple(body.ids)).fetchall()
+            ts = now()
+            n = conn.execute(f"UPDATE messages SET read_at=?, read_by=? WHERE read_at IS NULL AND id IN ({marks})",
+                             (ts, body.reader, *body.ids)).rowcount
+            for r in latest:
+                if r["recipient"] == body.reader:
+                    n += conn.execute("UPDATE messages SET read_at=?, read_by=? WHERE read_at IS NULL AND sender=? "
+                                      "AND recipient=? AND created_at<?",
+                                      (ts, body.reader, r["sender"], r["recipient"], r["last_at"])).rowcount
         else:
             cond = "recipient=?" if body.reader == USER else "(recipient=? OR recipient='*')"
             extra = " AND task_id=?" if body.task_id else ""

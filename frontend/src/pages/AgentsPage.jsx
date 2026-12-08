@@ -517,9 +517,13 @@ function AgentChatPane({
 }) {
   const { lang, en, L } = useT();
   const toast = useToast();
-  const { data: conv } = useData(`/api/messages${qs({ agent: a.name })}`, [
-    "message",
-  ]);
+  // S2S-112: la ventana de mensajes solo crece mientras el chat está abierto. El backend la amplía hasta el no leído
+  // más antiguo; al leerlos volvería a los últimos 50 y el chat saltaría (desaparecerían los de arriba).
+  const [convLimit, setConvLimit] = useState(50);
+  const { data: conv } = useData(`/api/messages${qs({ agent: a.name, limit: convLimit })}`, ["message"], { keep: true });
+  useEffect(() => {
+    if (Array.isArray(conv) && conv.length > convLimit) setConvLimit(conv.length);
+  }, [conv, convLimit]);
   const p = PRESENCE_META[a.presence] ?? PRESENCE_META.never;
   const color = a.color || "#8B93A1";
   const isNoInbox = a.delivery === "none";

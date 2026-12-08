@@ -538,6 +538,24 @@ export default function Chat({
     const unread = messages.filter((x) => x.sender !== "Usuario" && !x.read_at && x.recipient === "Usuario");
     if (unread.length) setDivider({ id: unread[0].id, count: unread.length });
   }, [messages]);
+  // Como WhatsApp: con mensajes sin leer el chat se abre en «Mensajes no leídos», no al final; si se abriera abajo, los
+  // no leídos más antiguos nunca llegarían a verse ni a marcarse.
+  useEffect(() => {
+    if (!divider) return;
+    const list = listRef.current;
+    const first = list?.querySelector(`[data-unread-id="${divider.id}"]`);
+    if (!first) return;
+    // incluye los separadores de encima («Mensajes no leídos» y, si lo hay, el del día)
+    let mark = first;
+    for (let i = 0; i < 2 && mark.previousElementSibling?.getAttribute("role") === "separator"; i++) mark = mark.previousElementSibling;
+    if (fill && list) {
+      stick.current = false;
+      list.scrollTop += mark.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+      onScroll();
+    } else {
+      mark.scrollIntoView({ block: "center" });
+    }
+  }, [divider]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const beginReply = (m) => {
     if (messageBusy || busy || editingId !== null) return;

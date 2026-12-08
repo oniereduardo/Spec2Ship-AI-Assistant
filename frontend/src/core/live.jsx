@@ -73,6 +73,7 @@ export function LiveProvider({ children, mockData }) {
   const enRef = useRef(en)
   enRef.current = en
   const retryingRef = useRef(false)
+  const pidRef = useRef(null) // pid del backend visto en /api/health
   const [epoch, setEpoch] = useState(0) // fuerza reabrir el transporte tras reconectar
 
   const emit = useCallback((msg) => listeners.current.forEach((fn) => fn(msg)), [])
@@ -90,11 +91,21 @@ export function LiveProvider({ children, mockData }) {
       const ms = Math.round(performance.now() - t0)
       latencyRef.current = ms
       setLatency(ms)
+      // S2S-112: si el backend se reinició (otro pid), sus ajustes pueden haber cambiado (p. ej. utc_offset_min):
+      // se vuelven a pedir y se recargan los datos aunque el reinicio fuera tan rápido que no se vio desconexión.
+      const pid = await r.json().then((b) => b?.pid ?? null, () => null)
+      if (pid != null) {
+        if (pidRef.current != null && pidRef.current !== pid) {
+          reloadSettings()
+          emit({ event: 'reconnect', payload: {} })
+        }
+        pidRef.current = pid
+      }
       return true
     } catch { return false } finally {
       if (tid) clearTimeout(tid)
     }
-  }, [])
+  }, [emit, reloadSettings])
 
   const goOffline = useCallback(() => {
     setConnected(false)
@@ -250,7 +261,8 @@ export function LiveProvider({ children, mockData }) {
 export const useLive = () => useContext(LiveContext)
 
 /** Carga `path` y la recarga cuando llega un evento cuyo nombre empieza por alguno de `topics`. */
-export function useData(path, topics = []) {
+// `keep`: al cambiar `path` se conservan los datos anteriores hasta que lleguen los nuevos (sin pasar por null).
+export function useData(path, topics = [], { keep = false } = {}) {
   const { subscribe, mockData } = useLive()
   const mockHit = mockData && path ? (mockData[path] ?? mockData[path.split('?')[0]] ?? null) : null
   const [data, setData] = useState(mockHit)
@@ -271,7 +283,7 @@ export function useData(path, topics = []) {
     } catch (e) { setError(e.message) }
   }, [mockData])
 
-  useEffect(() => { if (!mockData) { setData(null); load() } }, [path, load, mockData])
+  useEffect(() => { if (!mockData) { if (!keep) setData(null); load() } }, [path, load, mockData]) // eslint-disable-line react-hooks/exhaustive-deps
   const key = topics.join('|')
   useEffect(() => {
     let t
