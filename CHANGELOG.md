@@ -6,6 +6,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Añadido
+- **Complejidad de tarea y plan obligatorio (`S2S-107`):**
+  - Campo `complexity` (`low` ≤ 2 h · `medium` 2–6 h · `high` 6–16 h · `critical` 16–40 h) en tareas, panel (selector, distintivo, filtro) y `orch` (`task new|set|plan --complexity`). Las bases existentes reciben la columna al arrancar, sin cambiar la necesidad de aprobación de las tareas abiertas. Horas fuera de rango: se aceptan con aviso y log.
+  - La **aprobación del plan** depende ahora de la complejidad (Ajustes: alta y crítica por defecto), no de la prioridad. La **prioridad** decide el orden: `orch next` / `GET /api/tasks/next` y `orch tasks --order priority` (a igual prioridad, mayor complejidad primero).
+  - Las tareas que crea un agente llegan con plan, complejidad y prioridad (si falta algo, 422) y ninguna tarea se empieza sin plan (`claim` y paso a `in_progress` devuelven 409). Las tareas generadas por OpenAPI y API Managers llegan con plan de plantilla y complejidad según el número de endpoints.
+  - Nueva regla `core-rules/05-task-classification-standard.md` y skill `task-classification`; las instalaciones existentes reciben solo los archivos nuevos que falten, sin tocar los del usuario.
 - **Contexto por tarea con menos tokens (`S2S-088`):**
   - `orch context <TAREA>` y la herramienta MCP `get_task_context`: parten de los módulos que toca la tarea, ordenan por relevancia para su título y descripción, incluyen la memoria de las tareas anteriores en esos módulos (decisiones, relevos, reaperturas, fallos de pruebas y QA, commits) y caben en ~1.500 tokens. Con `since_version` responden solo «sin cambios» si nada cambió. `read_memory_node` lee una tarea entera con `task:<código>`.
   - El contexto mide sus tokens reales y respeta `max_tokens` en toda la respuesta; formato compacto (sin campos vacíos ni metadatos pesados) y reglas obligatorias como referencia con `known_rules` (de ≈7.440 a ≈2.000 tokens en spec2ship).

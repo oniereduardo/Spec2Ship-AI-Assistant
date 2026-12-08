@@ -113,6 +113,17 @@ orch mcp list                        # lista servidores MCP y agentes conectados
 orch update                          # actualiza código, dependencias y reinicia
 ```
 
+### Complejidad, prioridad y aprobación del plan
+
+Cada tarea tiene dos ejes independientes:
+
+| Eje | Decide |
+| :--- | :--- |
+| **Complejidad** (baja ≤ 2 h · media 2–6 h · alta 6–16 h · crítica 16–40 h) | El tiempo asignado y si el plan necesita tu aprobación (Ajustes → «Requerir aprobación del plan»: por defecto, complejidad alta y crítica). |
+| **Prioridad** (baja · media · alta · crítica) | El orden de implementación: crítica → alta → media → baja; a igual prioridad, primero la de mayor complejidad (`orch next`). |
+
+Las tareas que redacta un agente llegan siempre con plan, complejidad y prioridad (`orch task new "Título" -f plan.md --complexity high --priority medium`), y ninguna tarea se empieza sin plan. El agente las clasifica con `core-rules/05-task-classification-standard.md` y la skill `task-classification`.
+
 ---
 
 ## Arquitectura Modular y Estructura de Carpetas
