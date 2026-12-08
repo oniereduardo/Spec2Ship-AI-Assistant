@@ -27,6 +27,7 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
     task_type: task?.task_type ?? 'feature',
     status: task?.status ?? 'pending',
     agent: task?.agent ?? '',
+    required_role: task?.required_role ?? '',
     sprint: task?.sprint ?? '',
     estimated_hours: task?.estimated_hours != null ? String(task.estimated_hours) : '',
     prerequisites: task?.prerequisites ?? '',
@@ -36,6 +37,7 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
   }))
   const [suggested, setSuggested] = useState('')
   const [sprints, setSprints] = useState([])
+  const [roles, setRoles] = useState([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState({})
   const [errSeq, setErrSeq] = useState(0)
@@ -44,6 +46,7 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
   useEffect(() => {
     let alive = true
     api.get('/api/tasks/sprints').then((list) => { if (alive && Array.isArray(list)) setSprints(list) }).catch(() => {})
+    api.get('/api/agents/roles').then((d) => { if (alive) setRoles(Array.isArray(d) ? d : d?.roles ?? []) }).catch(() => {})
     return () => { alive = false }
   }, [])
 
@@ -76,7 +79,7 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
     setErr(errors)
     if (Object.keys(errors).length) { setErrSeq((n) => n + 1); return }
     setBusy(true)
-    const body = { title: f.title.trim(), code: f.code.trim() || null, description: f.description, priority: f.priority, complexity: f.complexity, task_type: f.task_type, status: f.status, agent: f.agent, sprint: f.sprint.trim(), estimated_hours: estNum, prerequisites: f.prerequisites.trim(), out_of_scope: f.out_of_scope.trim(), validation_strategy: f.validation_strategy.trim(), tags: tagsToList(f.tags) }
+    const body = { title: f.title.trim(), code: f.code.trim() || null, description: f.description, priority: f.priority, complexity: f.complexity, task_type: f.task_type, status: f.status, agent: f.agent, required_role: f.required_role || null, sprint: f.sprint.trim(), estimated_hours: estNum, prerequisites: f.prerequisites.trim(), out_of_scope: f.out_of_scope.trim(), validation_strategy: f.validation_strategy.trim(), tags: tagsToList(f.tags) }
     try {
       let t
       if (editing) {
@@ -155,8 +158,16 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
           </Field>
           <Field label={L('Agente', 'Agent')}>
             <select value={f.agent} onChange={set('agent')} style={inputStyle}>
-              <option value="">{L('Sin asignar', 'Unassigned')}</option>
+              <option value="">{editing ? L('Sin asignar', 'Unassigned') : L('Automático (por rol y estado)', 'Automatic (by role and state)')}</option>
               {[...new Set([...agentsList, f.agent].filter(Boolean))].map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </Field>
+          <Field label={L('Rol requerido', 'Required role')}>
+            <select value={f.required_role} onChange={set('required_role')} style={inputStyle} title={L('Decide a qué agente se asigna la tarea', 'Decides which agent gets the task')}>
+              <option value="">{L('Deducir del tipo y los archivos', 'Infer from type and files')}</option>
+              {[...roles, ...(f.required_role && !roles.some((r) => r.id === f.required_role) ? [{ id: f.required_role }] : [])].map((r) => (
+                <option key={r.id} value={r.id}>{(lang === 'en' ? r.name_en : r.name_es) || r.id} · {r.id}</option>
+              ))}
             </select>
           </Field>
           <Field label="Sprint">

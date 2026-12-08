@@ -277,6 +277,60 @@ export default function Settings({
 
 // ── 1. General ──────────────────────────────────────────────────────────────
 
+// S2S-108: hook pre-commit opcional por proyecto que impide commitear archivos reservados por otro agente
+function GitGuardRows({ projects = [] }) {
+  const { L } = useT();
+  const toast = useToast();
+  const [state, setState] = useState({});
+  useEffect(() => {
+    let alive = true;
+    projects.forEach((p) =>
+      api
+        .get(`/api/projects/${encodeURIComponent(p.id)}/git-guard`)
+        .then((r) => alive && setState((o) => ({ ...o, [p.id]: r })))
+        .catch(() => {}),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [projects.map((p) => p.id).join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const repos = projects.filter((p) => state[p.id]);
+  if (!repos.length) return null;
+  const toggle = async (p) => {
+    const on = !state[p.id].enabled;
+    try {
+      const r = await api.put(`/api/projects/${encodeURIComponent(p.id)}/git-guard`, { enabled: on });
+      setState((o) => ({ ...o, [p.id]: r }));
+      toast(on ? L("Protección activada", "Protection enabled") : L("Protección desactivada", "Protection disabled"), p.name);
+    } catch (e) {
+      toast(L("No se pudo cambiar", "Could not change"), e.message, true);
+    }
+  };
+  return repos.map((p) => (
+    <CardRow
+      key={p.id}
+      title={L(`Proteger archivos reservados en los commits · ${p.name}`, `Protect reserved files on commit · ${p.name}`)}
+      sub={
+        state[p.id].foreign_hook
+          ? L(
+              "Este repositorio ya tiene un hook pre-commit propio: no se sobrescribe. Al activarlo verás la línea que debes añadirle.",
+              "This repository already has its own pre-commit hook: it is not overwritten. Enabling shows the line to add.",
+            )
+          : L(
+              "Hook pre-commit: un agente no puede commitear archivos reservados por la tarea en implementación de otro agente. Tus commits solo reciben un aviso.",
+              "Pre-commit hook: an agent cannot commit files reserved by another agent's task in progress. Your own commits only get a warning.",
+            )
+      }
+    >
+      <Switch
+        on={!!state[p.id].enabled}
+        label={L("Proteger archivos reservados", "Protect reserved files")}
+        onToggle={() => toggle(p)}
+      />
+    </CardRow>
+  ));
+}
+
 function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
   const { L } = useT();
   const { settings: s, update, regenToken, reload } = useSettings();
@@ -938,6 +992,25 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
             "When an agent must wait for your plan approval before implementing.",
           )}
         />
+        <CardRow
+          title={L("Asignar tareas automáticamente", "Assign tasks automatically")}
+          sub={L(
+            "Las tareas sin agente van al agente activo con el rol que necesitan; si está inactivo, al activo disponible. Nunca a un agente deshabilitado.",
+            "Tasks without an agent go to the active agent with the role they need; if inactive, to the available active agent. Never to a disabled agent.",
+          )}
+        >
+          <Switch
+            on={s.auto_assign ?? true}
+            label={L("Asignar tareas automáticamente", "Assign tasks automatically")}
+            onToggle={() =>
+              save(
+                { auto_assign: !(s.auto_assign ?? true) },
+                L("Asignación automática actualizada", "Automatic assignment updated"),
+              )
+            }
+          />
+        </CardRow>
+        <GitGuardRows projects={allProjects} />
         <CardRow
           title={L("Requerir aprobación del plan", "Require plan approval")}
           last
