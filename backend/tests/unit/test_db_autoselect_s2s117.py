@@ -136,6 +136,7 @@ echo '{"engine": "postgresql", "url": "postgresql+psycopg://postgres@localhost:5
 """
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Python falso en bash (.venv/bin): en Windows start.ps1 usa .venv\\Scripts\\python.exe")
 @pytest.mark.skipif(shutil.which("pwsh") is None, reason="requiere pwsh")
 def test_start_ps1_invoke_auto_parses_json(tmp_path: Path) -> None:
     backend = tmp_path / "backend"

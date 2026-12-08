@@ -39,6 +39,7 @@ def test_ca01_cli_dry_run_works_and_touches_nothing(tmp_path):
     assert (tmp_path / "root" / "config.json").is_file()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Script Unix: en Windows se prueba uninstall.ps1 en ci.yml")
 def test_ca01_uninstall_sh_dry_run(tmp_path):
     env = _isolated_env(tmp_path)
     env["ORCH_PORT"] = "1"  # nunca el puerto del backend real

@@ -80,6 +80,14 @@ def _scaffold() -> None:
 _scaffold()
 
 
+@pytest.fixture(autouse=True)
+def _no_windows_user_env(monkeypatch):
+    """S2S-121: ninguna prueba lee ni escribe las variables de usuario reales del registro de Windows (PGUSER)."""
+    from app.db import autoselect
+    monkeypatch.setattr(autoselect, "_windows_user_env", lambda name: None)
+    monkeypatch.setattr(autoselect, "_set_windows_user_env", lambda name, value: None)
+
+
 @pytest.fixture(scope="session")
 def root() -> Path:
     return ROOT

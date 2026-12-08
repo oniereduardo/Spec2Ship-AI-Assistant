@@ -283,7 +283,9 @@ def _root_in_use() -> bool:
 def _schedule_root_removal() -> None:
     """Borra ORCH_ROOT desde un proceso aparte cuando este Python haya terminado (Windows bloquea su propio .exe)."""
     tmp = os.environ.get("TEMP") or str(Path.home())
-    cmd = f'ping -n 4 127.0.0.1 >nul & rmdir /s /q "{ORCH_ROOT}"'
+    # Reintenta durante unos 30 s: un archivo que aún tiene abierto un proceso que termina impide el primer rmdir
+    cmd = (f'for /l %i in (1,1,15) do @(ping -n 3 127.0.0.1 >nul & '
+           f'if exist "{ORCH_ROOT}" rmdir /s /q "{ORCH_ROOT}" 2>nul)')
     flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(["cmd.exe", "/c", cmd], cwd=tmp, creationflags=flags, close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -412,11 +414,15 @@ def run_uninstall(*, dry_run: bool = False, keep_data: bool = False, drop_databa
     root_pending = False
     if summary["remove_root"] and ORCH_ROOT.exists():
         if _root_in_use():
-            try:
-                _schedule_root_removal()
+            # S2S-121: uninstall.ps1 la borra él mismo al terminar este proceso y comprueba que no quede nada
+            if os.environ.get("ORCH_UNINSTALL_ROOT_BY_CALLER") == "1":
                 root_pending = True
-            except OSError as e:
-                errors.append(f"No se pudo programar el borrado de {ORCH_ROOT}: {e}")
+            else:
+                try:
+                    _schedule_root_removal()
+                    root_pending = True
+                except OSError as e:
+                    errors.append(f"No se pudo programar el borrado de {ORCH_ROOT}: {e}")
         else:
             shutil.rmtree(ORCH_ROOT, ignore_errors=True)
             root_removed = not ORCH_ROOT.exists()

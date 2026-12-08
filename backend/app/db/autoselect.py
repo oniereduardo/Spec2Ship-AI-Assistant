@@ -125,6 +125,18 @@ def _windows_user_env(name: str) -> str | None:
         return None
 
 
+def _set_windows_user_env(name: str, value: str) -> None:
+    """Variable de usuario de Windows (HKCU\\Environment) para los procesos que se lancen después."""
+    if os.name != "nt":
+        return
+    try:
+        winreg: Any = importlib.import_module("winreg")
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+    except OSError:
+        pass
+
+
 def pg_user() -> str | None:
     return os.environ.get("PGUSER") or _windows_user_env("PGUSER") or _pgpass_user()
 
@@ -295,13 +307,7 @@ def save_credentials(user: str, password: str) -> Path:
     if os.name != "nt":
         os.chmod(path, 0o600)
     os.environ["PGUSER"] = user
-    if os.name == "nt":
-        try:
-            winreg: Any = importlib.import_module("winreg")
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
-                winreg.SetValueEx(key, "PGUSER", 0, winreg.REG_SZ, user)
-        except OSError:
-            pass
+    _set_windows_user_env("PGUSER", user)
     return path
 
 

@@ -53,9 +53,28 @@ Write-Host '→ Deteniendo Spec2Ship…'
 & (Join-Path $App 'stop.ps1') *> $null
 # Fuera de la carpeta de datos: Windows no deja borrar una carpeta que es el directorio actual de un proceso
 Set-Location $env:USERPROFILE
+# S2S-121: la carpeta la borra este script (no un proceso aparte) para poder comprobar que no queda nada
+$env:ORCH_UNINSTALL_ROOT_BY_CALLER = '1'
 & $Py $Orch @orchArgs --yes
 $code = $LASTEXITCODE
-if (-not $KeepData) {
-  Write-Host 'La carpeta de datos se borra en unos segundos, cuando termine este proceso. Puedes cerrar esta ventana.'
+if ($KeepData -or -not (Test-Path $env:ORCH_ROOT)) { exit $code }
+
+$root = (Resolve-Path $env:ORCH_ROOT).Path.TrimEnd('\')
+Write-Host "→ Borrando $root…"
+for ($i = 0; $i -lt 30 -and (Test-Path $root); $i++) {
+  # Lo que aún se ejecute desde la carpeta (el backend, su Python) bloquea sus archivos
+  Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.ProcessId -ne $PID -and (("$($_.ExecutablePath)" -like "$root\*") -or ("$($_.CommandLine)" -like "*$root\*")) } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+  if (Test-Path $root) { Start-Sleep -Seconds 1 }
 }
+if (Test-Path $root) {
+  $left = Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue | Select-Object -First 10 -ExpandProperty FullName
+  Write-Host "⚠ No se pudo borrar $root. Siguen ahí, seguramente abiertos por otro programa:" -ForegroundColor Yellow
+  $left | ForEach-Object { Write-Host "    $_" }
+  Write-Host '  Cierra lo que los use (o reinicia) y borra la carpeta a mano.' -ForegroundColor Yellow
+  exit 1
+}
+Write-Host "✓ Carpeta $root borrada"
 exit $code

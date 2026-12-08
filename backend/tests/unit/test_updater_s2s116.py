@@ -19,6 +19,7 @@ import pytest
 from app.modules.system import updater
 
 APP = Path(__file__).resolve().parents[3]
+UNIX_FAKES = pytest.mark.skipif(os.name == "nt", reason="Herramientas falsas en bash (git, npm, pip): en Windows no se ejecutan")
 
 
 def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -109,6 +110,7 @@ def test_dirty_files_message_is_translated() -> None:
 
 # ── CA-01: tras aplicar un tag, orch-update vuelve a la rama y actualiza ─────────────────────────────────────────
 
+@UNIX_FAKES
 @pytest.mark.skipif(shutil.which("git") is None, reason="requiere git")
 def test_orch_update_returns_to_branch_after_panel_update(tmp_path: Path) -> None:
     origin = tmp_path / "origin"
@@ -210,6 +212,7 @@ def _apply_ps(app: Path, orch: Path, env: dict[str, str]) -> subprocess.Complete
     )
 
 
+@UNIX_FAKES
 @pytest.mark.skipif(shutil.which("pwsh") is None, reason="requiere pwsh")
 def test_apply_ps1_reports_failed_checkout(tmp_path: Path) -> None:
     app, orch, env = _ps_env(tmp_path, checkout_rc=1)
@@ -221,6 +224,7 @@ def test_apply_ps1_reports_failed_checkout(tmp_path: Path) -> None:
     assert "Actualización completada" not in state["steps_log"]
 
 
+@UNIX_FAKES
 @pytest.mark.skipif(shutil.which("pwsh") is None, reason="requiere pwsh")
 def test_apply_ps1_reports_failed_npm(tmp_path: Path) -> None:
     app, orch, env = _ps_env(tmp_path, checkout_rc=0, npm_rc=1)
@@ -231,6 +235,7 @@ def test_apply_ps1_reports_failed_npm(tmp_path: Path) -> None:
     assert "npm ci" in state["error"]
 
 
+@UNIX_FAKES
 @pytest.mark.skipif(shutil.which("pwsh") is None, reason="requiere pwsh")
 def test_apply_ps1_remembers_branch_and_uses_npm_ci(tmp_path: Path) -> None:
     app, orch, env = _ps_env(tmp_path, checkout_rc=0)
