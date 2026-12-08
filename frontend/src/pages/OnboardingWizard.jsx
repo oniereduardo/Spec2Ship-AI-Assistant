@@ -23,6 +23,7 @@ const STEP_NAMES_ES = [
   "Reglas",
   "Listo",
 ];
+import { InsideLabel, ScanRootNotice, preselect } from "@/features/projects/components/ScanNotice";
 const STEP_NAMES_EN = [
   "Welcome",
   "Projects",
@@ -327,6 +328,7 @@ export default function Onboarding({
   const [scanning, setScanning] = useState(false);
 
   const [found, setFound] = useState([]);
+  const [scanInfo, setScanInfo] = useState(null);
   const [sel, setSel] = useState({});
   const [analyzers, setAnalyzers] = useState({});
   const [registeredProjectIds, setRegisteredProjectIds] = useState([]);
@@ -425,17 +427,16 @@ export default function Onboarding({
     update({ language: code }).catch(() => {});
   };
 
-  const continueFromWelcome = async () => {
+  const continueFromWelcome = async (override) => {
+    const target = typeof override === "string" ? override : path;
+    if (typeof override === "string") setPath(override);
     await update({ language: lang }).catch(() => {});
     setScanning(true);
     try {
-      const r = await api.post("/api/onboarding/scan", { path });
+      const r = await api.post("/api/onboarding/scan", { path: target });
       setFound(r.found);
-      setSel(
-        Object.fromEntries(
-          r.found.map((f) => [f.path, !f.registered && f.markers.length > 0]),
-        ),
-      );
+      setScanInfo(r);
+      setSel(Object.fromEntries(r.found.map((f) => [f.path, preselect(f)])));
       setAnalyzers(Object.fromEntries(r.found.map((f) => [f.path, "auto"])));
       setStep(1);
     } catch (e) {
@@ -1389,6 +1390,7 @@ export default function Onboarding({
                   )}
                 </p>
               </div>
+              <ScanRootNotice scan={scanInfo} onScanParent={continueFromWelcome} disabled={scanning} />
               <EcoHint
                 title={L("Para qué sirve registrar proyectos", "Why register projects")}
                 text={L(
@@ -1473,6 +1475,7 @@ export default function Onboarding({
                           ]}
                         />
                       </div>
+                      <InsideLabel inside={r.reg ? null : r.inside} />
                       {r.reg ? (
                         <span
                           className="mono"

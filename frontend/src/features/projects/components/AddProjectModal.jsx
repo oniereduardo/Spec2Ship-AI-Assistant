@@ -8,6 +8,7 @@ import { PROJECT_PALETTE, home } from "@/shared/utils/util";
 import { Btn, Modal, inputStyle } from "@/shared/components/Form";
 import Icon from "@/shared/components/Icons";
 import { ProjectIcon, StackBadges } from "@/shared/components/Shared";
+import { InsideLabel, ScanRootNotice, preselect } from "@/features/projects/components/ScanNotice";
 
 /** Modal compacto desde Ajustes › General para escanear una carpeta y añadir proyectos con bootstrap automático. */
 export default function AddProjectModal({ projects = [], onClose, onAdded }) {
@@ -25,6 +26,7 @@ export default function AddProjectModal({ projects = [], onClose, onAdded }) {
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState(false);
   const [found, setFound] = useState([]);
+  const [scanInfo, setScanInfo] = useState(null);
   const [sel, setSel] = useState({});
   const [analyzers, setAnalyzers] = useState({});
   const [methodologyKey, setMethodologyKey] = useState("spec_driven");
@@ -42,19 +44,18 @@ export default function AddProjectModal({ projects = [], onClose, onAdded }) {
   );
   const chosen = rows.filter((r) => !r.reg && sel[r.path]);
 
-  const scan = async () => {
-    if (!folder.trim() || scanning) return;
+  const scan = async (override) => {
+    const target = typeof override === "string" ? override : folder.trim();
+    if (!target || scanning) return;
+    if (typeof override === "string") setFolder(override);
     setScanning(true);
     setError("");
     try {
-      const r = await api.post("/api/onboarding/scan", { path: folder.trim() });
+      const r = await api.post("/api/onboarding/scan", { path: target });
       const items = r.found ?? [];
       setFound(items);
-      setSel(
-        Object.fromEntries(
-          items.map((f) => [f.path, !f.registered && f.markers.length > 0]),
-        ),
-      );
+      setScanInfo(r);
+      setSel(Object.fromEntries(items.map((f) => [f.path, preselect(f)])));
       setAnalyzers(Object.fromEntries(items.map((f) => [f.path, "auto"])));
       setScanned(true);
     } catch (e) {
@@ -250,6 +251,7 @@ export default function AddProjectModal({ projects = [], onClose, onAdded }) {
 
         {scanned && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <ScanRootNotice scan={scanInfo} onScanParent={scan} disabled={scanning || submitting} />
             <div
               className="mono"
               style={{ fontSize: 11, color: "var(--muted)" }}
@@ -340,6 +342,7 @@ export default function AddProjectModal({ projects = [], onClose, onAdded }) {
                         fallback={null}
                       />
                     </label>
+                    <InsideLabel inside={r.reg ? null : r.inside} />
                     {r.reg ? (
                       <span
                         className="mono"
