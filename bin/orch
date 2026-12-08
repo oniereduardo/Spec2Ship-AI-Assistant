@@ -14,6 +14,7 @@ se puede forzar con -p <id>. Las tareas se referencian por id numérico o por c�
                                          # sin --agent se asigna sola por rol y estado de los agentes (S2S-108)
   orch task set WEB-050 [--complexity medium] [--priority high] [--hours 4] [--role docs] [--agent OpenCode]
   orch files check [rutas… | --staged]     # ¿algún archivo lo reserva la tarea en curso de otro agente? (S2S-108)
+  orch commit-check <archivo-mensaje>     # hook commit-msg: Memory-First del agente que hace el commit (S2S-099)
   orch files claim WEB-050 rutas…          # reserva archivos para tu tarea en implementación
   orch files locks [--all]                 # archivos reservados por las tareas en implementación de otros agentes
   orch task sub WEB-050 "Subtarea" [--agent Antigravity]
@@ -205,6 +206,100 @@ def files_cmd(a) -> None:
     sys.exit(3)  # 3 = conflicto de reservas: es lo único que bloquea el hook pre-commit
 
 
+COMMIT_CODE_RE = r"\[([A-Z][A-Z0-9]*-\d+(?:\.\d+)*)\]"
+
+
+def commit_agent() -> str:
+    """Agente que hace el commit: ORCH_AGENT o, en la terminal de Claude Code (CLAUDECODE=1), Claude Code.
+    Sin ninguno de los dos es un commit de una persona."""
+    agent = os.environ.get("ORCH_AGENT", "").strip()
+    if agent:
+        return agent
+    return "Claude Code" if os.environ.get("CLAUDECODE") == "1" else ""
+
+
+def commit_check(a) -> None:
+    """S2S-099 · CA-06/CA-07: hook commit-msg. Si el agente que hace el commit nunca recibió el contexto de la tarea
+    `[CÓDIGO]` del mensaje, se lo entrega ahora y sale con 3 (el hook rechaza el commit; el segundo intento pasa).
+    Un commit de una persona, sin código de tarea, fuera de un proyecto registrado o con el backend parado pasa."""
+    import re
+    try:
+        with open(a.msg_file, encoding="utf-8", errors="replace") as fh:
+            text = "\n".join(ln for ln in fh.read().splitlines() if not ln.startswith("#"))
+    except OSError:
+        return
+    codes = list(dict.fromkeys(re.findall(COMMIT_CODE_RE, text)))
+    agent = commit_agent()
+    if not codes or not agent:
+        return
+    global DEFAULT_AGENT
+    DEFAULT_AGENT = agent  # las peticiones van a nombre de quien hace el commit
+    try:
+        project = detect_project(a.project, required=False)
+    except SystemExit:
+        return
+    if not project:
+        return
+    missing = []
+    for code in codes:
+        try:
+            d = call("GET", "/api/graph/task-context/delivered?" + urllib.parse.urlencode(
+                {"task": code, "agent": agent, "project_id": project}), timeout=8)
+        except SystemExit:
+            continue  # tarea de otro proyecto o backend parado: no se bloquea
+        if not d.get("delivered"):
+            missing.append(code)
+    blocked = False
+    for code in missing:
+        try:
+            ctx = call("GET", "/api/graph/task-context?" + urllib.parse.urlencode(
+                {"task": code, "project_id": project, "via": "commit"}), timeout=15)
+        except SystemExit:
+            continue
+        blocked = True
+        print(f"✗ Commit rechazado: {agent} no ha pedido a la memoria de Spec2Ship el contexto de {code} (Memory-First).")
+        print_task_context(ctx, f"Contexto de {code}, entregado ahora:")
+    if blocked:
+        print("\nRevísalo (decisiones, reaperturas y fallos anteriores en esos módulos), ajusta el cambio si hace falta y "
+              "vuelve a hacer el commit: ya consta como entregado.")
+        sys.exit(3)
+
+
+def context_lines(r: dict) -> list[str]:
+    """Texto del contexto de una tarea (orch context, y S2S-099: claim, paso a in_progress, buzón y commit)."""
+    if r.get("unchanged"):
+        return [f"Sin cambios en el contexto de {r['task']} (versión {r['version']})."]
+    tk = r["task"]
+    sub_t = f" · subtarea: {tk['subtask']}" if tk.get("subtask") else ""
+    lines = [f"Tarea {tk['code']} · {tk['title']} ({tk['status']}){sub_t}",
+             f"Versión {r['version']} · ~{r['estimated_tokens']} tokens{' · recortado' if r.get('truncated') else ''}"]
+    if tk.get("modules"):
+        lines.append("Módulos: " + ", ".join(tk["modules"]))
+    elif tk.get("files"):
+        lines.append("Archivos: " + ", ".join(tk["files"]))
+    mrules = r.get("mandatory_rules") or []
+    if mrules:
+        lines.append(f"Reglas obligatorias ({len(mrules)}): " + ", ".join(m.get("path") or m["id"] for m in mrules))
+    if r.get("items"):
+        lines.append("Nodos:")
+    for it in r.get("items", []):
+        n = it["node"]
+        meta = n.get("meta") or {}
+        where = meta.get("file") or meta.get("path") or n.get("canonical_key") or n["id"]
+        desc = f" — {n['description']}" if n.get("description") else ""
+        lines.append(f"  [{n.get('node_kind')}] {n.get('label')} ({where}){desc}")
+    if r.get("memory"):
+        lines.append("Memoria (lee una tarea entera con read_memory_node task:<código>):")
+        lines += [f"  {m['task']} [{m['kind']}] {m['text']}" for m in r["memory"]]
+    return lines
+
+
+def print_task_context(r: dict, intro: str) -> None:
+    """S2S-099: contexto entregado por Spec2Ship sin que el agente lo pida."""
+    print(f"\n🧠 {intro}")
+    print("\n".join(context_lines(r)))
+
+
 def out(obj, short=None):
     if short:
         print(short)
@@ -311,6 +406,17 @@ def hook_inbox(mode="auto", agent=None):
             lines.append(f"\n[{m['id']}] {KINDS.get(m['kind'], m['kind'])}{ref}")
             lines.extend(reply_lines(m))
             lines.append("    " + m["body"].replace("\n", "\n    "))
+        # S2S-099 · CA-01/CA-02: el contexto de cada tarea mencionada llega con el mensaje (o «sin cambios»)
+        for tid in dict.fromkeys(m["task_id"] for m in reversed(msgs) if m.get("task_id")):
+            try:
+                r = urllib.request.Request(API + "/api/graph/task-context?" + urllib.parse.urlencode(
+                    {"task": tid, "since_version": "last", "via": "buzon"}), method="GET", headers=headers)
+                with urllib.request.urlopen(r, timeout=8) as resp:
+                    ctx = json.loads(resp.read().decode() or "{}")
+                lines.append("\n🧠 Contexto de la memoria (Memory-First):")
+                lines.extend("    " + ln for ln in context_lines(ctx))
+            except Exception:  # noqa: BLE001 — sin contexto, el mensaje llega igual
+                pass
         reply_cmd = 'orch reply <id> "…"' if os.name == "nt" else f'ORCH_AGENT="{agent_name}" ~/.ai-orchestrator/bin/orch reply <id> "…"'
         lines.append("\nTenlos en cuenta en este turno. Si piden respuesta, contesta con "
                      f"`{reply_cmd}`. "
@@ -450,6 +556,8 @@ def main():
     x.add_argument("--failed", type=int, default=0); x.add_argument("--skipped", type=int, default=0)
     x.add_argument("--duration-ms", type=int); x.add_argument("--output-file"); x.add_argument("--screenshots", default="", help="rutas de capturas QA separadas por coma"); x.add_argument("--agent", default=DEFAULT_AGENT)
     x = sub.add_parser("claim"); x.add_argument("ref"); x.add_argument("agent", nargs="?", default=DEFAULT_AGENT)
+    x = sub.add_parser("commit-check", help="hook commit-msg: Memory-First del agente que hace el commit (S2S-099)")
+    x.add_argument("msg_file")
     x = sub.add_parser("handoff"); x.add_argument("ref"); x.add_argument("from_agent"); x.add_argument("to_agent"); x.add_argument("summary")
     x.add_argument("--files", default=""); x.add_argument("--status"); x.add_argument("--no-notify", action="store_true")
 
@@ -605,6 +713,8 @@ def main():
 
     if a.cmd == "files":
         return files_cmd(a)
+    if a.cmd == "commit-check":
+        return commit_check(a)
 
     project = a.project
     if a.cmd == "task":
@@ -652,7 +762,12 @@ def main():
             if new_commits:
                 patch["commits"] = new_commits
             r = call("PATCH", f"/api/tasks/{tid}", patch)
-            return out(r, None if J else f"✓ {r['code'] or r['id']} → {r['status']}")
+            if J:
+                return out(r)
+            print(f"✓ {r['code'] or r['id']} → {r['status']}")
+            if r.get("context"):
+                print_task_context(r["context"], "Contexto de la memoria para esta tarea (Memory-First):")
+            return
         if a.action == "delete":
             return out(call("DELETE", f"/api/tasks/{tid}"))
         if a.action == "set":
@@ -713,6 +828,8 @@ def main():
             print(f"✓ {a.agent} toma {r['code'] or r['id']}")
             for w in r.get("warnings") or []:
                 print(f"⚠  Archivo en uso por otro agente: {w}. No lo modifiques hasta coordinarlo (orch ask / relevo).")
+            if r.get("context"):
+                print_task_context(r["context"], "Contexto de la memoria para esta tarea (Memory-First):")
             return
         return out(r)
     if a.cmd == "handoff":
@@ -780,31 +897,7 @@ def main():
         r = call("GET", "/api/graph/task-context?" + urllib.parse.urlencode(params))
         if J:
             return out(r)
-        if r.get("unchanged"):
-            print(f"Sin cambios en el contexto de {r['task']} (versión {r['version']}).")
-            return
-        tk = r["task"]
-        sub_t = f" · subtarea: {tk['subtask']}" if tk.get("subtask") else ""
-        print(f"Tarea {tk['code']} · {tk['title']} ({tk['status']}){sub_t}")
-        print(f"Versión {r['version']} · ~{r['estimated_tokens']} tokens{' · recortado' if r.get('truncated') else ''}")
-        if tk.get("modules"):
-            print("Módulos: " + ", ".join(tk["modules"]))
-        elif tk.get("files"):
-            print("Archivos: " + ", ".join(tk["files"]))
-        mrules = r.get("mandatory_rules") or []
-        if mrules:
-            print(f"Reglas obligatorias ({len(mrules)}): " + ", ".join(m.get("path") or m["id"] for m in mrules))
-        print("Nodos:")
-        for it in r.get("items", []):
-            n = it["node"]
-            meta = n.get("meta") or {}
-            where = meta.get("file") or meta.get("path") or n.get("canonical_key") or n["id"]
-            desc = f" — {n['description']}" if n.get("description") else ""
-            print(f"  [{n.get('node_kind')}] {n.get('label')} ({where}){desc}")
-        if r.get("memory"):
-            print("Memoria (lee una tarea entera con read_memory_node task:<código>):")
-            for m in r["memory"]:
-                print(f"  {m['task']} [{m['kind']}] {m['text']}")
+        print("\n".join(context_lines(r)))
         return
     if a.cmd == "graph":
         if a.action == "sync":

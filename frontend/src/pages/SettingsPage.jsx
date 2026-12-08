@@ -308,14 +308,15 @@ function GitGuardRow() {
     }
   };
   const foreign = g?.foreign_hooks ?? [];
+  const foreignMsg = g?.foreign_commit_msg_hooks ?? []; // S2S-099
   return (
     <CardRow
       title={L("Proteger archivos reservados en los commits", "Protect reserved files on commit")}
       sub={
         <>
           {L(
-            "Un agente no puede commitear archivos reservados por la tarea en implementación de otro agente. Los commits hechos por un usuario solo reciben un aviso.",
-            "An agent cannot commit files reserved by another agent's task in progress. The user's commits only receive a warning.",
+            "Un agente no puede commitear archivos reservados por la tarea en implementación de otro agente, ni hacer commits de una tarea cuyo contexto de la memoria nunca recibió (se le entrega y vuelve a intentarlo). Los commits hechos por un usuario solo reciben un aviso.",
+            "An agent cannot commit files reserved by another agent's task in progress, nor commit to a task whose memory context it never received (it gets the context and tries again). The user's commits only receive a warning.",
           )}
           {g?.enabled && foreign.length > 0 && (
             <span style={{ display: "block", marginTop: 6, color: "#F0B429" }}>
@@ -324,6 +325,15 @@ function GitGuardRow() {
                 `Not protected because it has its own pre-commit hook (not overwritten): ${foreign.join(", ")}. Add this line to it:`,
               )}{" "}
               <code className="mono" style={{ fontSize: 11 }}>{g.manual_line}</code>
+            </span>
+          )}
+          {g?.enabled && foreignMsg.length > 0 && (
+            <span style={{ display: "block", marginTop: 6, color: "#F0B429" }}>
+              {L(
+                `Sin Memory-First en los commits por tener un hook commit-msg propio (no se sobrescribe): ${foreignMsg.join(", ")}. Añádele esta línea:`,
+                `No Memory-First check on commits because it has its own commit-msg hook (not overwritten): ${foreignMsg.join(", ")}. Add this line to it:`,
+              )}{" "}
+              <code className="mono" style={{ fontSize: 11 }}>{g.commit_msg_manual_line}</code>
             </span>
           )}
         </>
