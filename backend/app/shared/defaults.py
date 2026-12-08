@@ -14,6 +14,9 @@ import shutil
 from ..core.config import APP_ROOT, ORCH_ROOT
 
 DEFAULTS_DIR = APP_ROOT / "defaults"
+# Reglas y skills de serie añadidas desde que existe `.orch-seeded.json` (S2S-107). En una instalación anterior sin
+# ese registro, todo lo demás cuenta como ya copiado (si falta, es porque el usuario lo borró) y solo se añaden estas.
+INTRODUCED_WITH_REGISTRY = {"core-rules/05-task-classification-standard.md", "skills/task-classification"}
 
 
 def seed() -> list[str]:
@@ -25,6 +28,12 @@ def seed() -> list[str]:
         seeded = set(json.loads(seeded_file.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         seeded = set()
+    if not seeded_file.exists():
+        for name in ("core-rules", "skills"):
+            src, dst = DEFAULTS_DIR / name, ORCH_ROOT / name
+            if src.is_dir() and dst.exists():
+                seeded |= {f"{name}/{p.name}" for p in src.iterdir()
+                           if (p.is_file() and p.suffix == ".md") or p.is_dir()} - INTRODUCED_WITH_REGISTRY
     known = set(seeded)
     for name in ("core-rules", "skills"):
         src, dst = DEFAULTS_DIR / name, ORCH_ROOT / name

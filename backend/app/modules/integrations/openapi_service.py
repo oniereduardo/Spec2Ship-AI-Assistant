@@ -15,7 +15,7 @@ from app.core.events import publish
 from app.modules.integrations import openapi_sync as oas
 from app.modules.artifacts import router as artifacts
 from app.modules.integrations.mcps_service import _backup, _find, _load_registry, _public, _save_registry
-from app.modules.tasks.service import add_log, insert_task, next_code
+from app.modules.tasks.service import add_log, attach_generated_plan, endpoints_classification, insert_task, next_code
 
 
 
@@ -263,6 +263,8 @@ def apply(cid: str, body: ApplyIn = ApplyIn()):
                                         "title": sub["title"], "description": sub["description"], "agent": sub["agent"],
                                         "priority": t["priority"], "tags": ["openapi"], "sprint": body.sprint})
                 subs.append(st)
+            cx, hours = endpoints_classification(n)  # S2S-107: plan, complejidad y horas desde el principio
+            t = attach_generated_plan(conn, t, subs, complexity=cx, hours=hours)
             for e in eps:
                 state.setdefault("planned", {})[e["signature"]] = {"id": t["id"], "code": code, "at": now()}
             created.append({**t, "subtasks": subs, "endpoints": [e["signature"] for e in eps]})

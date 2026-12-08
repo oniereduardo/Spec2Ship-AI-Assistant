@@ -496,6 +496,30 @@ def update_task(task_id: int, body: TaskPatch):
     return {**t, "warnings": warnings} if warnings else t
 
 
+def endpoints_classification(n_endpoints: int) -> tuple[str, float]:
+    """Complejidad y horas de una tarea generada para integrar `n` endpoints (OpenAPI / API Managers): ≈1,5 h por
+    endpoint dentro del rango del nivel (1 → baja, ≤3 → media, ≤8 → alta, más → crítica)."""
+    n = max(1, int(n_endpoints))
+    level = "low" if n == 1 else "medium" if n <= 3 else "high" if n <= 8 else "critical"
+    low, high = COMPLEXITY_HOURS[level]
+    return level, round(min(high, max(low, n * 1.5)), 1)
+
+
+def attach_generated_plan(conn, t: dict, subtasks: list[dict], *, complexity: str, hours: float,
+                          agent: str = "Spec2Ship Project Assistant") -> dict:
+    """S2S-107: las tareas que genera Spec2Ship (OpenAPI, API Managers) llegan con plan de plantilla, complejidad y
+    horas; quedan en planificación y, si su complejidad lo pide, esperando tu aprobación. Sin artefacto por tarea
+    (una importación puede crear decenas): el plan está en la propia tarea."""
+    merged = {**t, "complexity": complexity, "estimated_hours": hours}
+    plan_text = standards.render_task_plan_markdown(merged, subtasks, [])
+    t = _patch(conn, t["id"], {"complexity": complexity, "estimated_hours": hours, "plan": plan_text, "status": "planning",
+                               "review_state": "pending_review" if needs_review(merged) else ""}, agent=agent)
+    add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="plan", agent=agent,
+            message=f"Plan generado ({hours:g} h · complejidad {COMPLEXITY_NAMES[complexity]})",
+            data={"plan": plan_text, "estimated_hours": hours, "complexity": complexity})
+    return t
+
+
 def _require_plan(t: dict) -> None:
     """S2S-107 · CA-04: ninguna tarea se empieza sin plan (sea cual sea su prioridad o complejidad)."""
     if not t.get("parent_id") and not (t.get("plan") or "").strip():

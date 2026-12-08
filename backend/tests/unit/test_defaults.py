@@ -54,6 +54,10 @@ def test_seed_adds_new_defaults_to_an_existing_install_once(tmp_path, monkeypatc
     assert "core-rules/00-orchestrator-protocol.md" not in created
     assert mine.read_text() == "mi protocolo" and (tmp_path / "core-rules" / "99-propia.md").read_text() == "propia"
     assert (tmp_path / "skills" / "task-classification" / "SKILL.md").exists()
+    # Solo las novedades: las reglas y skills de serie anteriores que faltan las borró el usuario y no vuelven
+    assert {c for c in created if c.startswith(("core-rules", "skills"))} == {
+        "core-rules/05-task-classification-standard.md", "skills/task-classification"}
+    assert not (tmp_path / "skills" / "flutter-dio").exists()
     # El usuario borra la regla 05: no vuelve en el siguiente arranque
     (tmp_path / "core-rules" / "05-task-classification-standard.md").unlink()
     assert "core-rules/05-task-classification-standard.md" not in defaults.seed()
