@@ -301,7 +301,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                           {/* barras y código van juntos a la derecha; si no caben, bajan a la línea siguiente (nunca se recortan) */}
                           <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
                             <PrioBars t={t} lang={lang} />
-                            <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{t.code ? <>{t.code} <span style={{ opacity: 0.65 }}>· #{t.id}</span></> : `#${t.id}`}</span>
+                            <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{t.code || `#${t.id}`}</span>
                           </span>
                         </span>
                         <span style={{ fontSize: 13, fontWeight: 500, lineHeight: 1.4 }}>{t.title}</span>
