@@ -37,6 +37,7 @@ class SettingsPatch(BaseModel):
     onboarded: Optional[bool] = None
     plan_review: Optional[Literal["never", "high", "always"]] = None
     disabled_agents: Optional[list[str]] = None
+    auto_assign: Optional[bool] = None
     gitlab_url: Optional[str] = None
     gitlab_token: Optional[str] = Field(None, description="'' lo borra; nunca se devuelve")
     notifications: Optional[dict[str, bool]] = None
@@ -74,11 +75,20 @@ def _public(cfg: dict) -> dict:
     }
 
 
+def machine_utc_offset_min() -> int:
+    """Desfase horario de esta máquina en minutos (S2S-112). El panel lo usa para agrupar por día con la hora del
+    sistema: la tabla de zonas horarias del navegador puede no coincidir con la del sistema (p. ej., Cuba en 2026)."""
+    from datetime import datetime
+    off = datetime.now().astimezone().utcoffset()
+    return int(off.total_seconds() // 60) if off is not None else 0
+
+
 def _for(request: Request, cfg: dict) -> dict:
     """La clave Bearer solo se entrega mientras no haya navegadores emparejados, o a uno emparejado: así un proceso
     cualquiera no la obtiene con un GET abierto (los agentes la leen de config.json, como siempre)."""
     from app.core import panel_session
     out = _public(cfg)
+    out["utc_offset_min"] = machine_utc_offset_min()
     if panel_session.active_count() and not panel_session.valid(request.cookies.get(panel_session.COOKIE)):
         out.pop("token", None)
     return out
@@ -100,8 +110,12 @@ def patch_settings(body: SettingsPatch, request: Request):
         patch["notifications"] = {**settings.load().get("notifications", {}), **patch["notifications"]}
     if "workspace" in patch and not Path(patch["workspace"]).expanduser().is_dir():
         raise HTTPException(400, f"No existe la carpeta {patch['workspace']}")
+    newly_disabled = set(patch.get("disabled_agents", [])) - set(settings.load().get("disabled_agents", []))
     cfg = settings.update(patch)
     publish("settings.updated", {k: ("***" if settings.is_secret(k) else v) for k, v in patch.items()})
+    if newly_disabled:  # S2S-108 · CA-07: sus tareas sin terminar pasan a otro agente
+        from app.modules.agents.assignment import reassign_from_disabled
+        reassign_from_disabled(newly_disabled)
     return _for(request, cfg)
 
 

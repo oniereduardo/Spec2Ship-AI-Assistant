@@ -28,6 +28,22 @@ export const PRIORITY = {
   medium: { label: 'Media', color: '#D29922', n: 2 },
   low: { label: 'Baja', color: '#8B93A1', n: 1 },
 }
+// S2S-107: complejidad = cuánto cuesta (rango de horas y si el plan necesita aprobación); la prioridad decide el orden
+export const COMPLEXITY = {
+  critical: { label: 'Crítica', color: '#C062E8', hours: [16, 40] },
+  high: { label: 'Alta', color: '#7C7CF0', hours: [6, 16] },
+  medium: { label: 'Media', color: '#4C8DFF', hours: [2, 6] },
+  low: { label: 'Baja', color: '#8B93A1', hours: [0, 2] },
+}
+
+/** Aviso si las horas no caben en el rango de la complejidad (mismo criterio que el backend); null si caben. */
+export function complexityHoursWarning(complexity, hours) {
+  const range = COMPLEXITY[complexity]?.hours
+  if (!range || hours == null || Number.isNaN(Number(hours))) return null
+  const h = Number(hours)
+  return h < range[0] || h > range[1] ? { range, split: h > COMPLEXITY.critical.hours[1] } : null
+}
+
 export const TASK_TYPE = {
   feature: { label: 'Nueva Funcionalidad', color: '#4C8DFF' },
   modification: { label: 'Modificación', color: '#7C7CF0' },
@@ -45,6 +61,53 @@ export function tint(hex, a) {
   if (!hex || hex[0] !== '#') return `rgba(139,147,161,${a})`
   const n = parseInt(hex.slice(1), 16)
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`
+}
+
+// S2S-112: hora de la máquina donde corre Spec2Ship. El backend envía su desfase (utc_offset_min) con los ajustes; con él
+// el panel agrupa por día y muestra horas con el reloj del sistema aunque la tabla de zonas del navegador no coincida.
+let machineOffsetMin = null
+export function setMachineOffset(min) { machineOffsetMin = Number.isFinite(min) ? min : null }
+
+/** Fecha «de pared» de la máquina: un Date cuyos campos UTC (getUTCDate, getUTCHours…) son la hora local del sistema. */
+export function wallClock(iso = Date.now()) {
+  const d = new Date(iso)
+  const off = machineOffsetMin ?? -d.getTimezoneOffset()
+  return new Date(d.getTime() + off * 60000)
+}
+
+/** Fecha y hora completas con el reloj de la máquina (para los títulos de las horas). */
+export function fmtDateTime(iso, lang = 'es') {
+  return wallClock(iso).toLocaleString(lang === 'en' ? 'en' : 'es', { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' })
+}
+
+// Los días se cuentan con el reloj de la máquina (wallClock: sus campos UTC son la hora local del sistema), no con la
+// zona horaria del navegador, que puede estar desfasada (S2S-112).
+const startOfDay = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
+
+/** Clave del día local de un mensaje, para agruparlos. */
+export function dayKey(iso) {
+  const d = wallClock(iso)
+  return `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`
+}
+
+/** «Hoy», «Ayer», el día de la semana si es de esta semana, o la fecha («8 de diciembre», con año si no es este). */
+export function dayLabel(iso, lang = 'es', nowIso = Date.now()) {
+  const en = lang === 'en'
+  const d = wallClock(iso)
+  const now = wallClock(nowIso)
+  const days = Math.round((startOfDay(now) - startOfDay(d)) / 86400000)
+  if (days === 0) return en ? 'Today' : 'Hoy'
+  if (days === 1) return en ? 'Yesterday' : 'Ayer'
+  const loc = en ? 'en' : 'es'
+  const txt = days > 1 && days < 7
+    ? d.toLocaleDateString(loc, { weekday: 'long', timeZone: 'UTC' })
+    : d.toLocaleDateString(loc, {
+        day: 'numeric',
+        month: 'long',
+        timeZone: 'UTC',
+        ...(d.getUTCFullYear() !== now.getUTCFullYear() ? { year: 'numeric' } : {}),
+      })
+  return txt.charAt(0).toUpperCase() + txt.slice(1)
 }
 
 export function ago(iso, now = Date.now(), lang = 'es') {

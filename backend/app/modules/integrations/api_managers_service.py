@@ -34,7 +34,7 @@ from app.modules.integrations import mcps_service
 from app.modules.integrations import openapi_sync as oas
 from app.modules.memory_graph import canonical_resolver
 from app.modules.memory_graph.extractors.spec_extractors import extract_openapi_artifacts
-from app.modules.tasks.service import add_log, insert_task, next_code
+from app.modules.tasks.service import add_log, attach_generated_plan, endpoints_classification, insert_task, next_code
 from .repository import now, row, session
 
 PlatformKind = Literal["swagger_url", "wso2", "api_gateway", "file"]
@@ -682,6 +682,8 @@ def _create_tasks_for_missing(
                     },
                 )
                 subs.append(st)
+            cx, hours = endpoints_classification(n)  # S2S-107: plan, complejidad y horas desde el principio
+            t = attach_generated_plan(conn, t, subs, complexity=cx, hours=hours)
             for e in eps:
                 state.setdefault("planned", {})[e["signature"]] = {"id": t["id"], "code": code, "at": now()}
             created.append({**t, "subtasks": subs, "endpoints": [e["signature"] for e in eps]})

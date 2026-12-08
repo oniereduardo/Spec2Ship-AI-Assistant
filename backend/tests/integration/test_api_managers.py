@@ -229,6 +229,13 @@ def test_api_manager_oauth2_password_sync_neural_graph_probe_and_mcp(client, tmp
         },
     ).json()["result"]["structuredContent"]["results"][0]
     assert len(plan1["created"]) == 2
+    # S2S-107: las tareas generadas llegan con plan de plantilla, complejidad y horas, en planificación
+    for created in plan1["created"]:
+        task = client.get(f"/api/tasks/{created['id']}").json()
+        n = len(created["endpoints"])
+        assert task["status"] == "planning" and "Complejidad **" in task["plan"]
+        assert task["complexity"] == ("low" if n == 1 else "medium" if n <= 3 else "high" if n <= 8 else "critical")
+        assert task["estimated_hours"] and task["subtasks"]
 
     plan2 = client.post(
         "/api/mcp",

@@ -372,6 +372,8 @@ def create_project(body: ProjectIn):
             (pid, body.name, body.path, body.description, body.stack, body.color, body.analyzer, body.repo_connection, mkey, mcfg, ts, ts))
         p = get_project_or_404(conn, pid)
     _write_meta(p)
+    from app.modules.tasks.git_guard import ensure_for_project
+    ensure_for_project(p)  # S2S-108: si la protección de commits está activada, también para este proyecto
     publish("project.created", p)
     return p
 

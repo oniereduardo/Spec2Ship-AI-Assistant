@@ -277,6 +277,78 @@ export default function Settings({
 
 // ── 1. General ──────────────────────────────────────────────────────────────
 
+// S2S-108: hook pre-commit opcional para todos los proyectos: un agente no puede commitear archivos reservados por otro
+function GitGuardRow() {
+  const { L } = useT();
+  const toast = useToast();
+  const [g, setG] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api.get("/api/git-guard").then((r) => alive && setG(r)).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const toggle = async () => {
+    if (!g || busy) return;
+    setBusy(true);
+    try {
+      const r = await api.put("/api/git-guard", { enabled: !g.enabled });
+      setG(r);
+      const n = r.projects.filter((p) => p.enabled).length;
+      toast(
+        r.enabled ? L("Protección activada", "Protection enabled") : L("Protección desactivada", "Protection disabled"),
+        r.enabled ? L(`${n} proyecto${n === 1 ? "" : "s"}`, `${n} project${n === 1 ? "" : "s"}`) : undefined,
+      );
+    } catch (e) {
+      toast(L("No se pudo cambiar", "Could not change"), e.message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const foreign = g?.foreign_hooks ?? [];
+  const foreignMsg = g?.foreign_commit_msg_hooks ?? []; // S2S-099
+  return (
+    <CardRow
+      title={L("Proteger archivos reservados en los commits", "Protect reserved files on commit")}
+      sub={
+        <>
+          {L(
+            "Un agente no puede commitear archivos reservados por la tarea en implementación de otro agente, ni hacer commits de una tarea cuyo contexto de la memoria nunca recibió (se le entrega y vuelve a intentarlo). Los commits hechos por un usuario solo reciben un aviso.",
+            "An agent cannot commit files reserved by another agent's task in progress, nor commit to a task whose memory context it never received (it gets the context and tries again). The user's commits only receive a warning.",
+          )}
+          {g?.enabled && foreign.length > 0 && (
+            <span style={{ display: "block", marginTop: 6, color: "#F0B429" }}>
+              {L(
+                `Sin proteger por tener un hook pre-commit propio (no se sobrescribe): ${foreign.join(", ")}. Añádele esta línea:`,
+                `Not protected because it has its own pre-commit hook (not overwritten): ${foreign.join(", ")}. Add this line to it:`,
+              )}{" "}
+              <code className="mono" style={{ fontSize: 11 }}>{g.manual_line}</code>
+            </span>
+          )}
+          {g?.enabled && foreignMsg.length > 0 && (
+            <span style={{ display: "block", marginTop: 6, color: "#F0B429" }}>
+              {L(
+                `Sin Memory-First en los commits por tener un hook commit-msg propio (no se sobrescribe): ${foreignMsg.join(", ")}. Añádele esta línea:`,
+                `No Memory-First check on commits because it has its own commit-msg hook (not overwritten): ${foreignMsg.join(", ")}. Add this line to it:`,
+              )}{" "}
+              <code className="mono" style={{ fontSize: 11 }}>{g.commit_msg_manual_line}</code>
+            </span>
+          )}
+        </>
+      }
+    >
+      <Switch
+        on={!!g?.enabled}
+        locked={!g || busy}
+        label={L("Proteger archivos reservados en los commits", "Protect reserved files on commit")}
+        onToggle={toggle}
+      />
+    </CardRow>
+  );
+}
+
 function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
   const { L } = useT();
   const { settings: s, update, regenToken, reload } = useSettings();
@@ -939,6 +1011,25 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
           )}
         />
         <CardRow
+          title={L("Asignar tareas automáticamente", "Assign tasks automatically")}
+          sub={L(
+            "Las tareas sin agente van al agente activo con el rol que necesitan; si está inactivo, al activo disponible. Nunca a un agente deshabilitado.",
+            "Tasks without an agent go to the active agent with the role they need; if inactive, to the available active agent. Never to a disabled agent.",
+          )}
+        >
+          <Switch
+            on={s.auto_assign ?? true}
+            label={L("Asignar tareas automáticamente", "Assign tasks automatically")}
+            onToggle={() =>
+              save(
+                { auto_assign: !(s.auto_assign ?? true) },
+                L("Asignación automática actualizada", "Automatic assignment updated"),
+              )
+            }
+          />
+        </CardRow>
+        <GitGuardRow />
+        <CardRow
           title={L("Requerir aprobación del plan", "Require plan approval")}
           last
           sub={
@@ -953,8 +1044,8 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
                     "All tasks wait for your approval (orch claim is blocked until approved).",
                   )
                 : L(
-                    "Solo las tareas de prioridad alta y crítica esperan tu aprobación.",
-                    "Only high and urgent priority tasks wait for approval.",
+                    "Solo las tareas de complejidad alta y crítica esperan tu aprobación.",
+                    "Only high and critical complexity tasks wait for approval.",
                   )
           }
         >
@@ -963,7 +1054,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
             value={s.plan_review ?? "high"}
             options={[
               ["never", L("Nunca", "Never")],
-              ["high", L("Alta y crítica", "High & urgent")],
+              ["high", L("Alta y crítica", "High & critical")],
               ["always", L("Siempre", "Always")],
             ]}
             onChange={(v) =>

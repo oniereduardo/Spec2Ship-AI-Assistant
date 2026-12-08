@@ -33,10 +33,36 @@ def test_seed_creates_missing_and_never_overwrites(tmp_path, monkeypatch):
         "templates/node-express-module/", "templates/go-clean-package/",
     }
     assert (tmp_path / "core-rules" / "00-orchestrator-protocol.md").exists()
-    assert len([d for d in (tmp_path / "skills").iterdir() if d.is_dir()]) == 13
+    assert len([d for d in (tmp_path / "skills").iterdir() if d.is_dir()]) == 14
     (tmp_path / "ORCHESTRATOR.md").write_text("mío")
     assert defaults.seed() == []  # segunda vez: nada que crear
     assert (tmp_path / "ORCHESTRATOR.md").read_text() == "mío"
+
+
+def test_seed_adds_new_defaults_to_an_existing_install_once(tmp_path, monkeypatch):
+    """S2S-107 · CA-07: una instalación anterior recibe la regla 05 y la skill task-classification sin tocar lo suyo;
+    lo que el usuario borre después no vuelve."""
+    monkeypatch.setattr(defaults, "ORCH_ROOT", tmp_path)
+    (tmp_path / "core-rules").mkdir()
+    (tmp_path / "skills" / "mia").mkdir(parents=True)
+    mine = tmp_path / "core-rules" / "00-orchestrator-protocol.md"
+    mine.write_text("mi protocolo")
+    (tmp_path / "core-rules" / "99-propia.md").write_text("propia")
+    created = defaults.seed()
+    assert "core-rules/05-task-classification-standard.md" in created
+    assert "skills/task-classification" in created
+    assert "core-rules/00-orchestrator-protocol.md" not in created
+    assert mine.read_text() == "mi protocolo" and (tmp_path / "core-rules" / "99-propia.md").read_text() == "propia"
+    assert (tmp_path / "skills" / "task-classification" / "SKILL.md").exists()
+    # Solo las novedades: las reglas y skills de serie anteriores que faltan las borró el usuario y no vuelven
+    assert {c for c in created if c.startswith(("core-rules", "skills"))} == {
+        "core-rules/05-task-classification-standard.md", "skills/task-classification",
+        "core-rules/06-multi-agent-coordination-standard.md"}  # 06: S2S-108
+    assert not (tmp_path / "skills" / "flutter-dio").exists()
+    # El usuario borra la regla 05: no vuelve en el siguiente arranque
+    (tmp_path / "core-rules" / "05-task-classification-standard.md").unlink()
+    assert "core-rules/05-task-classification-standard.md" not in defaults.seed()
+    assert not (tmp_path / "core-rules" / "05-task-classification-standard.md").exists()
 
 
 def test_defaults_have_no_personal_data():

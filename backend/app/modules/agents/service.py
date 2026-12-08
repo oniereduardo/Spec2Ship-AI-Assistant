@@ -13,8 +13,14 @@ from .repository import session, now, row, rows
 from app.core.events import publish
 from app.modules.agents import profiles as agent_profiles
 from app.modules.agents import roles as agent_roles
+from app.modules.agents.assignment import ACTIVE_WINDOW_S
 
 USER = "Usuario"
+# Identidades internas de Spec2Ship, no agentes: el backend se presenta como «Spec2Ship Probe» al probar su propio
+# servidor MCP (Integraciones → MCP → Probar) y firma como «Spec2Ship» sus avisos. Nunca se registran como agentes,
+# no salen en Agentes ni reciben tareas (S2S-111).
+PROBE_AGENT = "Spec2Ship Probe"
+INTERNAL_AGENTS = frozenset({PROBE_AGENT, "Spec2Ship"})
 
 def _delivery_files() -> dict[str, list[str]]:
     return agent_profiles.delivery_files_map()
@@ -36,7 +42,7 @@ _last_write: dict[str, float] = {}
 def touch(agent: str, project_id: Optional[str] = None) -> None:
     """Registra la conexión de un agente (como mucho una escritura cada 10 s por agente)."""
     agent = agent.strip()[:60]
-    if not agent or agent == USER or time.monotonic() - _last_write.get(agent, 0) < 10:
+    if not agent or agent == USER or agent in INTERNAL_AGENTS or time.monotonic() - _last_write.get(agent, 0) < 10:
         return
     _last_write[agent] = time.monotonic()
     with session() as conn:
@@ -97,7 +103,7 @@ def list_agents():
     with session() as conn:
         seen = {r["name"]: r for r in rows(conn.execute("SELECT * FROM agents"))}
         conf = {a["name"]: a for a in configured()}
-        names = list(dict.fromkeys(list(conf) + sorted(seen)))
+        names = [n for n in dict.fromkeys(list(conf) + sorted(seen)) if n not in INTERNAL_AGENTS]
         last_handoff = row(conn.execute(
             "SELECT l.*, t.code task_code, t.title task_title FROM task_logs l LEFT JOIN tasks t ON t.id=l.task_id "
             "WHERE l.kind='handoff' ORDER BY l.created_at DESC, l.id DESC LIMIT 1").fetchone())
@@ -124,14 +130,19 @@ def list_agents():
                    ORDER BY l.created_at DESC LIMIT 10""", (name,)))
             unread = conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE read_at IS NULL AND (recipient=? OR recipient='*')", (name,)).fetchone()[0]
+            # S2S-112: lo que el agente te ha escrito y no has leído (el contador del botón «Chat»)
+            unread_for_user = conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE read_at IS NULL AND sender=? AND recipient=?", (name, USER)).fetchone()[0]
             recent = rows(conn.execute(
                 "SELECT l.message, l.kind, l.level, l.created_at, l.project_id, t.code, t.id task_id FROM task_logs l "
                 "LEFT JOIN tasks t ON t.id=l.task_id WHERE l.agent=? ORDER BY l.created_at DESC, l.id DESC LIMIT 6", (name,)))
             out.append({
                 "name": name, "enabled": name not in disabled, "presence": _presence(age), "last_seen": s["last_seen"] if s else None,
+                # S2S-108: estado para la asignación automática (activo · inactivo · deshabilitado)
+                "state": "disabled" if name in disabled else ("active" if age is not None and age < ACTIVE_WINDOW_S else "inactive"),
                 "last_seen_age_s": age, "last_project": s["last_project"] if s else None, "requests": s["requests"] if s else 0,
                 "holder": holder == name, "current": current, "assigned": assigned, "open_subtasks": open_subs,
-                "pending_handoffs": pending, "unread": unread, "recent": recent, "auto_delivery": _auto_delivery(name), "instructions": _instructions(name),
+                "pending_handoffs": pending, "unread": unread, "unread_for_user": unread_for_user, "recent": recent, "auto_delivery": _auto_delivery(name), "instructions": _instructions(name),
                 "configured": name in conf, "role": conf.get(name, {}).get("role", ""),
                 "roles": conf.get(name, {}).get("roles", []),
                 "role_legacy": conf.get(name, {}).get("role_legacy", ""),
@@ -250,6 +261,8 @@ def add_agent(body: AgentConfig):
     name = body.name.strip()
     if name.lower() == USER.lower():
         raise HTTPException(400, f"«{USER}» está reservado")
+    if name in INTERNAL_AGENTS:
+        raise HTTPException(400, f"«{name}» está reservado")
     agents = configured()
     if any(a["name"].lower() == name.lower() for a in agents):
         raise HTTPException(409, f"Ya existe el agente {name}")
@@ -257,7 +270,7 @@ def add_agent(body: AgentConfig):
     agents = agent_roles.migrate_agents(agents)
     settings.update({"agents": agents})
     publish("agent.updated", {"agent": name, "configured": True})
-    return agents[-1]
+    return {**agents[-1], "reassigned": _assign_for_roles(name, [], agents[-1].get("roles"))}
 
 
 def edit_agent(name: str, body: AgentConfigPatch):
@@ -265,10 +278,20 @@ def edit_agent(name: str, body: AgentConfigPatch):
     a = next((x for x in agents if x["name"] == name), None)
     if not a:
         raise HTTPException(404, f"El agente {name} no está configurado")
+    before = list(a.get("roles") or [])
     a.update(body.model_dump(exclude_none=True))
     agents = agent_roles.migrate_agents(agents)
     settings.update({"agents": agents})
-    return next(x for x in agents if x["name"] == name)
+    out = next(x for x in agents if x["name"] == name)
+    return {**out, "reassigned": _assign_for_roles(name, before, out.get("roles"))}
+
+
+def _assign_for_roles(name: str, before, after) -> list[dict]:
+    """S2S-108: al cambiar los roles de un agente, las tareas sin empezar que ahora cubre pasan a él (y las que deja de
+    cubrir, a otro agente con el rol)."""
+    from app.modules.agents.assignment import assign_on_role_change
+    moved = assign_on_role_change(name, before, after)
+    return [{"id": t["id"], "code": t["code"], "agent": t["agent"]} for t in moved]
 
 
 def remove_agent(name: str):
@@ -389,7 +412,11 @@ def patch_agent(name: str, body: AgentPatch):
     (disabled.discard if body.enabled else disabled.add)(name)
     settings.update({"disabled_agents": sorted(disabled)})
     publish("agent.updated", {"agent": name, "enabled": body.enabled})
-    return {"name": name, "enabled": body.enabled}
+    moved = []
+    if not body.enabled:  # S2S-108 · CA-07: sus tareas sin terminar pasan al agente disponible
+        from app.modules.agents.assignment import reassign_from_disabled
+        moved = [{"id": t["id"], "code": t["code"], "agent": t["agent"]} for t in reassign_from_disabled([name])]
+    return {"name": name, "enabled": body.enabled, "reassigned": moved}
 
 
 # ---------------------------------------------------------------- mensajes
@@ -519,11 +546,22 @@ def inbox(agent: str = USER, unread: bool = True, project_id: Optional[str] = No
         return rows(conn.execute(sql, (*args, limit)))
 
 
+MAX_CONVERSATION = 500
+
+
 def conversation(agent: str, limit: int = 50, include_tasks: bool = True):
     """Conversación entre el usuario y un agente: la general y, salvo include_tasks=false, también la de sus tareas
     (cada mensaje lleva task_code/task_title para identificarla)."""
     where = "(m.sender=? AND m.recipient=?) OR (m.sender=? AND m.recipient IN (?, '*'))"
     with session() as conn:
+        # S2S-112: lo que el agente te escribió y no has leído siempre llega al chat (si quedara fuera de los últimos
+        # `limit`, el contador del botón «Chat» nunca bajaría); hasta MAX_CONVERSATION mensajes.
+        older = conn.execute(
+            "SELECT COUNT(*) FROM messages m WHERE (" + where + ") AND m.created_at >= (SELECT MIN(created_at) FROM "
+            "messages WHERE read_at IS NULL AND sender=? AND recipient=?" + ("" if include_tasks else " AND task_id IS NULL") + ")"
+            + ("" if include_tasks else " AND m.task_id IS NULL"),
+            (agent, USER, USER, agent, agent, USER)).fetchone()[0]
+        limit = min(max(limit, older), MAX_CONVERSATION)
         return list(reversed(rows(conn.execute(
             "SELECT m.*, rp.sender reply_sender, rp.body reply_body, rp.kind reply_kind, "
             "t.code task_code, t.title task_title FROM messages m "
@@ -541,8 +579,19 @@ class ReadIn(BaseModel):
 def mark_read(body: ReadIn):
     with session() as conn:
         if body.ids:
-            n = conn.execute(f"UPDATE messages SET read_at=?, read_by=? WHERE read_at IS NULL AND id IN ({','.join('?' * len(body.ids))})",
-                             (now(), body.reader, *body.ids)).rowcount
+            marks = ",".join("?" * len(body.ids))
+            # Como en WhatsApp: leer un mensaje deja leídos los anteriores (de antes de ese instante) que ese mismo remitente
+            # te envió (S2S-112).
+            latest = conn.execute(f"SELECT sender, recipient, MAX(created_at) AS last_at FROM messages WHERE id IN ({marks}) "
+                                  "GROUP BY sender, recipient", tuple(body.ids)).fetchall()
+            ts = now()
+            n = conn.execute(f"UPDATE messages SET read_at=?, read_by=? WHERE read_at IS NULL AND id IN ({marks})",
+                             (ts, body.reader, *body.ids)).rowcount
+            for r in latest:
+                if r["recipient"] == body.reader:
+                    n += conn.execute("UPDATE messages SET read_at=?, read_by=? WHERE read_at IS NULL AND sender=? "
+                                      "AND recipient=? AND created_at<?",
+                                      (ts, body.reader, r["sender"], r["recipient"], r["last_at"])).rowcount
         else:
             cond = "recipient=?" if body.reader == USER else "(recipient=? OR recipient='*')"
             extra = " AND task_id=?" if body.task_id else ""

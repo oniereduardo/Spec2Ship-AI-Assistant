@@ -185,6 +185,20 @@ export function AgentModal({
           finalDelivery === "none" ? L("sin buzón", "no inbox") : finalDelivery,
         );
       }
+      // S2S-108: con el rol nuevo recibe las tareas sin empezar que ahora cubre (o las cede si lo pierde)
+      const moved = saved?.reassigned ?? [];
+      if (moved.length) {
+        const list = moved
+          .map((t) => `${t.code || `#${t.id}`} → ${t.agent}`)
+          .join(", ");
+        toast(
+          L(
+            `${moved.length} tarea(s) reasignada(s) por el cambio de rol`,
+            `${moved.length} task(s) reassigned after the role change`,
+          ),
+          list,
+        );
+      }
       if (mode === "auto" && addInstr && instrFile) {
         try {
           await api.post(

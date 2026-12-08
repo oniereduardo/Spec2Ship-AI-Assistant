@@ -3,10 +3,12 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.modules.tasks.qa_standards import normalize_task_type
+from app.modules.tasks.qa_standards import normalize_level, normalize_task_type
 
 Status = Literal["pending", "planning", "in_progress", "testing", "done"]
 Priority = Literal["low", "medium", "high", "critical"]
+# S2S-107: cuánto cuesta la tarea (rango de horas y aprobación del plan); la prioridad decide el orden
+Complexity = Literal["low", "medium", "high", "critical"]
 TaskType = Literal["feature", "modification", "bugfix", "refactor"]
 QaVerdict = Literal["APROBADO", "APROBADO CON OBSERVACIONES", "BLOQUEADO"]
 
@@ -107,7 +109,9 @@ class TaskIn(BaseModel):
     description: str = ""
     status: Status = "pending"
     priority: Priority = "medium"
+    complexity: Optional[Complexity] = None  # sin indicar: según las horas estimadas o `medium`
     task_type: TaskType = "feature"
+    required_role: Optional[str] = Field(None, max_length=64, description="rol del catálogo de Agentes; sin indicar, se deduce")
     agent: str = ""
     plan: str = ""
     prerequisites: str = ""
@@ -125,6 +129,11 @@ class TaskIn(BaseModel):
     @classmethod
     def _norm_type(cls, v: Any) -> str:
         return normalize_task_type(v)
+
+    @field_validator('priority', 'complexity', mode="before")
+    @classmethod
+    def _norm_level(cls, v: Any) -> Any:
+        return v if v is None else (normalize_level(v) or v)
 
 
 class SubtaskIn(BaseModel):
@@ -145,7 +154,9 @@ class TaskPatch(BaseModel):
     description: Optional[str] = None
     status: Optional[Status] = None
     priority: Optional[Priority] = None
+    complexity: Optional[Complexity] = None
     task_type: Optional[TaskType] = None
+    required_role: Optional[str] = Field(None, max_length=64)
     agent: Optional[str] = None
     plan: Optional[str] = None
     prerequisites: Optional[str] = None
@@ -169,6 +180,11 @@ class TaskPatch(BaseModel):
     def _norm_type(cls, v: Any) -> Any:
         return None if v is None else normalize_task_type(v)
 
+    @field_validator('priority', 'complexity', mode="before")
+    @classmethod
+    def _norm_level(cls, v: Any) -> Any:
+        return v if v is None else (normalize_level(v) or v)
+
 
 class LogIn(BaseModel):
     message: str
@@ -183,7 +199,10 @@ class PlanIn(BaseModel):
     agent: str = ""
     set_status: bool = True
     estimated_hours: Optional[float] = Field(None, ge=0, le=2000)
+    complexity: Optional[Complexity] = None
+    priority: Optional[Priority] = None
     task_type: Optional[TaskType] = None
+    required_role: Optional[str] = Field(None, max_length=64)
     prerequisites: Optional[str] = None
     technical_scope: Optional[list[ScopeItem]] = None
     out_of_scope: Optional[str] = None
@@ -194,6 +213,10 @@ class PlanIn(BaseModel):
     @classmethod
     def _norm_type(cls, v: Any) -> Any:
         return None if v is None else normalize_task_type(v)
+    @field_validator('priority', 'complexity', mode="before")
+    @classmethod
+    def _norm_level(cls, v: Any) -> Any:
+        return v if v is None else (normalize_level(v) or v)
 
 
 class TestRunIn(BaseModel):

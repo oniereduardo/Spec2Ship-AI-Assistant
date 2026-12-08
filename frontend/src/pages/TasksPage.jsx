@@ -5,8 +5,8 @@ import { useSettings } from '@/core/settings'
 import { useScrollLock } from '@/shared/utils/scroll'
 import { usePresence } from '@/shared/utils/motion'
 import { ResizeHandle, usePanelWidth } from '@/shared/components/Resizable'
-import { COLUMNS, COLUMN_TARGET, PRIORITY, STATUS, TASK_TYPE, ago, tint } from '@/shared/utils/util'
-import { columnLabel, priorityLabel, statusLabel, taskTypeLabel, useT } from '@/core/i18n'
+import { COLUMNS, COLUMN_TARGET, COMPLEXITY, PRIORITY, STATUS, TASK_TYPE, ago, tint } from '@/shared/utils/util'
+import { columnLabel, complexityLabel, priorityLabel, statusLabel, taskTypeLabel, useT } from '@/core/i18n'
 import { DEFAULT_FILTERS, countActiveFilters, filterTasks } from '@/features/kanban/utils/taskFilters'
 import { useTaskPatch } from '@/features/kanban/utils/useTaskPatch'
 import Icon from '@/shared/components/Icons'
@@ -15,6 +15,7 @@ import Markdown from '@/shared/components/Markdown'
 import Chat from '@/features/task-chat/components/Chat'
 import TaskForm from '@/features/kanban/components/TaskForm'
 import TaskGantt from '@/features/kanban/components/TaskGantt'
+import { ReservedFiles, assignmentReason, useRoleLabel } from '@/features/kanban/components/TaskLocks'
 import { Btn, GlassTabs, inputStyle } from '@/shared/components/Form'
 import { CountUp, Empty, ErrorLine, ProjectIcon } from '@/shared/components/Shared'
 
@@ -34,7 +35,12 @@ function decorate(t, byId) {
     sub: total ? `${done}/${total}` : '—',
   }
 }
-const sortT = (a, b) => (a.pr.n === b.pr.n ? new Date(b.updated_at) - new Date(a.updated_at) : b.pr.n - a.pr.n)
+const CX_RANK = { critical: 0, high: 1, medium: 2, low: 3 }
+const PR_RANK = { critical: 0, high: 1, medium: 2, low: 3 }
+// S2S-107: el orden de implementación lo marca la prioridad; a igual prioridad, primero la de mayor complejidad
+const sortT = (a, b) => (PR_RANK[a.priority] ?? 2) - (PR_RANK[b.priority] ?? 2)
+  || (CX_RANK[a.complexity] ?? 2) - (CX_RANK[b.complexity] ?? 2)
+  || new Date(b.updated_at) - new Date(a.updated_at)
 
 export default function Tasks({ project, projects, byId, configuredAgents = [], arg, go, setCrumb }) {
   const { lang, en, L } = useT()
@@ -191,6 +197,10 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
             <option value="">{L('Todas las prioridades', 'All priorities')}</option>
             {Object.entries(PRIORITY).map(([k]) => <option key={k} value={k}>{priorityLabel(k, lang)}</option>)}
           </select>
+          <select aria-label={L('Filtrar por complejidad', 'Filter by complexity')} value={filters.complexity} onChange={setFilter('complexity')} style={selStyle}>
+            <option value="">{L('Todas las complejidades', 'All complexities')}</option>
+            {Object.entries(COMPLEXITY).map(([k]) => <option key={k} value={k}>{complexityLabel(k, lang)}</option>)}
+          </select>
           {tags.length > 0 && (
             <select aria-label={L('Filtrar por etiqueta', 'Filter by tag')} value={filters.tag} onChange={setFilter('tag')} style={selStyle}>
               <option value="">{L('Todas las etiquetas', 'All tags')}</option>
@@ -275,20 +285,30 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                         onClick={() => open(t)}
                         style={{ '--i': idx, textAlign: 'left', width: '100%', background: 'var(--bg)', border: `1px solid ${isChecked ? 'var(--acc)' : 'var(--line)'}`, borderRadius: 8, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}
                       >
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, rowGap: 5, minWidth: 0 }}>
                           {selecting && <input type="checkbox" checked={isChecked} onChange={() => {}} aria-label={L(`Seleccionar ${t.ref}`, `Select ${t.ref}`)} style={{ accentColor: 'var(--acc)', pointerEvents: 'none' }} />}
                           <ProjectIcon project={t.p} size={18} />
                           {t.sprint && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.sprint}</span>}
+                          <CxBadge t={t} lang={lang} />
                           {t.estimated_hours != null && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.estimated_hours} h</span>}
                           {(t.blocked_by?.length > 0 || t.tags?.includes('blocked')) && (
-                            <span className="mono" title={t.blocked_by?.length ? `${L('Bloqueada por', 'Blocked by')}: ${t.blocked_by.map((d) => `${d.code || '#' + d.id} ${d.title}`).join(', ')}` : L('Bloqueada', 'Blocked')}
-                              style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, color: '#F05252', border: '1px solid rgba(240,82,82,.35)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
-                              {t.blocked_by?.length ? `${L('bloqueada por', 'blocked by')} ${t.blocked_by.slice(0, 2).map((d) => d.code || `#${d.id}`).join(', ')}${t.blocked_by.length > 2 ? ` +${t.blocked_by.length - 2}` : ''}` : L('bloqueada', 'blocked')}
+                            <span role="img" aria-label={L('Bloqueada', 'Blocked')} title={t.blocked_by?.length ? `${L('Bloqueada por', 'Blocked by')}: ${t.blocked_by.map((d) => `${d.code || '#' + d.id} ${d.title}`).join(', ')}` : L('Bloqueada', 'Blocked')}
+                              style={{ display: 'inline-flex', color: '#F05252', flex: 'none' }}>
+                              <Icon name="lock" size={13} stroke={2} />
                             </span>
                           )}
                           {t.reopened_deps?.length > 0 && <ReopenedDepsBadge deps={t.reopened_deps} L={L} />}
-                          <PrioBars t={t} lang={lang} />
-                          <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.code ? <>{t.code} <span style={{ opacity: 0.65 }}>· #{t.id}</span></> : `#${t.id}`}</span>
+                          {t.review_state === 'pending_review' && (
+                            <span role="img" aria-label={L('Plan pendiente de aprobación', 'Plan awaiting approval')} title={L('Plan pendiente de tu aprobación', 'Plan awaiting your approval')}
+                              style={{ display: 'inline-flex', color: '#F0883E', flex: 'none' }}>
+                              <Icon name="warning" size={13} stroke={2} />
+                            </span>
+                          )}
+                          {/* barras y código van juntos a la derecha; si no caben, bajan a la línea siguiente (nunca se recortan) */}
+                          <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
+                            <PrioBars t={t} lang={lang} />
+                            <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{t.code || `#${t.id}`}</span>
+                          </span>
                         </span>
                         <span style={{ fontSize: 13, fontWeight: 500, lineHeight: 1.4 }}>{t.title}</span>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -329,6 +349,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                   <span className="mono trunc" style={{ fontSize: 11.5, color: 'var(--muted)', minWidth: 0 }}>{t.code ? <>{t.code} <span style={{ opacity: 0.65 }}>· #{t.id}</span></> : `#${t.id}`}</span>
                   <span style={{ fontWeight: 500, display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                     <span className="trunc">{t.title}</span>
+                    <CxBadge t={t} lang={lang} />
                     {t.estimated_hours != null && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none' }}>{t.estimated_hours} h</span>}
                     {t.blocked_by?.length > 0 && <span className="mono" style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, color: '#F05252', border: '1px solid rgba(240,82,82,.35)', flex: 'none' }}>{L('bloqueada por', 'blocked by')} {t.blocked_by.map((d) => d.code || `#${d.id}`).join(', ')}</span>}
                     {t.reopened_deps?.length > 0 && <ReopenedDepsBadge deps={t.reopened_deps} L={L} />}
@@ -379,21 +400,7 @@ function EmptyBoard({ project, projects, go, onNew }) {
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 520 }}>
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-.01em' }}>{L('El agente aún no ha creado tareas', 'No tasks created yet')}</h2>
-        <p style={{ margin: 0, color: 'var(--muted)', lineHeight: 1.6 }}>{L('Las tareas aparecen aquí en cuanto un agente empieza a trabajar. Lánzale un encargo desde tu IDE o crea una desde la terminal y verás cómo se mueve por las cuatro fases.', 'Tasks appear here as soon as an agent starts working. Assign a task from your IDE or terminal and watch it move through all four phases.')}</p>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 8px 8px 14px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--bg)', maxWidth: '100%' }}>
-        <span className="mono trunc" style={{ fontSize: 12 }}><span style={{ color: 'var(--muted)' }}>$ </span>{cmd}</span>
-        <button className="hv" onClick={() => { try { navigator.clipboard.writeText(cmd) } catch { /* */ } toast(L('Comando copiado', 'Command copied'), L('portapapeles', 'clipboard')) }} style={{ padding: '3px 9px', borderRadius: 5, border: '1px solid var(--line)', fontSize: 11.5 }}>{L('Copiar', 'Copy')}</button>
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-        <button className="btnp" onClick={onNew} disabled={!projects.length} style={{ padding: '7px 14px', borderRadius: 7, background: 'var(--acc)', color: 'var(--accfg)', fontWeight: 500 }}>{L('Crear una tarea', 'Create a task')}</button>
-        <Btn type="button" onClick={seed} loading={busy}>{L('Cargar tareas de ejemplo', 'Load sample tasks')}</Btn>
-        <button className="hv" onClick={() => go('docs', 'core-rules/00-orchestrator-protocol.md')} style={{ padding: '7px 14px', borderRadius: 7, border: '1px solid var(--line)' }}>{L('Revisar reglas de Spec2Ship', 'Review Spec2Ship rules')}</button>
-      </div>
-      <div className="mono" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', justifyContent: 'center', fontSize: 11, color: 'var(--muted)', paddingTop: 6 }}>
-        <span style={{ color: '#2FB67C' }}>✓ {L('backend conectado', 'backend connected')}</span>
-        <span style={{ color: projects.length ? '#2FB67C' : 'var(--muted)' }}>{projects.length ? '✓' : '○'} {L(`${projects.length} proyecto${projects.length === 1 ? '' : 's'} registrado${projects.length === 1 ? '' : 's'}`, `${projects.length} project${projects.length === 1 ? '' : 's'} registered`)}</span>
-        {agents.length ? <span style={{ color: '#2FB67C' }}>✓ {agents[0][0]} {L(`visto hace ${agents[0][1]} s`, `seen ${agents[0][1]}s ago`)}</span> : <span>○ {L('sin actividad del agente', 'no agent activity')}</span>}
+        <p style={{ margin: 0, color: 'var(--muted)', lineHeight: 1.6 }}>{L('Las tareas aparecen aquí en cuanto un agente empieza a trabajar. Lánzale un encargo desde tu IDE o desde la ventana de chat en la pantalla Agentes y verás cómo se mueve por las cuatro fases.', 'Tasks appear here as soon as an agent starts working. Assign a task from your IDE or chat on Agents screen and watch it move through all four phases.')}</p>
       </div>
     </div>
   )
@@ -419,6 +426,30 @@ export function ProjBadge({ p }) {
     </span>
   )
 }
+function CxBadge({ t, lang, long = false }) {
+  const cx = COMPLEXITY[t.complexity] ? t.complexity : 'medium'
+  const c = COMPLEXITY[cx]
+  const word = lang === 'en' ? 'Complexity' : 'Complejidad'
+  return (
+    <span className="mono" title={`${word} ${complexityLabel(cx, lang).toLowerCase()}`}
+      style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: tint(c.color, 0.14), color: c.color, flex: 'none', whiteSpace: 'nowrap' }}>
+      {long ? `${word}: ${complexityLabel(cx, lang)}` : complexityLabel(cx, lang)}
+    </span>
+  )
+}
+
+function PrioBadge({ t, lang, long = false }) {
+  const pr = PRIORITY[t.priority] ? t.priority : 'medium'
+  const p = PRIORITY[pr]
+  const word = lang === 'en' ? 'Priority' : 'Prioridad'
+  return (
+    <span className="mono" title={`${word} ${priorityLabel(pr, lang).toLowerCase()}`}
+      style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: tint(p.color, 0.14), color: p.color, flex: 'none', whiteSpace: 'nowrap' }}>
+      {long ? `${word}: ${priorityLabel(pr, lang)}` : priorityLabel(pr, lang)}
+    </span>
+  )
+}
+
 function PrioBars({ t, lang }) {
   return (
     <span style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'flex-end', gap: 2, height: 11 }} role="img" aria-label={`${lang === 'en' ? 'Priority' : 'Prioridad'} ${priorityLabel(t.priority, lang).toLowerCase()}`}>
@@ -433,6 +464,8 @@ const EV = {
   status: { icon: 'check', label: 'estado', en: 'status', fg: '#4C8DFF', bg: 'rgba(76,141,255,.12)' },
   plan: { icon: 'list', label: 'plan', en: 'plan', fg: '#8B93A1', bg: 'var(--elev)' },
   decision: { icon: 'info', label: 'decisión', en: 'decision', fg: '#D29922', bg: 'rgba(210,153,34,.12)' },
+  // S2S-099: entrega del contexto de la memoria a un agente (Memory-First)
+  context: { icon: 'network', label: 'memoria', en: 'memory', fg: '#22B8CF', bg: 'rgba(34,184,207,.12)' },
 }
 function evStyle(l, en) {
   if (l.kind === 'test') return l.level === 'success' ? { icon: 'flask', label: 'test', fg: '#2FB67C', bg: 'rgba(47,182,124,.12)' } : { icon: 'flask', label: 'test', fg: '#F05252', bg: 'rgba(240,82,82,.12)' }
@@ -603,7 +636,9 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
   const [comment, setComment] = useState('')
   const [reviewing, setReviewing] = useState(false)
   const toast = useToast()
+  const roleLabel = useRoleLabel()
   const { data: t, error } = useData(`/api/tasks/${id}`, ['task', 'log', 'test', 'message'])
+  const assignedWhy = assignmentReason(t)
   const { data: commitsData, error: commitsError } = useData(`/api/tasks/${id}/commits`, ['task', 'repo'])
   useScrollLock()
   const panel = usePanelWidth('task-drawer', { initial: 580, min: DRAWER_MIN_WIDTH, max: () => window.innerWidth - 80 })
@@ -618,9 +653,6 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
   const doneSubs = t ? t.subtasks.filter((s) => s.status === 'done').length : 0
   const last = t?.tests?.[0]
   const unread = t ? t.messages.filter((m) => m.recipient === 'Usuario' && !m.read_at).length : 0
-  useEffect(() => {
-    if (tab === 'chat' && unread) api.post('/api/inbox/read', { reader: 'Usuario', task_id: id }).catch(() => {})
-  }, [tab, unread, id])
   const sendReview = async (decision) => {
     setReviewing(true)
     try {
@@ -658,18 +690,22 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {t && <>
               <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>{t.code || `#${t.id}`}</span>
-              <ProjBadge p={p} />
+              <ProjectIcon project={p} size={18} />
               <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 10.5, padding: '2px 7px', borderRadius: 5, border: '1px solid var(--line)' }}><Dot c={STATUS[t.status].color} />{statusLabel(t.status, lang)}</span>
               {t.task_type && TASK_TYPE[t.task_type] && <span className="mono" style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 5, background: tint(TASK_TYPE[t.task_type].color, 0.14), color: TASK_TYPE[t.task_type].color }}>{taskTypeLabel(t.task_type, lang)}</span>}
-              <span style={{ fontSize: 11.5, color: PRIORITY[t.priority].color }}>● {priorityLabel(t.priority, lang)}</span>
+              <PrioBadge t={t} lang={lang} long />
+              <CxBadge t={t} lang={lang} long />
             </>}
-            {t && <button className="hv" onClick={() => onEdit(t)} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}><Icon name="edit" size={13} />{L('Editar', 'Edit')}</button>}
-            <button className="hv" onClick={onClose} aria-label={L('Cerrar', 'Close')} style={{ marginLeft: t ? 0 : 'auto', width: 30, height: 30, borderRadius: 7, display: 'grid', placeItems: 'center' }}><Icon name="close" size={15} stroke={2} /></button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexShrink: 0 }}>
+              {t && <button className="hv" onClick={() => onEdit(t)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12, whiteSpace: 'nowrap' }}><Icon name="edit" size={13} />{L('Editar', 'Edit')}</button>}
+              <button className="hv" onClick={onClose} aria-label={L('Cerrar', 'Close')} style={{ width: 30, height: 30, borderRadius: 7, display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="close" size={15} stroke={2} /></button>
+            </div>
           </div>
           {t ? <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-.01em', lineHeight: 1.35 }}>{t.title}</h2> : <div className="skel" style={{ height: 24, width: '70%' }} />}
           {t && (
             <div className="mono" style={{ display: 'flex', gap: 16, fontSize: 11, color: 'var(--muted)', flexWrap: 'wrap' }}>
-              <span>{L('subtareas', 'subtasks')} {doneSubs}/{t.subtasks.length}</span><span>{L('actualizada', 'updated')} {ago(t.updated_at, Date.now(), lang)}</span><span>{L('agente', 'agent')}: {t.agent || '—'}</span>
+              <span>{L('subtareas', 'subtasks')} {doneSubs}/{t.subtasks.length}</span><span>{L('actualizada', 'updated')} {ago(t.updated_at, Date.now(), lang)}</span><span title={assignedWhy ? L(`Asignada automáticamente: ${assignedWhy}`, `Assigned automatically: ${assignedWhy}`) : undefined}>{L('agente', 'agent')}: {t.agent || '—'}{assignedWhy && <span style={{ color: '#A5A5F5' }}> · auto</span>}</span>
+              {t.required_role && <span title={L('Rol requerido: decide a qué agente se asigna', 'Required role: decides which agent gets it')}>{L('rol', 'role')}: {roleLabel(t.required_role)}</span>}
               {t.sprint && <span>sprint: {t.sprint}</span>}
               {t.estimated_hours != null && <span>{L('estimado', 'estimate')}: {t.estimated_hours} h</span>}
               {t.review_state === 'approved' && <span style={{ color: '#2FB67C' }}>✓ {L('plan aprobado', 'plan approved')}</span>}
@@ -727,6 +763,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           {t && tab === 'plan' && <Dependencies t={t} allTasks={allTasks} onOpenTask={onOpenTask} />}
           {t && tab === 'plan' && <Subtasks t={t} />}
           {t && tab === 'plan' && <Markdown source={planMarkdown(t, en)} projectId={t.project_id} onCopy={() => toast(L('Bloque copiado', 'Snippet copied'), L('portapapeles', 'clipboard'))} />}
+          {t && tab === 'files' && <ReservedFiles t={t} onOpenTask={onOpenTask} />}
           {t && tab === 'files' && (files.length ? (
             <div style={{ border: '1px solid var(--line)', borderRadius: 9, overflow: 'hidden' }}>
               {files.map((f) => (
@@ -741,7 +778,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           {t && tab === 'tests' && <TestsTab last={last} runs={t.tests} task={t} />}
           {t && tab === 'chat' && (
             <div style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column' }}>
-              <Chat key={t.id} fill draftId={t.id} messages={t.messages} onSend={sendMessage} onEdit={(messageId, body, recipient) => api.patch(`/api/messages/${messageId}`, { body, recipient })} onDelete={(messageId) => api.del(`/api/messages/${messageId}`)} defaultRecipient="*" projectId={t.project_id} onOpenArtifact={(ref) => go('artifacts', ref)} emptyText={L('Sin mensajes. Lo que escribas aquí le llega al agente elegido.', 'No messages yet. Anything you write here is sent to the selected agent.')}
+              <Chat key={t.id} fill draftId={t.id} messages={t.messages} onSend={sendMessage} onRead={(ids) => api.post('/api/inbox/read', { reader: 'Usuario', ids })} onEdit={(messageId, body, recipient) => api.patch(`/api/messages/${messageId}`, { body, recipient })} onDelete={(messageId) => api.del(`/api/messages/${messageId}`)} defaultRecipient="*" projectId={t.project_id} onOpenArtifact={(ref) => go('artifacts', ref)} emptyText={L('Sin mensajes. Lo que escribas aquí le llega al agente elegido.', 'No messages yet. Anything you write here is sent to the selected agent.')}
                 recipients={[...new Set([t.agent, ...agentsList].filter(Boolean))].map((a) => [a, a]).concat([['*', L('Cualquiera', 'Any')]])}>
               </Chat>
             </div>

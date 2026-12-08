@@ -95,26 +95,46 @@ def detect_agents():
     return {"detected": checks}
 
 
+def _owner(path: Path, registered: dict[str, dict]) -> dict | None:
+    """Proyecto registrado que contiene `path` (el más interno), sin contar el propio `path`."""
+    best = None
+    for root_path, proj in registered.items():
+        root = Path(root_path)
+        if path != root and root in path.parents and (not best or len(root_path) > len(best[0])):
+            best = (root_path, proj)
+    return {"id": best[1]["id"], "name": best[1]["name"]} if best else None
+
+
 def scan(body: ScanIn):
+    """Carpetas candidatas a proyecto dentro de `path`. S2S-110: las que están dentro de un proyecto ya registrado
+    llevan `inside` (son partes de él, p. ej. backend/ y frontend/ de un monorepo) y la respuesta indica si la propia
+    carpeta escaneada ya es un proyecto registrado (`root_project`) o lo parece (`root_markers`), para sugerir escanear
+    la carpeta superior."""
     root = Path(body.path).expanduser().resolve()
     if not root.is_dir():
         raise HTTPException(400, f"No existe la carpeta {root}")
     with session() as conn:
-        registered = {r["path"]: r["id"] for r in rows(conn.execute("SELECT id, path FROM projects"))}
+        registered = {str(Path(r["path"]).expanduser().resolve()): r
+                      for r in rows(conn.execute("SELECT id, name, path FROM projects"))}
     from app.modules.memory_graph.sync import detect as detect_analyzer
     from app.modules.projects.service import find_project_icon
     found = []
     for d in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".") and p.name not in SKIP):
         markers = [m for m in MARKERS if (d / m).exists()]
-        reg_id = registered.get(str(d))
+        reg = registered.get(str(d))
+        reg_id = reg["id"] if reg else None
         found.append({
             "name": d.name, "path": str(d), "stack": _stack(d), "markers": markers,
             "detected_analyzer": detect_analyzer(d),
-            "registered": str(d) in registered, "project_id": reg_id,
+            "registered": reg is not None, "project_id": reg_id,
+            "inside": None if reg else _owner(d, registered),
             "has_icon": find_project_icon(reg_id or "", str(d)) is not None,
             "hint": "" if markers else "sin manifiesto de proyecto",
         })
-    return {"root": str(root), "found": found}
+    root_reg = registered.get(str(root))
+    root_project = ({"id": root_reg["id"], "name": root_reg["name"]} if root_reg else _owner(root, registered))
+    return {"root": str(root), "found": found, "root_project": root_project,
+            "root_markers": [m for m in MARKERS if (root / m).exists()], "parent": str(root.parent)}
 
 
 def onboarding_icon(path: str):

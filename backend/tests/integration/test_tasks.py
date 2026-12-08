@@ -39,7 +39,8 @@ def test_edit_and_subtasks(client):
 
 def test_plan_review_gate(client):
     client.patch("/api/settings", json={"plan_review": "high"})
-    t = _new(client, priority="high")
+    # S2S-107: la aprobación la decide la complejidad, no la prioridad
+    t = _new(client, priority="low", complexity="high")
     client.post(f"/api/tasks/{t['id']}/plan", json={"plan": "1. Dominio", "agent": "Claude Code"})
     assert client.get(f"/api/tasks/{t['id']}").json()["review_state"] == "pending_review"
     assert client.post("/api/actions/claim", json={"task_id": t["id"], "agent": "Claude Code"}).status_code == 409
@@ -53,8 +54,8 @@ def test_plan_review_gate(client):
     assert r.status_code == 200 and r.json()["status"] == "in_progress"
 
 
-def test_low_priority_needs_no_review(client):
-    t = _new(client, priority="low")
+def test_low_complexity_needs_no_review(client):
+    t = _new(client, priority="critical", complexity="low")
     client.post(f"/api/tasks/{t['id']}/plan", json={"plan": "x", "agent": "Claude Code"})
     assert client.get(f"/api/tasks/{t['id']}").json()["review_state"] == ""
 

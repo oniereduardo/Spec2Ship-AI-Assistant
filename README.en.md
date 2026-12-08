@@ -75,6 +75,19 @@ psql -d postgres -c "CREATE DATABASE spec2ship;"
 ./bin/orch-test    # full backend (isolated PG16) + frontend + i18n EN test suite
 ```
 
+### Complexity, priority and plan approval
+
+Every task has two independent axes:
+
+| Axis | Decides |
+| :--- | :--- |
+| **Complexity** (low ≤ 2 h · medium 2–6 h · high 6–16 h · critical 16–40 h) | The time allotted and whether the plan needs your approval (Settings → "Require plan approval": high and critical complexity by default). |
+| **Priority** (low · medium · high · critical) | The implementation order: critical → high → medium → low; at equal priority, higher complexity first (`orch next`). |
+
+Tasks written by an agent always come with a plan, complexity and priority (`orch task new "Title" -f plan.md --complexity high --priority medium`), and no task starts without a plan. Agents classify them with `core-rules/05-task-classification-standard.md` and the `task-classification` skill.
+
+Each task also has a **required role** (`developer`, `docs`, `devops`, `tester`…) and is assigned automatically to the **active** agent with that role; if that agent is inactive, to the available active agent, and never to a disabled one (whose tasks move to another agent). Several agents can work at once: a task in progress reserves its files and other agents check them with `orch files check` before modifying them (`core-rules/06-multi-agent-coordination-standard.md`).
+
 ---
 
 ## Dual Licensing

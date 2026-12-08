@@ -308,6 +308,19 @@ TEMPLATES = [
     ("No se pudo copiar PostgreSQL con pg_dump: {}", "Could not back up PostgreSQL with pg_dump: {0}"),
     ("No se puede cerrar: depende de tareas abiertas ({}). Ciérralas antes o indica el motivo para cerrarla igualmente.",
      "Cannot close: it depends on open tasks ({0}). Close them first or give a reason to close it anyway."),
+    # S2S-107: plan, complejidad y prioridad obligatorios para las tareas de los agentes
+    ("Las tareas que redacta un agente llegan con plan de implementación, complejidad y prioridad ({}). Falta: {}",
+     "Tasks written by an agent must include an implementation plan, complexity and priority ({0}). Missing: {1}"),
+    ("El plan debe indicar la complejidad en la ficha («**Estimación, Complejidad y Prioridad:** 6 h · Complejidad "
+     "**Alta** · Prioridad **Media**») ({})",
+     "The plan must state the complexity in its summary («**Estimación, Complejidad y Prioridad:** 6 h · Complejidad "
+     "**Alta** · Prioridad **Media**») ({0})"),
+    ("{} no tiene plan de implementación: regístralo con `orch plan {} -f plan.md` (y espera la aprobación si su "
+     "complejidad lo pide) antes de empezar.",
+     "{0} has no implementation plan: register it with `orch plan {1} -f plan.md` (and wait for approval if its "
+     "complexity requires it) before starting."),
+    # S2S-108: rol requerido y hook pre-commit
+    ("Rol «{}» desconocido. Roles válidos: {}", "Unknown role «{0}». Valid roles: {1}"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]

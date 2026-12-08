@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, tint } from "@/shared/utils/util";
+import { ago, fmtDateTime, tint } from "@/shared/utils/util";
 import { useData, useToast } from "@/core/live";
 import { useT } from "@/core/i18n";
 import { Btn } from "@/shared/components/Form";
 import Icon from "@/shared/components/Icons";
-import { AgentLogo } from "@/shared/components/Shared";
 import { useConfirm } from "@/shared/components/Confirm";
+import { DateSeparator, MessageMenu, ReadTicks, UnreadDivider, dayKey, dayLabel } from "./ChatParts";
 
 const ARTIFACT_LINE_RE = /^\[(?:Artefacto adjunto|Attached artifact):\s*(.+?)\s*\|\s*([^\s|]+)\s*(?:\|\s*(.+?))?\]$/;
+
+const READ_DELAY_MS = 2500; // S2S-112: tiempo a la vista antes de marcar un mensaje como leído
 
 function parseMessageBody(body = "") {
   const lines = String(body || "").split("\n");
@@ -96,7 +98,7 @@ function DeliveryHint({ to, pending }) {
     </div>
   );
   const waiting = pending
-    ? L(` Tienes ${pending} sin leer.`, ` ${pending} unread.`)
+    ? L(` Tiene ${pending} mensaje(s) tuyo(s) sin leer.`, ` It has ${pending} unread message(s) from you.`)
     : "";
   if (to === "*")
     return (
@@ -313,17 +315,6 @@ function DeliveryHint({ to, pending }) {
   );
 }
 
-const initials = (n, en) =>
-  n === "Usuario"
-    ? en
-      ? "YOU"
-      : "TÚ"
-    : n
-        .split(/\s+/)
-        .map((w) => w[0])
-        .join("")
-        .slice(0, 2)
-        .toUpperCase();
 
 /** Hilo de mensajes entre el usuario y los agentes, con caja de envío. */
 export default function Chat({
@@ -342,6 +333,7 @@ export default function Chat({
   projectId = null,
   draftId = null,
   onOpenArtifact = null,
+  onRead = null,
 }) {
   const { lang, en, L } = useT();
   const toast = useToast();
@@ -505,6 +497,66 @@ export default function Chat({
     return () => ro.disconnect();
   }, [messages?.length, fill, defaultRecipient]);
 
+  // S2S-112: un mensaje que te escribió el agente y no has leído se marca como leído cuando lleva READ_DELAY_MS a la
+  // vista en el área de mensajes (al abrir el chat o al llegar a él con el scroll), así da tiempo a ver el indicador.
+  // Si sale de la vista antes, se cancela y sigue sin leer.
+  const onReadRef = useRef(onRead);
+  onReadRef.current = onRead;
+  const readTimers = useRef(new Map());
+  const readSent = useRef(new Set());
+  useEffect(() => {
+    if (!onRead || typeof IntersectionObserver === "undefined") return undefined;
+    const timers = readTimers.current;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const id = Number(e.target.dataset.unreadId);
+          if (e.isIntersecting && e.intersectionRatio >= 0.5) {
+            if (timers.has(id) || readSent.current.has(id)) continue;
+            timers.set(id, setTimeout(() => {
+              timers.delete(id);
+              readSent.current.add(id);
+              Promise.resolve(onReadRef.current?.([id])).catch(() => readSent.current.delete(id));
+            }, READ_DELAY_MS));
+          } else if (timers.has(id)) {
+            clearTimeout(timers.get(id));
+            timers.delete(id);
+          }
+        }
+      },
+      { root: fill ? listRef.current : null, threshold: [0, 0.5] },
+    );
+    listRef.current?.querySelectorAll("[data-unread-id]").forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [messages, fill, !!onRead]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => readTimers.current.forEach(clearTimeout), []);
+  const [divider, setDivider] = useState(null);
+  const dividerDone = useRef(false);
+  useEffect(() => {
+    if (dividerDone.current || !messages) return;
+    dividerDone.current = true;
+    const unread = messages.filter((x) => x.sender !== "Usuario" && !x.read_at && x.recipient === "Usuario");
+    if (unread.length) setDivider({ id: unread[0].id, count: unread.length });
+  }, [messages]);
+  // Como WhatsApp: con mensajes sin leer el chat se abre en «Mensajes no leídos», no al final; si se abriera abajo, los
+  // no leídos más antiguos nunca llegarían a verse ni a marcarse.
+  useEffect(() => {
+    if (!divider) return;
+    const list = listRef.current;
+    const first = list?.querySelector(`[data-unread-id="${divider.id}"]`);
+    if (!first) return;
+    // incluye los separadores de encima («Mensajes no leídos» y, si lo hay, el del día)
+    let mark = first;
+    for (let i = 0; i < 2 && mark.previousElementSibling?.getAttribute("role") === "separator"; i++) mark = mark.previousElementSibling;
+    if (fill && list) {
+      stick.current = false;
+      list.scrollTop += mark.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+      onScroll();
+    } else {
+      mark.scrollIntoView({ block: "center" });
+    }
+  }, [divider]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const beginReply = (m) => {
     if (messageBusy || busy || editingId !== null) return;
     setReplyTo(m);
@@ -642,9 +694,192 @@ export default function Chat({
     ? recipients
     : recipients ? [[to, to], ...recipients] : null;
 
+  // S2S-112: un mensaje al estilo WhatsApp/Telegram (globo, menú, responder, hora debajo y checks de leído).
+  const agentSenders = new Set((messages ?? []).filter((x) => x.sender !== "Usuario").map((x) => x.sender));
+  const renderMessage = (m) => {
+    const mine = m.sender === "Usuario";
+    const k = KIND[m.kind] ?? KIND.comment;
+    const parsed = parseMessageBody(m.body);
+    const replyParent = m.reply_to
+      ? (messages ?? []).find((x) => x.id === m.reply_to) ?? null
+      : null;
+    const replyBody = m.reply_to
+      ? quotePreview(replyParent?.body ?? m.reply_body ?? "")
+      : "";
+    const replySender = replyParent?.sender ?? m.reply_sender ?? "";
+    const unreadForMe = !mine && !m.read_at && m.recipient === "Usuario";
+    const canReply = !!onSend && !mine && m.recipient === "Usuario";
+    const menu = [
+      ...(mine && onEdit ? [{ label: L("Editar", "Edit"), icon: "edit", onClick: () => beginEdit(m), disabled: !!messageBusy || busy || editingId !== null }] : []),
+      ...(onDelete ? [{ label: L("Eliminar", "Delete"), icon: "trash", danger: true, onClick: () => removeMessage(m), disabled: !!messageBusy }] : []),
+    ];
+    const when = fmtDateTime(m.created_at, lang);
+    const ticks = mine
+      ? m.read_at
+        ? L(`Leído por ${m.read_by || m.recipient} · ${fmtDateTime(m.read_at, lang)}`, `Read by ${m.read_by || m.recipient} · ${fmtDateTime(m.read_at, lang)}`)
+        : L(`Enviado · aún sin leer por ${m.recipient === "*" ? "ningún agente" : m.recipient}`, `Sent · not read by ${m.recipient === "*" ? "any agent" : m.recipient} yet`)
+      : "";
+    return (
+      <div
+        key={m.id}
+        id={`chat-msg-${m.id}`}
+        className="chat-msg"
+        data-unread-id={unreadForMe ? m.id : undefined}
+        style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", alignItems: "center", gap: 6, minWidth: 0 }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 3, maxWidth: "82%", minWidth: 0 }}>
+          <div
+            style={{
+              position: "relative",
+              padding: "7px 11px 6px",
+              paddingRight: menu.length ? 28 : 11,
+              borderRadius: mine ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
+              background: mine ? "rgba(124,124,240,.22)" : "var(--elev)",
+              border: `1px solid ${mine ? "rgba(124,124,240,.35)" : "var(--line)"}`,
+              whiteSpace: "pre-wrap",
+              lineHeight: 1.5,
+              overflowWrap: "anywhere",
+              maxWidth: "100%",
+              minWidth: 0,
+              boxSizing: "border-box",
+              display: "flex",
+              flexDirection: "column",
+              gap: parsed.attachments.length ? 8 : 2,
+            }}
+          >
+            {menu.length > 0 && <MessageMenu items={menu} label={L("Opciones del mensaje", "Message options")} />}
+            {!mine && agentSenders.size > 1 && (
+              <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--acc)" }}>{m.sender}</span>
+            )}
+            {(m.kind !== "comment" || (showTask && (m.task_code || m.task_id))) && (
+              <span className="mono" style={{ display: "flex", gap: 5, flexWrap: "wrap", fontSize: 10, whiteSpace: "normal" }}>
+                {m.kind !== "comment" && (
+                  <span style={{ padding: "0 5px", borderRadius: 4, border: `1px solid ${k.c}`, color: k.c }}>{en ? k.en : k.label}</span>
+                )}
+                {showTask && (m.task_code || m.task_id) && (
+                  <span title={m.task_title || ""} style={{ padding: "0 5px", borderRadius: 4, background: "var(--card)", border: "1px solid var(--line)", color: "var(--fg)" }}>
+                    {m.task_code || `#${m.task_id}`}
+                  </span>
+                )}
+              </span>
+            )}
+            {m.reply_to && (replySender || replyBody) && (
+              <button
+                type="button"
+                className={replyParent ? "hv" : undefined}
+                onClick={replyParent ? () => {
+                  const el = document.getElementById(`chat-msg-${replyParent.id}`);
+                  el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                } : undefined}
+                title={replyParent ? L("Ir al mensaje original", "Go to original message") : ""}
+                style={{
+                  textAlign: "left",
+                  padding: "4px 8px",
+                  borderRadius: 6,
+                  border: 0,
+                  borderLeft: "2px solid var(--acc)",
+                  background: "rgba(124,124,240,.10)",
+                  color: "var(--muted)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  cursor: replyParent ? "pointer" : "default",
+                  maxWidth: "100%",
+                  minWidth: 0,
+                  whiteSpace: "normal",
+                }}
+              >
+                <span className="mono" style={{ fontSize: 10 }}>
+                  <Icon name="reply" size={10} stroke={2.2} style={{ verticalAlign: "-1px", marginRight: 4 }} />
+                  {L("En respuesta a", "In reply to")}{" "}
+                  <b style={{ color: "var(--fg)", fontWeight: 600 }}>
+                    {replySender === "Usuario" ? L("tu mensaje", "your message") : replySender}
+                  </b>
+                </span>
+                {replyBody && (
+                  <span style={{
+                    fontSize: 11.5,
+                    lineHeight: 1.4,
+                    overflow: "hidden",
+                    display: "-webkit-box",
+                    WebkitLineClamp: 3,
+                    WebkitBoxOrient: "vertical",
+                  }}
+                  >
+                    {replyBody}
+                  </span>
+                )}
+              </button>
+            )}
+            {parsed.text && <span>{parsed.text}</span>}
+            {parsed.attachments.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0, maxWidth: "100%" }}>
+                {parsed.attachments.map((att) => (
+                  <button
+                    key={att.ref}
+                    type="button"
+                    className="hv"
+                    onClick={() => onOpenArtifact?.(att.ref)}
+                    disabled={!onOpenArtifact}
+                    title={L("Abrir artefacto", "Open artifact")}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "4px 9px",
+                      borderRadius: 7,
+                      border: `1px solid ${tint("#7C7CF0", 0.4)}`,
+                      background: "var(--card)",
+                      fontSize: 11.5,
+                      color: "var(--fg)",
+                      cursor: onOpenArtifact ? "pointer" : "default",
+                      maxWidth: "100%",
+                      minWidth: 0,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    <Icon name="doc" size={12} stroke={2} style={{ color: "var(--acc)", flex: "none" }} />
+                    <span className="trunc" style={{ fontWeight: 500, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{att.title}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {mine && (
+              <span style={{ alignSelf: "flex-end", marginBottom: -2, marginRight: menu.length ? -18 : 0 }}>
+                <ReadTicks read={!!m.read_at} title={ticks} />
+              </span>
+            )}
+          </div>
+          <span
+            className="mono"
+            title={when}
+            style={{ alignSelf: "flex-end", fontSize: 10, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 5 }}
+          >
+            {unreadForMe && <span aria-label={L("sin leer", "unread")} style={{ width: 6, height: 6, borderRadius: "50%", background: "#4C8DFF" }} />}
+            {ago(m.created_at, Date.now(), lang)}
+          </span>
+        </div>
+        {canReply && (
+          <button
+            type="button"
+            className="hv"
+            onClick={() => beginReply(m)}
+            disabled={!!messageBusy || busy || editingId !== null}
+            aria-label={L("Responder mensaje", "Reply to message")}
+            title={L("Responder", "Reply")}
+            style={{ flex: "none", width: 26, height: 26, padding: 0, borderRadius: "50%", display: "grid", placeItems: "center", color: replyTo?.id === m.id ? "var(--acc)" : "var(--muted)", border: "1px solid var(--line)", background: "var(--card)" }}
+          >
+            <Icon name="reply" size={12} stroke={2} />
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const thread = (
     <div
       ref={listRef}
+      data-chat-list
       onScroll={onScroll}
       style={
         fill
@@ -675,272 +910,27 @@ export default function Chat({
           {emptyText}
         </div>
       )}
-      {visibleMessages.map((m) => {
-        const mine = m.sender === "Usuario";
-        const k = KIND[m.kind] ?? KIND.comment;
-        const parsed = parseMessageBody(m.body);
-        const replyParent = m.reply_to
-          ? (messages ?? []).find((x) => x.id === m.reply_to) ?? null
-          : null;
-        const replyBody = m.reply_to
-          ? quotePreview(replyParent?.body ?? m.reply_body ?? "")
-          : "";
-        const replySender = replyParent?.sender ?? m.reply_sender ?? "";
-        return (
-          <div
-            key={m.id}
-            id={`chat-msg-${m.id}`}
-            style={{
-              display: "flex",
-              gap: 8,
-              flexDirection: mine ? "row-reverse" : "row",
-              alignItems: "flex-start",
-              minWidth: 0,
-            }}
-          >
-            <span
-              className="mono"
-              aria-hidden="true"
-              style={{
-                width: 26,
-                height: 26,
-                borderRadius: "50%",
-                display: "grid",
-                placeItems: "center",
-                fontSize: 9.5,
-                fontWeight: 600,
-                flex: "none",
-                background: mine ? "var(--acc)" : "var(--elev)",
-                color: mine ? "var(--accfg)" : "var(--fg)",
-                border: "1px solid var(--line)",
-                overflow: "hidden",
-              }}
-            >
-              {mine ? initials(m.sender, en) : <AgentLogo name={m.sender} size={24} radius="50%" fallback={initials(m.sender, en)} />}
-            </span>
-            <div
-              style={{
-                maxWidth: "85%",
-                minWidth: 0,
-                display: "flex",
-                flexDirection: "column",
-                gap: 4,
-                alignItems: mine ? "flex-end" : "flex-start",
-              }}
-            >
-              <div
-                className="mono"
-                style={{
-                  display: "flex",
-                  gap: 6,
-                  alignItems: "center",
-                  fontSize: 10.5,
-                  color: "var(--muted)",
-                  flexWrap: "wrap",
-                  justifyContent: mine ? "flex-end" : "flex-start",
-                }}
-              >
-                <span style={{ color: "var(--fg)" }}>
-                  {mine ? L("Tú", "You") : m.sender}
-                </span>
-                {mine && m.recipient && (
-                  <span>
-                    →{" "}
-                    {m.recipient === "*"
-                      ? L("cualquier agente", "any agent")
-                      : m.recipient}
-                  </span>
-                )}
-                {m.kind !== "comment" && (
-                  <span
-                    style={{
-                      padding: "0 5px",
-                      borderRadius: 4,
-                      border: `1px solid ${k.c}`,
-                      color: k.c,
-                    }}
-                  >
-                    {en ? k.en : k.label}
-                  </span>
-                )}
-                {showTask && (m.task_code || m.task_id) && (
-                  <span
-                    title={m.task_title || ""}
-                    style={{
-                      padding: "0 5px",
-                      borderRadius: 4,
-                      background: "var(--elev)",
-                      border: "1px solid var(--line)",
-                      color: "var(--fg)",
-                    }}
-                  >
-                    {m.task_code || `#${m.task_id}`}
-                  </span>
-                )}
-                <span title={new Date(m.created_at).toLocaleString(lang)}>
-                  {ago(m.created_at, Date.now(), lang)}
-                </span>
-                {mine && (
-                  <span
-                    style={{ color: m.read_at ? "#2FB67C" : "var(--muted)" }}
-                  >
-                    {m.read_at
-                      ? L(`✓ leído por ${m.read_by}`, `✓ read by ${m.read_by}`)
-                      : L("· sin leer", "· unread")}
-                  </span>
-                )}
-                {!mine && !m.read_at && m.recipient === "Usuario" && (
-                  <span style={{ color: "#4C8DFF" }}>
-                    {L("● nuevo", "● new")}
-                  </span>
-                )}
-                {(onSend || (mine && onEdit) || onDelete) && (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 2, marginLeft: 2 }}>
-                    {onSend && (
-                      <button
-                        type="button"
-                        className="hv"
-                        onClick={() => beginReply(m)}
-                        disabled={!!messageBusy || busy || editingId !== null}
-                        aria-label={L("Responder mensaje", "Reply to message")}
-                        title={L("Responder mensaje", "Reply to message")}
-                        style={{ width: 22, height: 22, padding: 0, display: "grid", placeItems: "center", color: replyTo?.id === m.id ? "var(--acc)" : "var(--muted)" }}
-                      >
-                        <Icon name="reply" size={12} stroke={2} />
-                      </button>
-                    )}
-                    {mine && onEdit && (
-                      <button
-                        type="button"
-                        className="hv"
-                        onClick={() => beginEdit(m)}
-                        disabled={!!messageBusy || busy || editingId !== null}
-                        aria-label={L("Editar mensaje", "Edit message")}
-                        title={L("Editar mensaje", "Edit message")}
-                        style={{ width: 22, height: 22, padding: 0, display: "grid", placeItems: "center", color: "var(--muted)" }}
-                      >
-                        <Icon name="edit" size={12} stroke={2} />
-                      </button>
-                    )}
-                    {onDelete && (
-                      <button
-                        type="button"
-                        className="hv"
-                        onClick={() => removeMessage(m)}
-                        disabled={!!messageBusy}
-                        aria-label={L("Eliminar mensaje", "Delete message")}
-                        title={L("Eliminar mensaje", "Delete message")}
-                        style={{ width: 22, height: 22, padding: 0, display: "grid", placeItems: "center", color: messageBusy === `delete:${m.id}` ? "var(--acc)" : "var(--muted)" }}
-                      >
-                        <Icon name="trash" size={12} stroke={2} />
-                      </button>
-                    )}
-                  </span>
-                )}
-              </div>
-              <div
-                style={{
-                  padding: "8px 11px",
-                  borderRadius: mine ? "10px 2px 10px 10px" : "2px 10px 10px 10px",
-                  background: mine ? "rgba(124,124,240,.14)" : "var(--elev)",
-                  border: "1px solid var(--line)",
-                  whiteSpace: "pre-wrap",
-                  lineHeight: 1.5,
-                  overflowWrap: "anywhere",
-                  maxWidth: "100%",
-                  minWidth: 0,
-                  boxSizing: "border-box",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: parsed.attachments.length ? 8 : 0,
-                }}
-              >
-                {m.reply_to && (replySender || replyBody) && (
-                  <button
-                    type="button"
-                    className={replyParent ? "hv" : undefined}
-                    onClick={replyParent ? () => {
-                      const el = document.getElementById(`chat-msg-${replyParent.id}`);
-                      el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-                    } : undefined}
-                    title={replyParent ? L("Ir al mensaje original", "Go to original message") : ""}
-                    style={{
-                      textAlign: "left",
-                      padding: "4px 8px",
-                      borderRadius: 6,
-                      border: 0,
-                      borderLeft: "2px solid var(--acc)",
-                      background: "rgba(124,124,240,.10)",
-                      color: "var(--muted)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 2,
-                      cursor: replyParent ? "pointer" : "default",
-                      maxWidth: "100%",
-                      minWidth: 0,
-                      whiteSpace: "normal",
-                    }}
-                  >
-                    <span className="mono" style={{ fontSize: 10 }}>
-                      <Icon name="reply" size={10} stroke={2.2} style={{ verticalAlign: "-1px", marginRight: 4 }} />
-                      {L("En respuesta a", "In reply to")}{" "}
-                      <b style={{ color: "var(--fg)", fontWeight: 600 }}>
-                        {replySender === "Usuario" ? L("tu mensaje", "your message") : replySender}
-                      </b>
-                    </span>
-                    {replyBody && (
-                      <span style={{
-                        fontSize: 11.5,
-                        lineHeight: 1.4,
-                        overflow: "hidden",
-                        display: "-webkit-box",
-                        WebkitLineClamp: 3,
-                        WebkitBoxOrient: "vertical",
-                      }}
-                      >
-                        {replyBody}
-                      </span>
-                    )}
-                  </button>
-                )}
-                {parsed.text && <span>{parsed.text}</span>}
-                {parsed.attachments.length > 0 && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0, maxWidth: "100%" }}>
-                    {parsed.attachments.map((att) => (
-                      <button
-                        key={att.ref}
-                        type="button"
-                        className="hv"
-                        onClick={() => onOpenArtifact?.(att.ref)}
-                        disabled={!onOpenArtifact}
-                        title={L("Abrir artefacto", "Open artifact")}
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 6,
-                          padding: "4px 9px",
-                          borderRadius: 7,
-                          border: `1px solid ${tint("#7C7CF0", 0.4)}`,
-                          background: "var(--card)",
-                          fontSize: 11.5,
-                          color: "var(--fg)",
-                          cursor: onOpenArtifact ? "pointer" : "default",
-                          maxWidth: "100%",
-                          minWidth: 0,
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        <Icon name="doc" size={12} stroke={2} style={{ color: "var(--acc)", flex: "none" }} />
-                        <span className="trunc" style={{ fontWeight: 500, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{att.title}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        );
-      })}
+      {(() => {
+        // S2S-112: estilo WhatsApp/Telegram: separador por día, «Mensajes no leídos», sin «Tú → agente».
+        const out = [];
+        let lastDay = null;
+        for (const m of visibleMessages) {
+          const dk = dayKey(m.created_at);
+          if (dk !== lastDay) {
+            out.push(<DateSeparator key={`day-${dk}`} label={dayLabel(m.created_at, lang)} />);
+            lastDay = dk;
+          }
+          if (divider && m.id === divider.id)
+            out.push(
+              <UnreadDivider
+                key="unread-divider"
+                label={divider.count === 1 ? L("1 mensaje no leído", "1 unread message") : L(`${divider.count} mensajes no leídos`, `${divider.count} unread messages`)}
+              />,
+            );
+          out.push(renderMessage(m));
+        }
+        return out;
+      })()}
       <div ref={end} />
     </div>
   );

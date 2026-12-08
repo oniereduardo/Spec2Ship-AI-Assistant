@@ -214,6 +214,10 @@ def init_db(url: str | None = None) -> None:
     """Crea/actualiza el esquema mediante modelos SQLAlchemy 2, siembra usuario 'default' y proyectos."""
     eng = get_engine(url)
     Base.metadata.create_all(bind=eng, checkfirst=True)
+    from .upgrade import add_missing_columns
+
+    with eng.begin() as conn:
+        add_missing_columns(conn)  # columnas nuevas en tablas que ya existían (S2S-107)
     ts = now()
     with eng.begin() as conn:
         conn.execute(

@@ -7,13 +7,20 @@ se puede forzar con -p <id>. Las tareas se referencian por id numérico o por c�
   orch status
   orch version | orch update | orch open [carpeta] [--view tasks]
   orch projects
-  orch tasks [--status in_progress,testing]
+  orch tasks [--status in_progress,testing] [--order priority]
+  orch next [--mine]                       # siguiente tarea a implementar (prioridad, complejidad, dependencias)
   orch task show WEB-040
-  orch task new "Título" [-c WEB-050] [--priority high] [--agent "Claude Code"] [-d "desc"]
+  orch task new "Título" -f plan.md --complexity high --priority medium [--role developer] [-c WEB-050] [--hours 8]
+                                         # sin --agent se asigna sola por rol y estado de los agentes (S2S-108)
+  orch task set WEB-050 [--complexity medium] [--priority high] [--hours 4] [--role docs] [--agent OpenCode]
+  orch files check [rutas… | --staged]     # ¿algún archivo lo reserva la tarea en curso de otro agente? (S2S-108)
+  orch commit-check <archivo-mensaje>     # hook commit-msg: Memory-First del agente que hace el commit (S2S-099)
+  orch files claim WEB-050 rutas…          # reserva archivos para tu tarea en implementación
+  orch files locks [--all]                 # archivos reservados por las tareas en implementación de otros agentes
   orch task sub WEB-050 "Subtarea" [--agent Antigravity]
   orch task status WEB-050 in_progress [-m "nota"]
   orch task status WEB-050 done --force "motivo"   # cerrar aunque tenga dependencias abiertas
-  orch plan WEB-050 -f plan.md            | orch plan WEB-050 -m "1. …"
+  orch plan WEB-050 -f plan.md [--complexity high] [--priority medium] | orch plan WEB-050 -m "1. …"
   orch log WEB-050 "mensaje" [--level success|warn|error] [--kind log|decision|note]
   orch test WEB-050 passed --suite unit --passed 42 [--failed 0] [--cmd "npm test"] [--output-file out.txt]
   orch claim WEB-050 ["Claude Code"]
@@ -39,6 +46,7 @@ import argparse
 import json
 from typing import Literal, overload
 import os
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -131,6 +139,165 @@ def task_id(ref, project):
     if not isinstance(res, dict) or "id" not in res:
         sys.exit(f"✗ No se encontró la tarea {ref}")
     return int(res["id"])
+
+
+def _print_warnings(r) -> None:
+    for w in (r or {}).get("warnings") or []:
+        print(f"⚠  {w}")
+
+
+def _git_lines(*args) -> list[str]:
+    try:
+        res = subprocess.run(["git", *args], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [ln.strip() for ln in res.stdout.splitlines() if ln.strip()] if res.returncode == 0 else []
+
+
+def files_cmd(a) -> None:
+    """S2S-108: reservas de archivos. `check` sale con 3 si hay conflictos y se conoce el agente (ORCH_AGENT): el hook
+    pre-commit solo bloquea con ese código. Sin ORCH_AGENT (p. ej. un commit tuyo) solo avisa."""
+    project = detect_project(a.project)
+    agent = os.environ.get("ORCH_AGENT", "")
+    if a.action == "claim":
+        r = call("POST", f"/api/tasks/{task_id(a.ref, project)}/files", {"files": a.paths, "agent": DEFAULT_AGENT})
+        if a.json:
+            return out(r)
+        print(f"✓ {len(a.paths)} archivo(s) reservado(s) para {r['code'] or r['id']}")
+        for w in r.get("warnings") or []:
+            print(f"⚠  {w}: coordínalo antes de modificarlo (orch ask / relevo).")
+        return
+    if a.action == "locks":
+        q = {"project_id": project} | ({} if a.all else {"exclude_agent": DEFAULT_AGENT})
+        r = call("GET", "/api/tasks/file-locks?" + urllib.parse.urlencode(q))
+        if a.json:
+            return out(r)
+        if not r["locks"]:
+            print("No hay archivos reservados por tareas en implementación" + ("" if a.all else " de otros agentes") + ".")
+        for lk in r["locks"]:
+            print(f"  {lk['path']:<60} {lk['code'] or '#' + str(lk['task_id']):<10} {lk['agent'] or '-':<14} {lk['status']}")
+        return
+    paths = list(a.paths)
+    if a.staged:
+        paths += _git_lines("diff", "--cached", "--name-only", "--diff-filter=ACMRD")
+    if not paths:
+        print("Nada que comprobar.")
+        return
+    who = agent if a.staged else (agent or DEFAULT_AGENT)  # en el commit solo cuenta ORCH_AGENT
+    try:
+        r = call("POST", "/api/tasks/file-locks/check", {"project_id": project, "agent": who, "files": paths})
+    except SystemExit as e:
+        if not a.staged:
+            raise
+        print(f"⚠  Spec2Ship no pudo comprobar las reservas de archivos ({e}); el commit sigue.")
+        return
+    if a.json:
+        return out(r)
+    if r["ok"]:
+        print(f"✓ {len(paths)} archivo(s) libres: ninguno lo reserva la tarea en implementación de otro agente.")
+        return
+    for m in r["messages"]:
+        print(f"✗ {m}")
+    print("No modifiques esos archivos: coordínalo con el agente que los tiene (orch ask <TAREA> / orch handoff) o espera "
+          "a que su tarea salga de implementación (core-rules/06-multi-agent-coordination-standard.md).")
+    if a.staged and not agent:
+        print("(Sin ORCH_AGENT no se sabe qué agente hace el commit: solo se avisa.)")
+        return
+    sys.exit(3)  # 3 = conflicto de reservas: es lo único que bloquea el hook pre-commit
+
+
+COMMIT_CODE_RE = r"\[([A-Z][A-Z0-9]*-\d+(?:\.\d+)*)\]"
+
+
+def commit_agent() -> str:
+    """Agente que hace el commit: ORCH_AGENT o, en la terminal de Claude Code (CLAUDECODE=1), Claude Code.
+    Sin ninguno de los dos es un commit de una persona."""
+    agent = os.environ.get("ORCH_AGENT", "").strip()
+    if agent:
+        return agent
+    return "Claude Code" if os.environ.get("CLAUDECODE") == "1" else ""
+
+
+def commit_check(a) -> None:
+    """S2S-099 · CA-06/CA-07: hook commit-msg. Si el agente que hace el commit nunca recibió el contexto de la tarea
+    `[CÓDIGO]` del mensaje, se lo entrega ahora y sale con 3 (el hook rechaza el commit; el segundo intento pasa).
+    Un commit de una persona, sin código de tarea, fuera de un proyecto registrado o con el backend parado pasa."""
+    import re
+    try:
+        with open(a.msg_file, encoding="utf-8", errors="replace") as fh:
+            text = "\n".join(ln for ln in fh.read().splitlines() if not ln.startswith("#"))
+    except OSError:
+        return
+    codes = list(dict.fromkeys(re.findall(COMMIT_CODE_RE, text)))
+    agent = commit_agent()
+    if not codes or not agent:
+        return
+    global DEFAULT_AGENT
+    DEFAULT_AGENT = agent  # las peticiones van a nombre de quien hace el commit
+    try:
+        project = detect_project(a.project, required=False)
+    except SystemExit:
+        return
+    if not project:
+        return
+    missing = []
+    for code in codes:
+        try:
+            d = call("GET", "/api/graph/task-context/delivered?" + urllib.parse.urlencode(
+                {"task": code, "agent": agent, "project_id": project}), timeout=8)
+        except SystemExit:
+            continue  # tarea de otro proyecto o backend parado: no se bloquea
+        if not d.get("delivered"):
+            missing.append(code)
+    blocked = False
+    for code in missing:
+        try:
+            ctx = call("GET", "/api/graph/task-context?" + urllib.parse.urlencode(
+                {"task": code, "project_id": project, "via": "commit"}), timeout=15)
+        except SystemExit:
+            continue
+        blocked = True
+        print(f"✗ Commit rechazado: {agent} no ha pedido a la memoria de Spec2Ship el contexto de {code} (Memory-First).")
+        print_task_context(ctx, f"Contexto de {code}, entregado ahora:")
+    if blocked:
+        print("\nRevísalo (decisiones, reaperturas y fallos anteriores en esos módulos), ajusta el cambio si hace falta y "
+              "vuelve a hacer el commit: ya consta como entregado.")
+        sys.exit(3)
+
+
+def context_lines(r: dict) -> list[str]:
+    """Texto del contexto de una tarea (orch context, y S2S-099: claim, paso a in_progress, buzón y commit)."""
+    if r.get("unchanged"):
+        return [f"Sin cambios en el contexto de {r['task']} (versión {r['version']})."]
+    tk = r["task"]
+    sub_t = f" · subtarea: {tk['subtask']}" if tk.get("subtask") else ""
+    lines = [f"Tarea {tk['code']} · {tk['title']} ({tk['status']}){sub_t}",
+             f"Versión {r['version']} · ~{r['estimated_tokens']} tokens{' · recortado' if r.get('truncated') else ''}"]
+    if tk.get("modules"):
+        lines.append("Módulos: " + ", ".join(tk["modules"]))
+    elif tk.get("files"):
+        lines.append("Archivos: " + ", ".join(tk["files"]))
+    mrules = r.get("mandatory_rules") or []
+    if mrules:
+        lines.append(f"Reglas obligatorias ({len(mrules)}): " + ", ".join(m.get("path") or m["id"] for m in mrules))
+    if r.get("items"):
+        lines.append("Nodos:")
+    for it in r.get("items", []):
+        n = it["node"]
+        meta = n.get("meta") or {}
+        where = meta.get("file") or meta.get("path") or n.get("canonical_key") or n["id"]
+        desc = f" — {n['description']}" if n.get("description") else ""
+        lines.append(f"  [{n.get('node_kind')}] {n.get('label')} ({where}){desc}")
+    if r.get("memory"):
+        lines.append("Memoria (lee una tarea entera con read_memory_node task:<código>):")
+        lines += [f"  {m['task']} [{m['kind']}] {m['text']}" for m in r["memory"]]
+    return lines
+
+
+def print_task_context(r: dict, intro: str) -> None:
+    """S2S-099: contexto entregado por Spec2Ship sin que el agente lo pida."""
+    print(f"\n🧠 {intro}")
+    print("\n".join(context_lines(r)))
 
 
 def out(obj, short=None):
@@ -239,6 +406,17 @@ def hook_inbox(mode="auto", agent=None):
             lines.append(f"\n[{m['id']}] {KINDS.get(m['kind'], m['kind'])}{ref}")
             lines.extend(reply_lines(m))
             lines.append("    " + m["body"].replace("\n", "\n    "))
+        # S2S-099 · CA-01/CA-02: el contexto de cada tarea mencionada llega con el mensaje (o «sin cambios»)
+        for tid in dict.fromkeys(m["task_id"] for m in reversed(msgs) if m.get("task_id")):
+            try:
+                r = urllib.request.Request(API + "/api/graph/task-context?" + urllib.parse.urlencode(
+                    {"task": tid, "since_version": "last", "via": "buzon"}), method="GET", headers=headers)
+                with urllib.request.urlopen(r, timeout=8) as resp:
+                    ctx = json.loads(resp.read().decode() or "{}")
+                lines.append("\n🧠 Contexto de la memoria (Memory-First):")
+                lines.extend("    " + ln for ln in context_lines(ctx))
+            except Exception:  # noqa: BLE001 — sin contexto, el mensaje llega igual
+                pass
         reply_cmd = 'orch reply <id> "…"' if os.name == "nt" else f'ORCH_AGENT="{agent_name}" ~/.ai-orchestrator/bin/orch reply <id> "…"'
         lines.append("\nTenlos en cuenta en este turno. Si piden respuesta, contesta con "
                      f"`{reply_cmd}`. "
@@ -332,12 +510,26 @@ def main():
 
     sub.add_parser("status"); sub.add_parser("projects"); sub.add_parser("map")
     s = sub.add_parser("tasks"); s.add_argument("--status"); s.add_argument("--all", action="store_true")
+    s.add_argument("--order", choices=["recent", "priority"], default="recent")
+    s = sub.add_parser("next", help="siguiente tarea a implementar: prioridad, luego complejidad (S2S-107)")
+    s.add_argument("--mine", action="store_true", help="solo las asignadas a ORCH_AGENT o sin asignar")
+    s = sub.add_parser("files", help="reservas de archivos entre agentes (S2S-108)"); fs = s.add_subparsers(dest="action", required=True)
+    x = fs.add_parser("check"); x.add_argument("paths", nargs="*"); x.add_argument("--staged", action="store_true",
+                                                                                 help="los archivos preparados para commit (git)")
+    x = fs.add_parser("claim"); x.add_argument("ref"); x.add_argument("paths", nargs="+")
+    x = fs.add_parser("locks"); x.add_argument("--all", action="store_true", help="incluye los de tus propias tareas")
 
     t = sub.add_parser("task"); ts = t.add_subparsers(dest="action", required=True)
     x = ts.add_parser("show"); x.add_argument("ref")
     x = ts.add_parser("new"); x.add_argument("title"); x.add_argument("-c", "--code"); x.add_argument("-d", "--description", default="")
-    x.add_argument("--priority", default="medium"); x.add_argument("--type", dest="task_type", default="feature")
-    x.add_argument("--agent", default=DEFAULT_AGENT); x.add_argument("--status", default="pending")
+    # S2S-107: un agente indica siempre plan (-f), complejidad y prioridad (core-rules/05-task-classification-standard.md)
+    x.add_argument("--priority", help="low | medium | high | critical (o baja/media/alta/crítica)")
+    x.add_argument("--complexity", help="low | medium | high | critical (o baja/media/alta/crítica)")
+    x.add_argument("-f", "--plan-file", help="plan de implementación (GLOBAL_TASK_PLANNING_STANDARD)")
+    x.add_argument("--type", dest="task_type", default="feature")
+    x.add_argument("--agent", default="", help="sin indicar: asignación automática por rol y estado (S2S-108)")
+    x.add_argument("--role", dest="required_role", help="rol que necesita la tarea (developer, docs, devops, tester…)")
+    x.add_argument("--status", default="pending")
     x.add_argument("--prerequisites", default=""); x.add_argument("--out-of-scope", default="")
     x.add_argument("--validation-strategy", default="")
     x.add_argument("--tags", default=""); x.add_argument("--files", default=""); x.add_argument("--hours", type=float, dest="estimated_hours")
@@ -346,9 +538,13 @@ def main():
     x.add_argument("--files", default=""); x.add_argument("--commits", default="")
     x.add_argument("--force", default="", metavar="MOTIVO", help="cerrar (done) aunque tenga dependencias abiertas; el motivo queda en el log")
     x = ts.add_parser("delete"); x.add_argument("ref")
+    x = ts.add_parser("set", help="cambia complejidad, prioridad u horas"); x.add_argument("ref")
+    x.add_argument("--complexity"); x.add_argument("--priority"); x.add_argument("--hours", type=float, dest="estimated_hours")
+    x.add_argument("--role", dest="required_role"); x.add_argument("--agent")
 
     x = sub.add_parser("plan"); x.add_argument("ref"); x.add_argument("-f", "--file"); x.add_argument("-m", "--message")
     x.add_argument("--agent", default=DEFAULT_AGENT); x.add_argument("--hours", type=float, dest="estimated_hours")
+    x.add_argument("--complexity"); x.add_argument("--priority"); x.add_argument("--role", dest="required_role")
     x.add_argument("--type", dest="task_type"); x.add_argument("--prerequisites"); x.add_argument("--out-of-scope"); x.add_argument("--validation-strategy")
     x = sub.add_parser("qa"); x.add_argument("ref"); x.add_argument("-f", "--file")
     x.add_argument("--verdict", default="APROBADO"); x.add_argument("--type", dest="intervention_type", default="Nueva Funcionalidad")
@@ -360,6 +556,8 @@ def main():
     x.add_argument("--failed", type=int, default=0); x.add_argument("--skipped", type=int, default=0)
     x.add_argument("--duration-ms", type=int); x.add_argument("--output-file"); x.add_argument("--screenshots", default="", help="rutas de capturas QA separadas por coma"); x.add_argument("--agent", default=DEFAULT_AGENT)
     x = sub.add_parser("claim"); x.add_argument("ref"); x.add_argument("agent", nargs="?", default=DEFAULT_AGENT)
+    x = sub.add_parser("commit-check", help="hook commit-msg: Memory-First del agente que hace el commit (S2S-099)")
+    x.add_argument("msg_file")
     x = sub.add_parser("handoff"); x.add_argument("ref"); x.add_argument("from_agent"); x.add_argument("to_agent"); x.add_argument("summary")
     x.add_argument("--files", default=""); x.add_argument("--status"); x.add_argument("--no-notify", action="store_true")
 
@@ -479,30 +677,70 @@ def main():
         return
     if a.cmd == "map":
         return out(call("POST", "/api/actions/project-map", {"project_id": detect_project(a.project)}))
+    if a.cmd == "next":
+        q = {"project_id": detect_project(a.project)}
+        if a.mine:
+            q["agent"] = DEFAULT_AGENT
+        r = call("GET", "/api/tasks/next?" + urllib.parse.urlencode(q))
+        if J:
+            return out(r)
+        t, sk = r.get("task"), r.get("skipped") or {}
+        if t:
+            print(f"→ {t['code'] or '#' + str(t['id'])} · {t['title']}")
+            print(f"  prioridad {t['priority']} · complejidad {t.get('complexity') or '-'} · {t['status']}"
+                  + (f" · {t['estimated_hours']:g} h" if t.get("estimated_hours") is not None else "")
+                  + ("" if (t.get("plan") or "").strip() else " · sin plan: regístralo con orch plan"))
+            if r.get("reason"):
+                print(f"  por qué: {r['reason']}")
+        else:
+            print("No hay tareas listas para implementar.")
+        for k, label in (("awaiting_review", "esperan tu aprobación"), ("changes_requested", "con cambios pedidos"),
+                         ("blocked", "bloqueadas por dependencias")):
+            if sk.get(k):
+                print(f"  {label}: {', '.join(sk[k])}")
+        return
     if a.cmd == "tasks":
-        q = {"status": a.status, "limit": 500}
+        q = {"status": a.status, "limit": 500, "order": a.order if a.order != "recent" else None}
         if not a.all:
             q["project_id"] = detect_project(a.project)
         ts_ = call("GET", "/api/tasks?" + urllib.parse.urlencode({k: v for k, v in q.items() if v}))
         if J:
             return out(ts_)
         for t in ts_:
-            print(f"{t['id']:>5} {t['status']:<11} {t['code'] or '-':<10} {t['subtask_done']}/{t['subtask_total']:<3} {t['agent'] or '-':<12} {t['title'][:70]}")
+            cx = {"low": "baja", "medium": "media", "high": "alta", "critical": "crít."}.get(t.get("complexity") or "", "-")
+            print(f"{t['id']:>5} {t['status']:<11} {t['code'] or '-':<10} {t['subtask_done']}/{t['subtask_total']:<3} {cx:<5} {t['agent'] or '-':<12} {t['title'][:70]}")
         return
+
+    if a.cmd == "files":
+        return files_cmd(a)
+    if a.cmd == "commit-check":
+        return commit_check(a)
 
     project = a.project
     if a.cmd == "task":
         if a.action == "new":
             body = {"project_id": detect_project(project), "title": a.title, "code": a.code, "description": a.description,
-                    "priority": a.priority, "task_type": a.task_type, "agent": a.agent, "status": a.status,
+                    "task_type": a.task_type, "agent": a.agent, "status": a.status,
                     "prerequisites": a.prerequisites, "out_of_scope": a.out_of_scope,
                     "validation_strategy": a.validation_strategy,
                     "tags": [x.strip() for x in a.tags.split(",") if x.strip()],
                     "files": [x.strip() for x in a.files.split(",") if x.strip()]}
             if a.estimated_hours is not None:
                 body["estimated_hours"] = a.estimated_hours
+            for k in ("priority", "complexity", "required_role"):
+                if getattr(a, k):
+                    body[k] = getattr(a, k)
+            if a.plan_file:
+                body["plan"] = open(a.plan_file, encoding="utf-8").read()
             r = call("POST", "/api/tasks", body)
-            return out(r, None if J else f"✓ tarea {r['id']} {r['code'] or ''} creada")
+            if J:
+                return out(r)
+            print(f"✓ tarea {r['id']} {r['code'] or ''} creada ({r['status']} · complejidad {r.get('complexity')} · prioridad {r['priority']}"
+                  f" · rol {r.get('required_role') or '-'} · {('asignada a ' + r['agent']) if r.get('agent') else 'sin asignar'})")
+            _print_warnings(r)
+            if r.get("review_state") == "pending_review":
+                print("⏸  Plan registrado: espera la aprobación del usuario. No implementes hasta que `orch inbox` muestre «APROBADO».")
+            return
         tid = task_id(a.ref, project)
         if a.action == "show":
             return out(call("GET", f"/api/tasks/{tid}"))
@@ -524,19 +762,38 @@ def main():
             if new_commits:
                 patch["commits"] = new_commits
             r = call("PATCH", f"/api/tasks/{tid}", patch)
-            return out(r, None if J else f"✓ {r['code'] or r['id']} → {r['status']}")
+            if J:
+                return out(r)
+            print(f"✓ {r['code'] or r['id']} → {r['status']}")
+            if r.get("context"):
+                print_task_context(r["context"], "Contexto de la memoria para esta tarea (Memory-First):")
+            return
         if a.action == "delete":
             return out(call("DELETE", f"/api/tasks/{tid}"))
+        if a.action == "set":
+            patch = {k: getattr(a, k) for k in ("complexity", "priority", "estimated_hours", "required_role", "agent")
+                     if getattr(a, k) is not None}
+            if not patch:
+                sys.exit("Indica --complexity, --priority, --hours, --role o --agent")
+            r = call("PATCH", f"/api/tasks/{tid}", patch)
+            if J:
+                return out(r)
+            print(f"✓ {r['code'] or r['id']}: complejidad {r.get('complexity')} · prioridad {r['priority']}"
+                  + (f" · {r['estimated_hours']:g} h" if r.get("estimated_hours") is not None else "")
+                  + f" · rol {r.get('required_role') or '-'} · {r.get('agent') or 'sin asignar'}")
+            return _print_warnings(r)
     if a.cmd == "plan":
         text = open(a.file, encoding="utf-8").read() if a.file else (a.message or ("" if sys.stdin.isatty() else sys.stdin.read()))
         plan_body = {"plan": text, "agent": a.agent}
         if a.estimated_hours is not None:
             plan_body["estimated_hours"] = a.estimated_hours
-        for k in ("task_type", "prerequisites", "out_of_scope", "validation_strategy"):
+        for k in ("task_type", "prerequisites", "out_of_scope", "validation_strategy", "complexity", "priority", "required_role"):
             v = getattr(a, k, None)
             if v is not None:
                 plan_body[k] = v
         r = call("POST", f"/api/tasks/{task_id(a.ref, project)}/plan", plan_body)
+        if not J:
+            _print_warnings(r)
         if not J and r.get("review_state") == "pending_review":
             print("⏸  Plan registrado: espera la aprobación del usuario. No implementes hasta que `orch inbox` muestre «APROBADO».")
             return
@@ -567,7 +824,14 @@ def main():
         return out(r, None if J else f"✓ test {r['status']} registrado")
     if a.cmd == "claim":
         r = call("POST", "/api/actions/claim", {"task_id": task_id(a.ref, project), "agent": a.agent})
-        return out(r, None if J else f"✓ {a.agent} toma {r['code'] or r['id']}")
+        if not J:
+            print(f"✓ {a.agent} toma {r['code'] or r['id']}")
+            for w in r.get("warnings") or []:
+                print(f"⚠  Archivo en uso por otro agente: {w}. No lo modifiques hasta coordinarlo (orch ask / relevo).")
+            if r.get("context"):
+                print_task_context(r["context"], "Contexto de la memoria para esta tarea (Memory-First):")
+            return
+        return out(r)
     if a.cmd == "handoff":
         r = call("POST", "/api/actions/handoff", {
             "task_id": task_id(a.ref, project), "from_agent": a.from_agent, "to_agent": a.to_agent, "summary": a.summary,
@@ -633,31 +897,7 @@ def main():
         r = call("GET", "/api/graph/task-context?" + urllib.parse.urlencode(params))
         if J:
             return out(r)
-        if r.get("unchanged"):
-            print(f"Sin cambios en el contexto de {r['task']} (versión {r['version']}).")
-            return
-        tk = r["task"]
-        sub_t = f" · subtarea: {tk['subtask']}" if tk.get("subtask") else ""
-        print(f"Tarea {tk['code']} · {tk['title']} ({tk['status']}){sub_t}")
-        print(f"Versión {r['version']} · ~{r['estimated_tokens']} tokens{' · recortado' if r.get('truncated') else ''}")
-        if tk.get("modules"):
-            print("Módulos: " + ", ".join(tk["modules"]))
-        elif tk.get("files"):
-            print("Archivos: " + ", ".join(tk["files"]))
-        mrules = r.get("mandatory_rules") or []
-        if mrules:
-            print(f"Reglas obligatorias ({len(mrules)}): " + ", ".join(m.get("path") or m["id"] for m in mrules))
-        print("Nodos:")
-        for it in r.get("items", []):
-            n = it["node"]
-            meta = n.get("meta") or {}
-            where = meta.get("file") or meta.get("path") or n.get("canonical_key") or n["id"]
-            desc = f" — {n['description']}" if n.get("description") else ""
-            print(f"  [{n.get('node_kind')}] {n.get('label')} ({where}){desc}")
-        if r.get("memory"):
-            print("Memoria (lee una tarea entera con read_memory_node task:<código>):")
-            for m in r["memory"]:
-                print(f"  {m['task']} [{m['kind']}] {m['text']}")
+        print("\n".join(context_lines(r)))
         return
     if a.cmd == "graph":
         if a.action == "sync":
