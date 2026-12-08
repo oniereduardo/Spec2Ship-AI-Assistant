@@ -16,11 +16,11 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 test('buildContextRequestPath construye la query normalizada y omite role vacío', () => {
   assert.equal(
     buildContextRequestPath({ projectId: 'spec2ship', role: 'architect', maxDepth: 2, maxNodes: 24 }),
-    '/api/graph/context?project_id=spec2ship&max_depth=2&max_nodes=24&role=architect',
+    '/api/graph/context?project_id=spec2ship&max_depth=2&max_nodes=24&known_rules=*&role=architect',
   )
   assert.equal(
     buildContextRequestPath({ projectId: 'novapay', role: '', maxDepth: 5 }),
-    '/api/graph/context?project_id=novapay&max_depth=3&max_nodes=24',
+    '/api/graph/context?project_id=novapay&max_depth=3&max_nodes=24&known_rules=*',
   )
   assert.equal(buildContextRequestPath({ projectId: '   ' }), null)
   assert.equal(buildContextRequestPath({}), null)
@@ -47,7 +47,7 @@ test('executeContextRecalculation invoca el endpoint correcto y respeta minDurat
     minDurationMs: 40,
   })
   const elapsed = Date.now() - t0
-  assert.equal(seenPath, '/api/graph/context?project_id=spec2ship&max_depth=1&max_nodes=24&role=frontend_dev')
+  assert.equal(seenPath, '/api/graph/context?project_id=spec2ship&max_depth=1&max_nodes=24&known_rules=*&role=frontend_dev')
   assert.equal(res.estimated_tokens, 420)
   assert.ok(elapsed >= 30, `Esperado >= 30ms para visibilidad del spinner, obtenido ${elapsed}ms`)
 })

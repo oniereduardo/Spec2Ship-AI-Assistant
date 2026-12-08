@@ -11,6 +11,9 @@ export function buildContextRequestPath({ projectId, role = '', maxDepth = 2, ma
     project_id: pid,
     max_depth: String(depth),
     max_nodes: String(nodes),
+    // S2S-088: los agentes ya tienen las reglas obligatorias en sus instrucciones y las piden como referencia
+    // (orch y get_task_context lo hacen por defecto): la vista previa muestra lo mismo que reciben
+    known_rules: '*',
   })
   if (typeof role === 'string' && role.trim()) qs.set('role', role.trim())
   return `/api/graph/context?${qs.toString()}`
