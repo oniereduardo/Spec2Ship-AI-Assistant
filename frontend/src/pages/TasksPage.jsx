@@ -292,9 +292,9 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                           <CxBadge t={t} lang={lang} />
                           {t.estimated_hours != null && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.estimated_hours} h</span>}
                           {(t.blocked_by?.length > 0 || t.tags?.includes('blocked')) && (
-                            <span className="mono" title={t.blocked_by?.length ? `${L('Bloqueada por', 'Blocked by')}: ${t.blocked_by.map((d) => `${d.code || '#' + d.id} ${d.title}`).join(', ')}` : L('Bloqueada', 'Blocked')}
-                              style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, color: '#F05252', border: '1px solid rgba(240,82,82,.35)', whiteSpace: 'nowrap', flex: 'none' }}>
-                              {t.blocked_by?.length ? `${L('bloqueada por', 'blocked by')} ${t.blocked_by.slice(0, 2).map((d) => d.code || `#${d.id}`).join(', ')}${t.blocked_by.length > 2 ? ` +${t.blocked_by.length - 2}` : ''}` : L('bloqueada', 'blocked')}
+                            <span role="img" aria-label={L('Bloqueada', 'Blocked')} title={t.blocked_by?.length ? `${L('Bloqueada por', 'Blocked by')}: ${t.blocked_by.map((d) => `${d.code || '#' + d.id} ${d.title}`).join(', ')}` : L('Bloqueada', 'Blocked')}
+                              style={{ display: 'inline-flex', color: '#F05252', flex: 'none' }}>
+                              <Icon name="lock" size={13} stroke={2} />
                             </span>
                           )}
                           {t.reopened_deps?.length > 0 && <ReopenedDepsBadge deps={t.reopened_deps} L={L} />}

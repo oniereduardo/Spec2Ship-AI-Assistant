@@ -18,6 +18,7 @@ const P = {
   gantt: <><rect x="3" y="4.5" width="9" height="3.5" rx="1" /><rect x="7" y="10.25" width="11" height="3.5" rx="1" /><rect x="11" y="16" width="10" height="3.5" rx="1" /></>,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
+  lock: <><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>,
   minus: <path d="M5 12h14" />,
   plus: <path d="M12 5v14M5 12h14" />,
   fit: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
