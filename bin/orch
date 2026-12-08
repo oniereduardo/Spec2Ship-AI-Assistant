@@ -154,8 +154,8 @@ def _git_lines(*args) -> list[str]:
 
 
 def files_cmd(a) -> None:
-    """S2S-108: reservas de archivos. `check` sale con 1 si hay conflictos y se conoce el agente (ORCH_AGENT): así lo
-    usa el hook pre-commit. Sin ORCH_AGENT (p. ej. un commit tuyo) solo avisa."""
+    """S2S-108: reservas de archivos. `check` sale con 3 si hay conflictos y se conoce el agente (ORCH_AGENT): el hook
+    pre-commit solo bloquea con ese código. Sin ORCH_AGENT (p. ej. un commit tuyo) solo avisa."""
     project = detect_project(a.project)
     agent = os.environ.get("ORCH_AGENT", "")
     if a.action == "claim":
@@ -202,7 +202,7 @@ def files_cmd(a) -> None:
     if a.staged and not agent:
         print("(Sin ORCH_AGENT no se sabe qué agente hace el commit: solo se avisa.)")
         return
-    sys.exit(1)
+    sys.exit(3)  # 3 = conflicto de reservas: es lo único que bloquea el hook pre-commit
 
 
 def out(obj, short=None):

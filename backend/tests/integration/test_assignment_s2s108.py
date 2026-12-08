@@ -125,29 +125,46 @@ def test_ca05_file_locks_conflict_for_other_agents_only_and_release(client, root
     assert check("LockB-108", ["lib/main.dart"])["ok"]  # la reserva se libera al salir de implementación
 
 
-def test_ca06_git_guard_installs_refuses_foreign_hook_and_never_blocks_without_backend(client, root, tmp_path):
-    r = client.put("/api/projects/beta/git-guard", json={"enabled": True})
+def test_ca06_git_guard_is_global_respects_foreign_hooks_and_never_blocks_without_backend(client, root):
+    beta_hook = root / "repos" / "beta" / ".git" / "hooks" / "pre-commit"
+    beta_hook.write_text("#!/bin/sh\necho mio\n")
+    r = client.put("/api/git-guard", json={"enabled": True})
     assert r.status_code == 200 and r.json()["enabled"], r.text
-    hook = Path(r.json()["hook"])
-    text = hook.read_text()
-    assert "spec2ship-git-guard" in text and "files check --staged" in text and os.access(hook, os.X_OK)
-    assert client.put("/api/projects/beta/git-guard", json={"enabled": False}).json()["enabled"] is False
-    assert not hook.exists()
-    hook.write_text("#!/bin/sh\necho mio\n")
-    r = client.put("/api/projects/beta/git-guard", json={"enabled": True})
-    assert r.status_code == 409 and "files check --staged" in r.json()["detail"]
-    assert hook.read_text() == "#!/bin/sh\necho mio\n"
-    hook.unlink()
+    by_id = {s["id"]: s for s in r.json()["projects"]}
+    assert by_id["alpha"]["enabled"] and not by_id["beta"]["enabled"]  # el hook ajeno de beta no se toca
+    assert r.json()["foreign_hooks"] == ["Beta"] and "files check --staged" in r.json()["manual_line"]
+    assert beta_hook.read_text() == "#!/bin/sh\necho mio\n"
+    alpha_hook = Path(by_id["alpha"]["hook"])
+    hook_text = alpha_hook.read_text()
+    assert "spec2ship-git-guard" in hook_text and os.access(alpha_hook, os.X_OK)
+    # Llama al CLI real (no al lanzador), sin -p (detecta el proyecto por la carpeta) y solo bloquea con la salida 3
+    assert "app/bin/orch" in hook_text.replace("\\", "/") and " -p " not in hook_text and "-eq 3 ] && exit 1" in hook_text
+    alpha = root / "repos" / "alpha"
+    env_down = {**os.environ, "ORCH_API": "http://127.0.0.1:9", "ORCH_AGENT": "LockB-108", "ORCH_ROOT": str(root)}
+    res = subprocess.run(["sh", str(alpha_hook)], cwd=alpha, env=env_down, capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr  # sin backend, el commit no se bloquea
+    # Un proyecto registrado con la protección activada también la recibe
+    repo = root / "repos" / "gamma-108"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    assert client.post("/api/projects", json={"id": "gamma-108", "name": "Gamma", "path": str(repo)}).status_code == 201
+    assert "spec2ship-git-guard" in (repo / ".git" / "hooks" / "pre-commit").read_text()
+    assert client.get("/api/git-guard").json()["enabled"] is True
+    # Al desactivarla se quitan los suyos y el ajeno sigue igual
+    off = client.put("/api/git-guard", json={"enabled": False}).json()
+    assert off["enabled"] is False and not alpha_hook.exists() and not (repo / ".git" / "hooks" / "pre-commit").exists()
+    assert beta_hook.read_text() == "#!/bin/sh\necho mio\n"
+    beta_hook.unlink()
     # Con el backend parado, el hook no bloquea el commit
-    repo = root / "repos" / "beta"
-    (repo / "lib" / "main.dart").write_text("void main() { print(1); }\n")
-    subprocess.run(["git", "-C", str(repo), "add", "lib/main.dart"], check=True)
+    beta = root / "repos" / "beta"
+    (beta / "lib" / "main.dart").write_text("void main() { print(1); }\n")
+    subprocess.run(["git", "-C", str(beta), "add", "lib/main.dart"], check=True)
     env = {**os.environ, "ORCH_API": "http://127.0.0.1:9", "ORCH_AGENT": "LockB-108", "ORCH_ROOT": str(root)}
-    res = subprocess.run([sys.executable, str(ORCH), "-p", "beta", "files", "check", "--staged"], cwd=repo, env=env,
+    res = subprocess.run([sys.executable, str(ORCH), "-p", "beta", "files", "check", "--staged"], cwd=beta, env=env,
                          capture_output=True, text=True, timeout=60)
     assert res.returncode == 0 and "el commit sigue" in res.stdout, res.stdout + res.stderr
-    subprocess.run(["git", "-C", str(repo), "reset", "-q", "lib/main.dart"], check=True)
-    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "lib/main.dart"], check=True)
+    subprocess.run(["git", "-C", str(beta), "reset", "-q", "lib/main.dart"], check=True)
+    subprocess.run(["git", "-C", str(beta), "checkout", "-q", "lib/main.dart"], check=True)
 
 
 def test_ca07_disabled_agent_tasks_go_to_available_agent_with_handoff(client, team):

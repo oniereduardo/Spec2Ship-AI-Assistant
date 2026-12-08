@@ -2,6 +2,7 @@
 from fastapi import APIRouter
 
 from . import file_locks as _locks
+from . import git_guard as _guard
 from . import service as _service
 from .service import (
     BulkTaskPatch,
@@ -43,6 +44,8 @@ router.get("/tasks/{task_id}/commits")(_service.list_task_commits)
 router.post("/tasks/{task_id}/logs", status_code=201)(_service.create_log)
 router.post("/tasks/{task_id}/tests", status_code=201)(_service.create_test_run)
 router.get("/logs")(_service.recent_activity)
+router.get("/git-guard")(_guard.get_git_guard)  # S2S-108: protección de commits (global)
+router.put("/git-guard")(_guard.set_git_guard)
 router.get("/stats")(_service.stats)
 
 # Referencias a handlers del servicio

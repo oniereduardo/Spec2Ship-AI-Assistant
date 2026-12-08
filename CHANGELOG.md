@@ -8,7 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Añadido
 - **Asignación automática y trabajo en paralelo entre agentes (`S2S-108`):**
   - Las tareas llevan **rol requerido** (`required_role`, del catálogo de Agentes) y se asignan solas al crearlas o planificarlas: agente **activo** con ese rol y menos carga; si los del rol están inactivos, el activo disponible; si no hay activos, el inactivo con el rol. Nunca a un agente deshabilitado. Ajuste «Asignar tareas automáticamente» y aviso en el buzón del agente.
-  - **Reservas de archivos:** una tarea en implementación reserva los archivos de su plan, sus commits y sus relevos. `orch files check|claim|locks`, aviso en `orch claim` y hook `pre-commit` opcional por proyecto que impide a un agente commitear archivos reservados por otro.
+  - **Reservas de archivos:** una tarea en implementación reserva los archivos de su plan, sus commits y sus relevos. `orch files check|claim|locks`, aviso en `orch claim` y hook `pre-commit` opcional (un solo interruptor en Ajustes para todos los proyectos, también los que se registren después) que impide a un agente commitear archivos reservados por otro.
   - **Agentes deshabilitados:** sus tareas sin terminar pasan al agente disponible con relevo registrado (también al arrancar).
   - `orch next` desempata por dependencias (primero la que desbloquea a la otra) y por tarea en curso, y explica el motivo.
   - Nueva regla `core-rules/06-multi-agent-coordination-standard.md`; la regla 05 y la skill `task-classification` incluyen el rol requerido.

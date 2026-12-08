@@ -34,7 +34,7 @@ El panel (Agentes) y `GET /api/agents` (`state`) muestran el estado de cada agen
   - o espera a que esa tarea salga de implementación (la reserva se libera sola).
 - Si al empezar (`orch claim`) recibes el aviso «Archivo en uso por otro agente», ajusta el orden de tus pasos para no tocar esos archivos hasta resolverlo.
 - Si descubres que necesitas un archivo que no estaba en tu plan, resérvalo con `orch files claim` **antes** de editarlo.
-- **Hook opcional:** si el usuario activa «Proteger archivos reservados en los commits» en el proyecto, el commit de un archivo reservado por otro agente se bloquea (`orch files check --staged`). Ejecuta tus commits con `ORCH_AGENT="<tu agente>"` para que el hook sepa quién eres. Nunca lo saltes con `--no-verify`.
+- **Hook opcional:** si el usuario activa «Proteger archivos reservados en los commits» (Ajustes, para todos los proyectos), el commit de un archivo reservado por otro agente se bloquea (`orch files check --staged`). Ejecuta tus commits con `ORCH_AGENT="<tu agente>"` para que el hook sepa quién eres. Nunca lo saltes con `--no-verify`.
 - Nunca reviertas, reformatees ni «arregles» cambios sin commitear que no sean tuyos: si `git status` muestra archivos modificados que no tocaste, déjalos fuera de tus commits y avisa al usuario.
 
 ## 4. Agente deshabilitado: el trabajo no se queda parado

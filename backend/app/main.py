@@ -108,6 +108,11 @@ async def lifespan(_: FastAPI):
     _refresh_agent_instructions()
     _refresh_agent_mcp_tokens()
     _reassign_from_disabled_agents()
+    try:
+        from .modules.tasks.git_guard import refresh_on_startup
+        refresh_on_startup()  # S2S-108: hooks pre-commit al día
+    except Exception:  # noqa: BLE001 — nunca impide arrancar
+        logging.getLogger(__name__).exception("No se pudieron actualizar los hooks pre-commit")
     from .modules.memory_graph import watcher as git_watcher
     git_watcher.start()
     try:

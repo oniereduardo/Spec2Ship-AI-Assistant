@@ -12,8 +12,6 @@ from .service import (
     slugify,
 )
 
-from app.modules.tasks import git_guard as _git_guard  # S2S-108
-
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 router.get("")(_service.list_projects)
@@ -33,8 +31,6 @@ router.delete("/{project_id}/report-icon")(_service.reset_project_report_icon)
 router.get("/{project_id}/members")(_members.list_project_members)
 router.put("/{project_id}/members")(_members.upsert_project_member)
 router.get("/{project_id}/profile")(_members.get_active_project_profile)
-router.get("/{project_id}/git-guard")(_git_guard.get_git_guard)
-router.put("/{project_id}/git-guard")(_git_guard.set_git_guard)
 router.get("/{project_id}")(_service.get_project)
 router.patch("/{project_id}")(_service.update_project)
 router.delete("/{project_id}")(_service.delete_project)

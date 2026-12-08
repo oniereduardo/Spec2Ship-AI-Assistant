@@ -277,58 +277,66 @@ export default function Settings({
 
 // ── 1. General ──────────────────────────────────────────────────────────────
 
-// S2S-108: hook pre-commit opcional por proyecto que impide commitear archivos reservados por otro agente
-function GitGuardRows({ projects = [] }) {
+// S2S-108: hook pre-commit opcional para todos los proyectos: un agente no puede commitear archivos reservados por otro
+function GitGuardRow() {
   const { L } = useT();
   const toast = useToast();
-  const [state, setState] = useState({});
+  const [g, setG] = useState(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
-    projects.forEach((p) =>
-      api
-        .get(`/api/projects/${encodeURIComponent(p.id)}/git-guard`)
-        .then((r) => alive && setState((o) => ({ ...o, [p.id]: r })))
-        .catch(() => {}),
-    );
+    api.get("/api/git-guard").then((r) => alive && setG(r)).catch(() => {});
     return () => {
       alive = false;
     };
-  }, [projects.map((p) => p.id).join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const repos = projects.filter((p) => state[p.id]);
-  if (!repos.length) return null;
-  const toggle = async (p) => {
-    const on = !state[p.id].enabled;
+  }, []);
+  const toggle = async () => {
+    if (!g || busy) return;
+    setBusy(true);
     try {
-      const r = await api.put(`/api/projects/${encodeURIComponent(p.id)}/git-guard`, { enabled: on });
-      setState((o) => ({ ...o, [p.id]: r }));
-      toast(on ? L("Protección activada", "Protection enabled") : L("Protección desactivada", "Protection disabled"), p.name);
+      const r = await api.put("/api/git-guard", { enabled: !g.enabled });
+      setG(r);
+      const n = r.projects.filter((p) => p.enabled).length;
+      toast(
+        r.enabled ? L("Protección activada", "Protection enabled") : L("Protección desactivada", "Protection disabled"),
+        r.enabled ? L(`${n} proyecto${n === 1 ? "" : "s"}`, `${n} project${n === 1 ? "" : "s"}`) : undefined,
+      );
     } catch (e) {
       toast(L("No se pudo cambiar", "Could not change"), e.message, true);
+    } finally {
+      setBusy(false);
     }
   };
-  return repos.map((p) => (
+  const foreign = g?.foreign_hooks ?? [];
+  return (
     <CardRow
-      key={p.id}
-      title={L(`Proteger archivos reservados en los commits · ${p.name}`, `Protect reserved files on commit · ${p.name}`)}
+      title={L("Proteger archivos reservados en los commits", "Protect reserved files on commit")}
       sub={
-        state[p.id].foreign_hook
-          ? L(
-              "Este repositorio ya tiene un hook pre-commit propio: no se sobrescribe. Al activarlo verás la línea que debes añadirle.",
-              "This repository already has its own pre-commit hook: it is not overwritten. Enabling shows the line to add.",
-            )
-          : L(
-              "Hook pre-commit: un agente no puede commitear archivos reservados por la tarea en implementación de otro agente. Tus commits solo reciben un aviso.",
-              "Pre-commit hook: an agent cannot commit files reserved by another agent's task in progress. Your own commits only get a warning.",
-            )
+        <>
+          {L(
+            "Hook pre-commit en todos los proyectos (también en los que registres después): un agente no puede commitear archivos reservados por la tarea en implementación de otro agente. Tus commits solo reciben un aviso.",
+            "Pre-commit hook in every project (including ones you register later): an agent cannot commit files reserved by another agent's task in progress. Your own commits only get a warning.",
+          )}
+          {g?.enabled && foreign.length > 0 && (
+            <span style={{ display: "block", marginTop: 6, color: "#F0B429" }}>
+              {L(
+                `Sin proteger por tener un hook pre-commit propio (no se sobrescribe): ${foreign.join(", ")}. Añádele esta línea:`,
+                `Not protected because it has its own pre-commit hook (not overwritten): ${foreign.join(", ")}. Add this line to it:`,
+              )}{" "}
+              <code className="mono" style={{ fontSize: 11 }}>{g.manual_line}</code>
+            </span>
+          )}
+        </>
       }
     >
       <Switch
-        on={!!state[p.id].enabled}
-        label={L("Proteger archivos reservados", "Protect reserved files")}
-        onToggle={() => toggle(p)}
+        on={!!g?.enabled}
+        locked={!g || busy}
+        label={L("Proteger archivos reservados en los commits", "Protect reserved files on commit")}
+        onToggle={toggle}
       />
     </CardRow>
-  ));
+  );
 }
 
 function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
@@ -1010,7 +1018,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
             }
           />
         </CardRow>
-        <GitGuardRows projects={allProjects} />
+        <GitGuardRow />
         <CardRow
           title={L("Requerir aprobación del plan", "Require plan approval")}
           last
@@ -1026,8 +1034,8 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
                     "All tasks wait for your approval (orch claim is blocked until approved).",
                   )
                 : L(
-                    "Solo las tareas de complejidad alta y crítica esperan tu aprobación. Toda tarea necesita un plan antes de empezar.",
-                    "Only high and critical complexity tasks wait for approval. Every task needs a plan before it starts.",
+                    "Solo las tareas de complejidad alta y crítica esperan tu aprobación.",
+                    "Only high and critical complexity tasks wait for approval.",
                   )
           }
         >

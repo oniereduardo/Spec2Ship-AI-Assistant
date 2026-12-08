@@ -25,6 +25,7 @@ DEFAULTS: dict[str, Any] = {
     "plan_review": "high",          # never | high (complejidad alta y crítica, S2S-107) | always
     "disabled_agents": [],          # agentes deshabilitados: sin relevos ni tareas; las suyas se reasignan (S2S-108)
     "auto_assign": True,            # S2S-108: asignar las tareas sin agente por rol y estado del agente
+    "git_guard": False,             # S2S-108: hook pre-commit en todos los proyectos (archivos reservados)
     "gitlab_url": "",
     "github_url": "https://api.github.com",
     "gitlab_token": "",             # secreto: nunca sale por la API ni por los eventos
