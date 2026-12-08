@@ -107,6 +107,7 @@ export default function Agents({ project = "all", byId, go, arg, setCrumb }) {
 
   const toggleChat = (name) =>
     setChatAgent((cur) => (cur === name ? null : name));
+  const openChat = (name) => setChatAgent(name);
 
   return (
     <section
@@ -289,7 +290,7 @@ export default function Agents({ project = "all", byId, go, arg, setCrumb }) {
                   go={go}
                   chatOpen={chatAgent === a.name}
                   roleCatalog={roleCatalog}
-                  onToggleChat={() => toggleChat(a.name)}
+                  onOpenChat={() => openChat(a.name)}
                   onOpenHook={() =>
                     setHookModal({ name: a.name, action: "install" })
                   }
@@ -648,6 +649,9 @@ function AgentChatPane({
           api.patch(`/api/messages/${messageId}`, { body, recipient })
         }
         onDelete={(messageId) => api.del(`/api/messages/${messageId}`)}
+        onRead={(ids) =>
+          api.post("/api/inbox/read", { reader: "Usuario", ids })
+        }
         defaultRecipient={a.name}
         projectId={project !== "all" ? project : null}
         onOpenArtifact={(ref) => go("artifacts", ref)}
@@ -723,7 +727,7 @@ function AgentCard({
   a,
   go,
   chatOpen,
-  onToggleChat,
+  onOpenChat,
   roleCatalog,
   onOpenHook,
   onOpenInstructions,
@@ -1052,7 +1056,7 @@ function AgentCard({
           [L("asign.", "tasks"), a.assigned.length, "#4C8DFF"],
           [L("subt.", "sub."), a.open_subtasks, "#8B93A1"],
           [L("relevos", "handoffs"), a.pending_handoffs.length, "#D29922"],
-          [L("sin leer", "unread"), a.unread, "#F05252"],
+          [L("sin leer", "unread"), a.unread_for_user ?? 0, "#F05252"],
         ].map(([l, v, c]) => (
           <div
             key={l}
@@ -1125,32 +1129,36 @@ function AgentCard({
           gap: 8,
         }}
       >
+        {/* S2S-112: el botón no cambia con el chat abierto (el panel lateral tapa la tarjeta y no se podría pulsar) */}
         <button
           type="button"
-          className={chatOpen ? "btnp" : "hv"}
-          onClick={onToggleChat}
-          aria-expanded={chatOpen}
+          className="hv"
+          onClick={onOpenChat}
           style={{
             display: "inline-flex",
             alignItems: "center",
             gap: 6,
             padding: "6px 11px",
             borderRadius: 7,
-            border: chatOpen ? "none" : "1px solid var(--line)",
-            background: chatOpen ? "var(--acc)" : "var(--bg)",
-            color: chatOpen ? "var(--accfg)" : "var(--fg)",
+            border: "1px solid var(--line)",
+            background: "var(--bg)",
+            color: "var(--fg)",
             fontWeight: 500,
             fontSize: 12,
           }}
+          title={
+            a.unread_for_user > 0
+              ? L(
+                  `${a.unread_for_user} mensaje(s) de ${a.name} sin leer`,
+                  `${a.unread_for_user} unread message(s) from ${a.name}`,
+                )
+              : undefined
+          }
         >
           <span>
-            {chatOpen
-              ? L("Ocultar chat", "Hide chat")
-              : a.delivery === "none"
-                ? L("Notas", "Notes")
-                : L("Chat", "Chat")}
+            {a.delivery === "none" ? L("Notas", "Notes") : L("Chat", "Chat")}
           </span>
-          {a.unread > 0 && !chatOpen && (
+          {a.unread_for_user > 0 && (
             <span
               className="mono"
               style={{
@@ -1162,7 +1170,7 @@ function AgentCard({
                 fontWeight: 600,
               }}
             >
-              {a.unread}
+              {a.unread_for_user}
             </span>
           )}
         </button>

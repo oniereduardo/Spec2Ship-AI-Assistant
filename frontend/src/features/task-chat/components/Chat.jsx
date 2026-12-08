@@ -9,6 +9,8 @@ import { useConfirm } from "@/shared/components/Confirm";
 
 const ARTIFACT_LINE_RE = /^\[(?:Artefacto adjunto|Attached artifact):\s*(.+?)\s*\|\s*([^\s|]+)\s*(?:\|\s*(.+?))?\]$/;
 
+const READ_DELAY_MS = 2500; // S2S-112: tiempo a la vista antes de marcar un mensaje como leído
+
 function parseMessageBody(body = "") {
   const lines = String(body || "").split("\n");
   const textLines = [];
@@ -96,7 +98,7 @@ function DeliveryHint({ to, pending }) {
     </div>
   );
   const waiting = pending
-    ? L(` Tienes ${pending} sin leer.`, ` ${pending} unread.`)
+    ? L(` Tiene ${pending} mensaje(s) tuyo(s) sin leer.`, ` It has ${pending} unread message(s) from you.`)
     : "";
   if (to === "*")
     return (
@@ -342,6 +344,7 @@ export default function Chat({
   projectId = null,
   draftId = null,
   onOpenArtifact = null,
+  onRead = null,
 }) {
   const { lang, en, L } = useT();
   const toast = useToast();
@@ -504,6 +507,40 @@ export default function Chat({
     for (const c of el.children) ro.observe(c);
     return () => ro.disconnect();
   }, [messages?.length, fill, defaultRecipient]);
+
+  // S2S-112: un mensaje que te escribió el agente y no has leído se marca como leído cuando lleva READ_DELAY_MS a la
+  // vista en el área de mensajes (al abrir el chat o al llegar a él con el scroll), así da tiempo a ver el indicador.
+  // Si sale de la vista antes, se cancela y sigue sin leer.
+  const onReadRef = useRef(onRead);
+  onReadRef.current = onRead;
+  const readTimers = useRef(new Map());
+  const readSent = useRef(new Set());
+  useEffect(() => {
+    if (!onRead || typeof IntersectionObserver === "undefined") return undefined;
+    const timers = readTimers.current;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const id = Number(e.target.dataset.unreadId);
+          if (e.isIntersecting && e.intersectionRatio >= 0.5) {
+            if (timers.has(id) || readSent.current.has(id)) continue;
+            timers.set(id, setTimeout(() => {
+              timers.delete(id);
+              readSent.current.add(id);
+              Promise.resolve(onReadRef.current?.([id])).catch(() => readSent.current.delete(id));
+            }, READ_DELAY_MS));
+          } else if (timers.has(id)) {
+            clearTimeout(timers.get(id));
+            timers.delete(id);
+          }
+        }
+      },
+      { root: fill ? listRef.current : null, threshold: [0, 0.5] },
+    );
+    listRef.current?.querySelectorAll("[data-unread-id]").forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [messages, fill, !!onRead]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => readTimers.current.forEach(clearTimeout), []);
 
   const beginReply = (m) => {
     if (messageBusy || busy || editingId !== null) return;
@@ -686,10 +723,12 @@ export default function Chat({
           ? quotePreview(replyParent?.body ?? m.reply_body ?? "")
           : "";
         const replySender = replyParent?.sender ?? m.reply_sender ?? "";
+        const unreadForMe = !mine && !m.read_at && m.recipient === "Usuario";
         return (
           <div
             key={m.id}
             id={`chat-msg-${m.id}`}
+            data-unread-id={unreadForMe ? m.id : undefined}
             style={{
               display: "flex",
               gap: 8,
@@ -786,12 +825,14 @@ export default function Chat({
                   >
                     {m.read_at
                       ? L(`✓ leído por ${m.read_by}`, `✓ read by ${m.read_by}`)
-                      : L("· sin leer", "· unread")}
+                      : m.recipient && m.recipient !== "*"
+                        ? L(`· sin leer por ${m.recipient}`, `· not read by ${m.recipient} yet`)
+                        : L("· sin leer", "· unread")}
                   </span>
                 )}
-                {!mine && !m.read_at && m.recipient === "Usuario" && (
-                  <span style={{ color: "#4C8DFF" }}>
-                    {L("● nuevo", "● new")}
+                {unreadForMe && (
+                  <span style={{ color: "#4C8DFF", fontWeight: 600 }}>
+                    {L("● sin leer", "● unread")}
                   </span>
                 )}
                 {(onSend || (mine && onEdit) || onDelete) && (
@@ -842,8 +883,10 @@ export default function Chat({
                 style={{
                   padding: "8px 11px",
                   borderRadius: mine ? "10px 2px 10px 10px" : "2px 10px 10px 10px",
-                  background: mine ? "rgba(124,124,240,.14)" : "var(--elev)",
-                  border: "1px solid var(--line)",
+                  background: mine ? "rgba(124,124,240,.14)" : unreadForMe ? "rgba(76,141,255,.10)" : "var(--elev)",
+                  border: `1px solid ${unreadForMe ? "rgba(76,141,255,.55)" : "var(--line)"}`,
+                  boxShadow: unreadForMe ? "inset 3px 0 0 #4C8DFF" : undefined,
+                  transition: "background .4s, border-color .4s, box-shadow .4s",
                   whiteSpace: "pre-wrap",
                   lineHeight: 1.5,
                   overflowWrap: "anywhere",

@@ -1,0 +1,28 @@
+"""S2S-112: el contador «sin leer» de un agente cuenta lo que el agente te escribió y no has leído (no lo tuyo que el
+agente aún no ha leído), y se puede marcar como leído mensaje a mensaje."""
+from app.modules.tasks.repository import now, session
+
+PANEL = {"X-Orchestrator-Client": "mission-control"}
+
+
+def test_unread_for_user_counts_agent_messages_to_the_user(client):
+    r = client.post("/api/agents/config", json={"name": "Chatty-112", "roles": ["developer"], "delivery": "manual"})
+    assert r.status_code == 201, r.text
+    try:
+        with session() as conn:
+            for i in range(2):
+                conn.execute("INSERT INTO messages(sender,recipient,body,kind,created_at) VALUES(?,?,?,?,?)",
+                             ("Chatty-112", "Usuario", f"pregunta {i}", "comment", now()))
+        for i in range(3):
+            assert client.post("/api/messages", json={"recipient": "Chatty-112", "body": f"orden {i}"}, headers=PANEL).status_code == 201
+        a = next(x for x in client.get("/api/agents").json()["agents"] if x["name"] == "Chatty-112")
+        assert (a["unread_for_user"], a["unread"]) == (2, 3)
+
+        ids = [m["id"] for m in client.get("/api/messages", params={"agent": "Chatty-112"}).json()
+               if m["sender"] == "Chatty-112"]
+        r = client.post("/api/inbox/read", json={"reader": "Usuario", "ids": ids[:1]}, headers=PANEL)
+        assert r.json()["marked"] == 1
+        a = next(x for x in client.get("/api/agents").json()["agents"] if x["name"] == "Chatty-112")
+        assert (a["unread_for_user"], a["unread"]) == (1, 3)
+    finally:
+        client.delete("/api/agents/config/Chatty-112")

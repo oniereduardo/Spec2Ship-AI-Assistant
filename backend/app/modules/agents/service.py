@@ -130,6 +130,9 @@ def list_agents():
                    ORDER BY l.created_at DESC LIMIT 10""", (name,)))
             unread = conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE read_at IS NULL AND (recipient=? OR recipient='*')", (name,)).fetchone()[0]
+            # S2S-112: lo que el agente te ha escrito y no has leído (el contador del botón «Chat»)
+            unread_for_user = conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE read_at IS NULL AND sender=? AND recipient=?", (name, USER)).fetchone()[0]
             recent = rows(conn.execute(
                 "SELECT l.message, l.kind, l.level, l.created_at, l.project_id, t.code, t.id task_id FROM task_logs l "
                 "LEFT JOIN tasks t ON t.id=l.task_id WHERE l.agent=? ORDER BY l.created_at DESC, l.id DESC LIMIT 6", (name,)))
@@ -139,7 +142,7 @@ def list_agents():
                 "state": "disabled" if name in disabled else ("active" if age is not None and age < ACTIVE_WINDOW_S else "inactive"),
                 "last_seen_age_s": age, "last_project": s["last_project"] if s else None, "requests": s["requests"] if s else 0,
                 "holder": holder == name, "current": current, "assigned": assigned, "open_subtasks": open_subs,
-                "pending_handoffs": pending, "unread": unread, "recent": recent, "auto_delivery": _auto_delivery(name), "instructions": _instructions(name),
+                "pending_handoffs": pending, "unread": unread, "unread_for_user": unread_for_user, "recent": recent, "auto_delivery": _auto_delivery(name), "instructions": _instructions(name),
                 "configured": name in conf, "role": conf.get(name, {}).get("role", ""),
                 "roles": conf.get(name, {}).get("roles", []),
                 "role_legacy": conf.get(name, {}).get("role_legacy", ""),

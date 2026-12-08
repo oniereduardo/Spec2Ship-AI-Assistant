@@ -651,9 +651,6 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
   const doneSubs = t ? t.subtasks.filter((s) => s.status === 'done').length : 0
   const last = t?.tests?.[0]
   const unread = t ? t.messages.filter((m) => m.recipient === 'Usuario' && !m.read_at).length : 0
-  useEffect(() => {
-    if (tab === 'chat' && unread) api.post('/api/inbox/read', { reader: 'Usuario', task_id: id }).catch(() => {})
-  }, [tab, unread, id])
   const sendReview = async (decision) => {
     setReviewing(true)
     try {
@@ -779,7 +776,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           {t && tab === 'tests' && <TestsTab last={last} runs={t.tests} task={t} />}
           {t && tab === 'chat' && (
             <div style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column' }}>
-              <Chat key={t.id} fill draftId={t.id} messages={t.messages} onSend={sendMessage} onEdit={(messageId, body, recipient) => api.patch(`/api/messages/${messageId}`, { body, recipient })} onDelete={(messageId) => api.del(`/api/messages/${messageId}`)} defaultRecipient="*" projectId={t.project_id} onOpenArtifact={(ref) => go('artifacts', ref)} emptyText={L('Sin mensajes. Lo que escribas aquí le llega al agente elegido.', 'No messages yet. Anything you write here is sent to the selected agent.')}
+              <Chat key={t.id} fill draftId={t.id} messages={t.messages} onSend={sendMessage} onRead={(ids) => api.post('/api/inbox/read', { reader: 'Usuario', ids })} onEdit={(messageId, body, recipient) => api.patch(`/api/messages/${messageId}`, { body, recipient })} onDelete={(messageId) => api.del(`/api/messages/${messageId}`)} defaultRecipient="*" projectId={t.project_id} onOpenArtifact={(ref) => go('artifacts', ref)} emptyText={L('Sin mensajes. Lo que escribas aquí le llega al agente elegido.', 'No messages yet. Anything you write here is sent to the selected agent.')}
                 recipients={[...new Set([t.agent, ...agentsList].filter(Boolean))].map((a) => [a, a]).concat([['*', L('Cualquiera', 'Any')]])}>
               </Chat>
             </div>
