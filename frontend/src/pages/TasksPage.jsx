@@ -299,7 +299,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                           )}
                           {t.reopened_deps?.length > 0 && <ReopenedDepsBadge deps={t.reopened_deps} L={L} />}
                           <PrioBars t={t} lang={lang} />
-                          <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.code ? <>{t.code} <span style={{ opacity: 0.65 }}>· #{t.id}</span></> : `#${t.id}`}</span>
+                          <span className="mono" title={t.code ? `${t.code} · #${t.id}` : `#${t.id}`} style={{ fontSize: 10.5, color: 'var(--muted)', flex: '0 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.code ? <>{t.code} <span style={{ opacity: 0.65 }}>· #{t.id}</span></> : `#${t.id}`}</span>
                         </span>
                         <span style={{ fontSize: 13, fontWeight: 500, lineHeight: 1.4 }}>{t.title}</span>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

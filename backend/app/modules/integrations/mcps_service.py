@@ -908,7 +908,8 @@ def probe_http(server: dict, timeout: int) -> dict:
         return {"ok": False, "error": "Sin URL"}
     headers = dict(cfg.get("headers") or {})
     if not headers and _is_local_orch_mcp_url(str(url)):
-        headers = _local_orch_mcp_headers("Spec2Ship Probe")
+        from app.modules.agents.service import PROBE_AGENT
+        headers = _local_orch_mcp_headers(PROBE_AGENT)
     started = time.monotonic()
     try:
         init, sid = _http_rpc(url, headers, MCP_INIT, timeout)

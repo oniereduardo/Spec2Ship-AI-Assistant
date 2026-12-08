@@ -844,7 +844,8 @@ function AgentCard({
             <AssignStateBadge state={a.state} />
           </div>
           {(a.roles ?? []).length > 0 ? (
-            a.roles.map((rid) => {
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 3 }}>
+            {a.roles.map((rid) => {
               const r = Array.isArray(roleCatalog)
                 ? roleCatalog.find((c) => c.id === rid)
                 : null;
@@ -864,14 +865,16 @@ function AgentCard({
                     color: "#A5A5F5",
                     border: "1px solid rgba(124,124,240,.25)",
                     display: "inline-block",
-                    marginTop: 1,
+                    lineHeight: 1.5,
+                    whiteSpace: "nowrap",
                   }}
                   title={a.role_legacy || label}
                 >
                   {label}
                 </span>
               );
-            })
+            })}
+            </div>
           ) : (
             <div
               style={{ fontSize: 12, color: "var(--muted)", marginTop: 1 }}

@@ -67,7 +67,7 @@ def _age_s(iso: Optional[str]) -> Optional[int]:
 def agent_states(conn) -> list[dict[str, Any]]:
     """Agentes configurados con su estado, roles y carga (tareas raíz abiertas; `busy` si tiene alguna en curso)."""
     from app.core import settings
-    from app.modules.agents.service import configured
+    from app.modules.agents.service import INTERNAL_AGENTS, configured
     from app.modules.tasks.repository import rows
 
     disabled = set(settings.load().get("disabled_agents", []))
@@ -78,6 +78,8 @@ def agent_states(conn) -> list[dict[str, Any]]:
     out = []
     for a in configured():
         name = a["name"]
+        if name in INTERNAL_AGENTS:  # S2S-111: identidades internas, nunca reciben tareas
+            continue
         age = _age_s((seen.get(name) or {}).get("last_seen"))
         state = "disabled" if name in disabled else ("active" if age is not None and age < ACTIVE_WINDOW_S else "inactive")
         lr = load.get(name) or {}

@@ -16,6 +16,11 @@ from app.modules.agents import roles as agent_roles
 from app.modules.agents.assignment import ACTIVE_WINDOW_S
 
 USER = "Usuario"
+# Identidades internas de Spec2Ship, no agentes: el backend se presenta como «Spec2Ship Probe» al probar su propio
+# servidor MCP (Integraciones → MCP → Probar) y firma como «Spec2Ship» sus avisos. Nunca se registran como agentes,
+# no salen en Agentes ni reciben tareas (S2S-111).
+PROBE_AGENT = "Spec2Ship Probe"
+INTERNAL_AGENTS = frozenset({PROBE_AGENT, "Spec2Ship"})
 
 def _delivery_files() -> dict[str, list[str]]:
     return agent_profiles.delivery_files_map()
@@ -37,7 +42,7 @@ _last_write: dict[str, float] = {}
 def touch(agent: str, project_id: Optional[str] = None) -> None:
     """Registra la conexión de un agente (como mucho una escritura cada 10 s por agente)."""
     agent = agent.strip()[:60]
-    if not agent or agent == USER or time.monotonic() - _last_write.get(agent, 0) < 10:
+    if not agent or agent == USER or agent in INTERNAL_AGENTS or time.monotonic() - _last_write.get(agent, 0) < 10:
         return
     _last_write[agent] = time.monotonic()
     with session() as conn:
@@ -98,7 +103,7 @@ def list_agents():
     with session() as conn:
         seen = {r["name"]: r for r in rows(conn.execute("SELECT * FROM agents"))}
         conf = {a["name"]: a for a in configured()}
-        names = list(dict.fromkeys(list(conf) + sorted(seen)))
+        names = [n for n in dict.fromkeys(list(conf) + sorted(seen)) if n not in INTERNAL_AGENTS]
         last_handoff = row(conn.execute(
             "SELECT l.*, t.code task_code, t.title task_title FROM task_logs l LEFT JOIN tasks t ON t.id=l.task_id "
             "WHERE l.kind='handoff' ORDER BY l.created_at DESC, l.id DESC LIMIT 1").fetchone())
@@ -253,6 +258,8 @@ def add_agent(body: AgentConfig):
     name = body.name.strip()
     if name.lower() == USER.lower():
         raise HTTPException(400, f"«{USER}» está reservado")
+    if name in INTERNAL_AGENTS:
+        raise HTTPException(400, f"«{name}» está reservado")
     agents = configured()
     if any(a["name"].lower() == name.lower() for a in agents):
         raise HTTPException(409, f"Ya existe el agente {name}")
