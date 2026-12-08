@@ -464,6 +464,8 @@ const EV = {
   status: { icon: 'check', label: 'estado', en: 'status', fg: '#4C8DFF', bg: 'rgba(76,141,255,.12)' },
   plan: { icon: 'list', label: 'plan', en: 'plan', fg: '#8B93A1', bg: 'var(--elev)' },
   decision: { icon: 'info', label: 'decisión', en: 'decision', fg: '#D29922', bg: 'rgba(210,153,34,.12)' },
+  // S2S-099: entrega del contexto de la memoria a un agente (Memory-First)
+  context: { icon: 'network', label: 'memoria', en: 'memory', fg: '#22B8CF', bg: 'rgba(34,184,207,.12)' },
 }
 function evStyle(l, en) {
   if (l.kind === 'test') return l.level === 'success' ? { icon: 'flask', label: 'test', fg: '#2FB67C', bg: 'rgba(47,182,124,.12)' } : { icon: 'flask', label: 'test', fg: '#F05252', bg: 'rgba(240,82,82,.12)' }
