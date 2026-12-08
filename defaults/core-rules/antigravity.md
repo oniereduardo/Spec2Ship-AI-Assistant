@@ -1,4 +1,4 @@
-# Antigravity con el orquestador
+# Antigravity con Spec2Ship
 
 - Usa `ORCH_AGENT="<tu nombre en Ajustes › Agentes>"` en cada llamada a `orch` (por ejemplo `Antigravity`).
 - **Buzón automático:** con la entrega automática instalada (Ajustes › Agentes › Instalar), los hooks `SessionStart` y `PreInvocation` de `~/.gemini/config/hooks.json` ejecutan `orch inbox --hook=antigravity` e inyectan los mensajes del usuario en tu contexto. Sin ella, revisa el buzón con `orch inbox` al empezar cada tarea.

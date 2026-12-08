@@ -1,12 +1,15 @@
-"""Indicaciones del orquestador en el archivo global de instrucciones de cada agente.
+"""Indicaciones de Spec2Ship en el archivo global de instrucciones de cada agente.
 
 - claude-hook      → ~/.claude/CLAUDE.md
 - antigravity-hook → ~/.gemini/GEMINI.md
 - opencode-plugin  → ~/.config/opencode/AGENTS.md
 
 Se añade un bloque delimitado por marcas (una por agente) y el resto del archivo no se toca. Antes de modificar un
-archivo existente se guarda una copia «<archivo>.orch-bak». Si el archivo ya apunta al orquestador sin las marcas
+archivo existente se guarda una copia «<archivo>.orch-bak». Si el archivo ya apunta a Spec2Ship sin las marcas
 (indicaciones escritas a mano), se informa como «manual» y no se instala nada salvo que se pida expresamente.
+
+S2S-086: si el bloque instalado no coincide con la plantilla actual (versión anterior, otro idioma) su estado es
+«outdated»; al arrancar el backend, `refresh_outdated` lo reescribe en su sitio (solo lo que hay entre las marcas).
 """
 import os
 import platform
@@ -62,29 +65,29 @@ def block(agent: str, lang: str | None = None) -> str:
     start_cmd = f"{root}\\start.ps1" if is_win else f"{root}/start.sh --api"
     lang = lang or settings.load().get("language", "es")
     if lang == "en":
-        body = f"""## Spec2Ship AI Assistant
+        body = f"""## Spec2Ship Project Assistant
 
-You are **{agent}**. In the projects registered in the orchestrator (`{orch_projects}`):
+You are **{agent}**. In the projects registered in Spec2Ship (`{orch_projects}`):
 
 1. Read `{root}/ORCHESTRATOR.md` and follow `{root}/core-rules/00-orchestrator-protocol.md` plus the mandatory global standards (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
-2. **Memory-First**: before exploring or editing, query the Neural Memory Graph via the `spec2ship-memory-graph` MCP (`get_project_context`, `inspect_contract`, `search_memory_graph`) or `{orch} -p <id> graph context --role <role>`.
+2. **Memory-First, per task**: when you take a task and before exploring the code, ask Spec2Ship's memory for its context: `spec2ship-memory-graph` MCP → `get_task_context` (`task` = its code, `role`) or `{orch} context <CODE> --role <role>`. It brings the modules and contracts the task touches, what happened before in them (decisions, reopenings, QA failures, commits) and the mandatory rules as references (you already have them). Keep its `version` and send it as `since_version` (`--since`) when asking again: if nothing changed you only get "unchanged". Expand only what you need with `read_memory_node` (also `task:<code>`), `inspect_contract` or `search_memory_graph`. Without a task: `get_project_context` with `known_rules="*"`. If memory does not cover something, explore the code and note it in the task log.
 3. Your role rules: `{rules}` (plus `{root}/projects/<id>/rules/` if it exists). Skills: `{root}/skills/`. Code map: `{root}/projects/<id>/context/PROJECT_MAP.md`.
 4. Report every task, plan, status change, test result and handoff with `{orch} …`.
-   If the orchestrator does not answer: `{start_cmd}`.
+   If Spec2Ship does not answer: `{start_cmd}`.
 5. Documents the user asks for (reports, plans, specs…): save them as `.md` with
    `{orch} artifact save -t "Title" -f file.md --type <type>`.
 
 Outside those projects, this block does not apply."""
     else:
-        body = f"""## Spec2Ship AI Assistant
+        body = f"""## Spec2Ship Project Assistant
 
-Eres **{agent}**. En los proyectos registrados en el orquestador (`{orch_projects}`):
+Eres **{agent}**. En los proyectos registrados en Spec2Ship (`{orch_projects}`):
 
 1. Lee `{root}/ORCHESTRATOR.md` y sigue `{root}/core-rules/00-orchestrator-protocol.md` junto con los estándares globales obligatorios (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
-2. **Memory-First**: antes de explorar o implementar, consulta el Grafo Neuronal de Memoria con el MCP `spec2ship-memory-graph` (`get_project_context`, `inspect_contract`, `search_memory_graph`) o con `{orch} -p <id> graph context --role <rol>`.
+2. **Memory-First, por tarea**: al tomar una tarea y antes de explorar el código, pide su contexto a la memoria de Spec2Ship: MCP `spec2ship-memory-graph` → `get_task_context` (`task` = su código, `role`) o `{orch} context <CÓDIGO> --role <rol>`. Trae los módulos y contratos que toca la tarea, lo que pasó antes en ellos (decisiones, reaperturas, fallos de QA, commits) y las reglas obligatorias como referencia (ya las tienes). Guarda su `version` y envíala como `since_version` (`--since`) al volver a pedirlo: si nada cambió recibes solo «sin cambios». Amplía solo lo que necesites con `read_memory_node` (también `task:<código>`), `inspect_contract` o `search_memory_graph`. Sin tarea: `get_project_context` con `known_rules="*"`. Si la memoria no cubre algo, explóralo en el código y anótalo en el log de la tarea.
 3. Tus reglas de rol: `{rules}` (más `{root}/projects/<id>/rules/` si existe). Skills: `{root}/skills/`. Mapa del código: `{root}/projects/<id>/context/PROJECT_MAP.md`.
 4. Reporta cada tarea, plan, cambio de estado, resultado de test y relevo con `{orch} …`.
-   Si el orquestador no responde: `{start_cmd}`.
+   Si Spec2Ship no responde: `{start_cmd}`.
 5. Documentos que pida el usuario (informes, planes, specs…): guárdalos como `.md` con
    `{orch} artifact save -t "Título" -f archivo.md --type <tipo>`.
 
@@ -93,15 +96,20 @@ Fuera de esos proyectos, este bloque no aplica."""
 
 
 def _manual(text: str, agent: str) -> bool:
-    """El archivo ya apunta al orquestador sin nuestras marcas (indicaciones escritas a mano)."""
+    """El archivo ya apunta a Spec2Ship sin nuestras marcas (indicaciones escritas a mano)."""
     rest = _block_re(agent).sub("\n", text)
     rest = re.sub(r"<!-- ai-orchestrator:start.*?<!-- ai-orchestrator:end[^>]*-->", "", rest, flags=re.S)
     needles = ("ORCHESTRATOR.md", "core-rules/00-orchestrator-protocol", str(ORCH_ROOT), _short(ORCH_ROOT) + "/")
     return any(n in rest for n in needles)
 
 
+def _installed_block(text: str, agent: str) -> str | None:
+    m = re.search(re.escape(_start(agent)) + r".*?" + re.escape(_end(agent)), text, re.S)
+    return m.group(0) if m else None
+
+
 def status(delivery: str, agent: str) -> str:
-    """installed | manual | missing | unsupported"""
+    """installed | outdated | manual | missing | unsupported"""
     p = target(delivery)
     if not p:
         return "unsupported"
@@ -109,12 +117,18 @@ def status(delivery: str, agent: str) -> str:
         text = p.read_text(encoding="utf-8")
     except OSError:
         return "missing"
-    if _start(agent) in text:
-        return "installed"
+    current = _installed_block(text, agent)
+    if current is not None:
+        return "installed" if current.strip() == block(agent).strip() else "outdated"
     return "manual" if _manual(text, agent) else "missing"
 
 
 def _render(old: str | None, agent: str, install: bool) -> str | None:
+    m = _block_re(agent).search(old or "") if install else None
+    if m:
+        # Actualizar: el bloque nuevo ocupa el sitio del anterior y el resto del archivo queda igual
+        before, after = old[:m.start()].rstrip("\n"), old[m.end():].lstrip("\n")
+        return (before + "\n\n" if before else "") + block(agent) + ("\n" + after if after else "")
     text = _block_re(agent).sub("\n\n", old or "").strip("\n")
     if install:
         text = (text + "\n\n" if text else "") + block(agent)
@@ -139,7 +153,7 @@ def plan(delivery: str, agent: str, install: bool = True) -> dict:
 def apply(delivery: str, agent: str, install: bool = True, force: bool = False) -> dict:
     out = plan(delivery, agent, install)
     if install and out["status"] == "manual" and not force:
-        raise PermissionError("Este archivo ya tiene indicaciones del orquestador escritas a mano; no se añade otra copia")
+        raise PermissionError("Este archivo ya tiene indicaciones de Spec2Ship escritas a mano; no se añade otra copia")
     p = Path(out["file"])
     if out["changes"]:
         if p.exists():
@@ -153,3 +167,20 @@ def apply(delivery: str, agent: str, install: bool = True, force: bool = False) 
     out.pop("old_content", None)
     out["status"] = status(delivery, agent)
     return out
+
+
+def refresh_outdated(agents: list[dict]) -> list[dict]:
+    """Reescribe los bloques desactualizados de los agentes configurados (S2S-086). No toca archivos sin bloque ni
+    indicaciones escritas a mano. Devuelve [{agent, file}] de lo actualizado."""
+    done = []
+    for a in agents:
+        name, delivery = a.get("name") or "", a.get("delivery") or ""
+        if not name or not target(delivery):
+            continue
+        try:
+            if status(delivery, name) == "outdated":
+                out = apply(delivery, name, install=True)
+                done.append({"agent": name, "file": out["file"]})
+        except (OSError, ValueError, PermissionError):
+            continue
+    return done

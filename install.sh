@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Instalador interactivo multiplataforma de Spec2Ship AI Assistant para macOS y Linux.
+# Instalador interactivo multiplataforma de Spec2Ship Project Assistant para macOS y Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.sh | bash
 #
 # Opciones (variables de entorno o argumentos):
 #   ORCH_ROOT=~/.ai-orchestrator   carpeta de datos (el código va en $ORCH_ROOT/app)
@@ -17,7 +17,7 @@
 set -euo pipefail
 
 ORCH_ROOT="${ORCH_ROOT:-$HOME/.ai-orchestrator}"
-ORCH_REPO="${ORCH_REPO:-https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git}"
+ORCH_REPO="${ORCH_REPO:-https://github.com/oniereduardo/Spec2Ship-Project-Assistant.git}"
 STATE_DIR="${ORCH_STATE_DIR:-$HOME/.local/state/orquestador}"
 STATE_FILE="$STATE_DIR/install_state.json"
 
@@ -42,7 +42,7 @@ while [[ $# -gt 0 ]]; do
     --no-pause) NO_PAUSE=1; shift ;;
     -h|--help)
       cat <<'HELP'
-Instalador interactivo de Spec2Ship AI Assistant para macOS y Linux.
+Instalador interactivo de Spec2Ship Project Assistant para macOS y Linux.
 Opciones:
   ORCH_ROOT=~/.ai-orchestrator   carpeta de datos (el código va en $ORCH_ROOT/app)
   ORCH_REPO=<url git>            repositorio a clonar
@@ -80,6 +80,78 @@ warn()    { printf '  %s⚠ %s%s\n' "$C_YELLOW" "$*" "$C_NC"; }
 err()     { printf '  %s✗ %s%s\n' "$C_RED" "$*" "$C_NC" >&2; }
 fail()    { printf '✗ %s\n' "$*" >&2; exit 1; }
 section() { printf '\n%s═══ %s ═══%s\n' "$C_CYAN" "$*" "$C_NC"; }
+
+# Cabecera de marca (isotipo + «S2S Project Assistant»)
+# >>> s2s-banner (generado por scripts/brand/terminal_banner.py --write; no editar a mano)
+S2S_BANNER_ROWS=(
+  '0--0--2a-3a-3a-1ab3b-3b-3b-3b-3b-1bc3c-3c-3c-3c-3c-1cd3d-3d-3d-2d-'
+  '2a-3a-3a-1ab3b-3b-3b-3b-3b-1bc1cW3W-3W-1cW3c-1cd3d-3d-3d-3d-1de3e-3e-2e-'
+  '3a-1ab3b-3b-3b-3b-3b-1bc3c-3c-3c-1WL1WL1cd3d-3d-3d-3d-1de3e-3e-3e-3e-3e-0--0--0--0--2--3--3--3--3--3--3--2--0--0--2a-3a-3a-1ab3b-3b-1bc2c-0--0--2--3--3--3--3--3--3--2--'
+  '3b-3b-3b-3b-3b-1bc3c-1cW1cW1cW1cW1LW1LW1dW1dW1dW1dW3e-3e-3e-3e-3e-1ef3f-0--0--0--0--3--3--0--0--0--0--1--1--0--0--1a-1a-0--0--0--0--3c-1cd0--0--3--3--0--0--0--0--1--1--'
+  '3b-3b-1bW1bW3c-3c-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3e-3e-1eW1fW3f-3f-0--0--0--0--3--3--0--0--0--0--0--0--0--0--0--0--0--0--0--0--3d-3d-0--0--3--3--'
+  '3b-1bc1Wc1Wc1cL3c-3W-3W-3W-1Wd1Wd3W-3W-1We1We3W-3W-3W-1ef1fL1Wf1Wf3f-3f-0--0--0--0--1--3--3--3--3--3--3--2--0--0--2c-3c-3c-1cd3d-3d-1de1e-0--0--1--3--3--3--3--3--3--2--'
+  '3c-3c-3c-3c-3W-3W-3W-3W-3W-3d-1de3W-3W-3e-3e-3W-3W-3W-3W-3W-3f-3f-1fg3g-0--0--0--0--0--0--0--0--0--0--3--3--0--0--3c-1cd0--0--0--0--0--0--0--0--0--0--0--0--0--0--3--3--'
+  '3c-3c-3c-1cd1WL1Wd3W-3W-3W-1eW1eW3W-3W-1eW1eW3W-3W-3W-1Wf1WL1fg3g-3g-3g-0--0--0--0--2--2--0--0--0--0--3--3--0--0--3d-3d-0--0--0--0--0--0--0--0--2--2--0--0--0--0--3--3--'
+  '3c-1cd3W-3W-3d-3d-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-1fg3g-3W-3W-3g-3g-0--0--0--0--1--3--3--3--3--3--3--1--0--0--1de3e-3e-3e-1ef3f-3f-1fg0--0--1--3--3--3--3--3--3--1--'
+  '3d-3d-3d-3d-1de3e-3e-1We1We1We1Wf1Wf1Wf1Wf1Wf1Wf1Wg3g-3g-3g-3g-3g-1gh3h-'
+  '1d-3d-1de3e-3e-3e-3e-3e-1ef3f-3f-3f-3f-3f-1fg3g-3g-3g-3g-3g-1gh3h-3h-1h-0--0--0--0--Pa-0a-Ra-0a-Oa-0b-Jb-0b-Eb-0c-Cc-0c-Tc-0d-0d-0d-Ad-0e-Se-0e-Se-0f-If-0f-Sf-0g-Tg-0g-Ag-0h-Nh-0h-Th-'
+  '0--0--1e-3e-3e-3e-1ef3f-3f-3f-3f-3f-1fg3g-3g-3g-3g-3g-1gh3h-3h-1h-'
+)
+S2S_BANNER_WIDTH=61
+s2s_banner_color() {
+  case "$1" in
+    a) S2S_TC='147;147;248'; S2S_C256=105 ;;
+    b) S2S_TC='138;138;243'; S2S_C256=105 ;;
+    c) S2S_TC='130;130;237'; S2S_C256=105 ;;
+    d) S2S_TC='121;121;232'; S2S_C256=104 ;;
+    e) S2S_TC='112;112;227'; S2S_C256=62 ;;
+    f) S2S_TC='103;103;222'; S2S_C256=62 ;;
+    g) S2S_TC='95;95;216'; S2S_C256=62 ;;
+    h) S2S_TC='86;86;211'; S2S_C256=62 ;;
+    W) S2S_TC='255;255;255'; S2S_C256=231 ;;
+    L) S2S_TC='228;228;250'; S2S_C256=255 ;;
+  esac
+}
+# Pinta la cabecera centrada. Solo en una terminal con color (no en logs, tuberías ni con NO_COLOR).
+# ORCH_BANNER=truecolor|256|off fuerza el modo; COLUMNS fija el ancho (tests).
+s2s_banner_sgr() {
+  local f b
+  if [ "$1" = "-" ]; then f=39; else
+    s2s_banner_color "$1"
+    if [ "$3" = truecolor ]; then f="38;2;$S2S_TC"; else f="38;5;$S2S_C256"; fi
+  fi
+  if [ "$2" = "-" ]; then b=49; else
+    s2s_banner_color "$2"
+    if [ "$3" = truecolor ]; then b="48;2;$S2S_TC"; else b="48;5;$S2S_C256"; fi
+  fi
+  S2S_SGR=$'\033'"[${f};${b}m"
+}
+s2s_banner() {
+  local mode="${ORCH_BANNER:-}" cols pad row out cur g fg bg i n
+  if [ -z "$mode" ]; then
+    if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ] || [ "${TERM:-dumb}" = dumb ]; then return 0; fi
+    case "${COLORTERM:-}" in truecolor|24bit) mode=truecolor ;; *) mode=256 ;; esac
+  fi
+  if [ "$mode" = off ]; then return 0; fi
+  cols="${COLUMNS:-}"
+  if [ -z "$cols" ]; then cols=$(tput cols 2>/dev/null || echo 80); fi
+  pad=$(( (cols - S2S_BANNER_WIDTH) / 2 ))
+  if [ "$pad" -lt 0 ]; then pad=0; fi
+  printf '\n'
+  for row in "${S2S_BANNER_ROWS[@]}"; do
+    out=""; cur=""; n=${#row}; i=0
+    while [ "$i" -lt "$n" ]; do
+      g=${row:$i:1}; fg=${row:$((i + 1)):1}; bg=${row:$((i + 2)):1}
+      if [ "$fg$bg" != "$cur" ]; then s2s_banner_sgr "$fg" "$bg" "$mode"; out="${out}${S2S_SGR}"; cur="$fg$bg"; fi
+      # Llaves obligatorias: bash 3.2 lee los bytes de ▀ como parte del nombre si se escribe $out▀
+      case "$g" in 0) out="${out} " ;; 1) out="${out}▀" ;; 2) out="${out}▄" ;; 3) out="${out}█" ;; *) out="${out}${g}" ;; esac
+      i=$((i + 3))
+    done
+    printf '%*s\033[1m%s\033[0m\n' "$pad" '' "$out"
+  done
+  printf '\n'
+}
+# <<< s2s-banner
 
 # Detección de sistema operativo compatible incluso con PATH vacío
 detect_os() {
@@ -403,7 +475,7 @@ show_tool_education() {
   case "$tool" in
     git)
       printf '  %s┌─ Git 2.x (%s)%s\n' "$C_YELLOW" "$reason" "$C_NC"
-      printf '  │  ¿Para qué sirve?: Clona y actualiza Spec2Ship AI Assistant, y permite analizar ramas, commits y diffs.\n'
+      printf '  │  ¿Para qué sirve?: Clona y actualiza Spec2Ship Project Assistant, y permite analizar ramas, commits y diffs.\n'
       printf '  │  Rendimiento:      Detecta cambios incrementales en tus repositorios sin re-escanear todo el código.\n'
       printf '  %s└─ Descarga manual:  https://git-scm.com%s\n' "$C_DIM" "$C_NC"
       ;;
@@ -472,7 +544,7 @@ create_cli_launchers() {
   # Comando global principal 'org' (CA-03) -> apunta al CLI de Spec2Ship
   cat > "$ORCH_ROOT/bin/org" <<EOF
 #!/usr/bin/env bash
-# Lanzador global 'org': el código vive en $APP (Spec2Ship AI Assistant).
+# Lanzador global 'org': el código vive en $APP (Spec2Ship Project Assistant).
 ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
 export ORCH_ROOT="\${ORCH_ROOT:-\$ROOT}"
 exec "\$ROOT/app/bin/orch" "\$@"
@@ -482,7 +554,7 @@ EOF
   for f in orch orch-open orch-test orch-update; do
     cat > "$ORCH_ROOT/bin/$f" <<EOF
 #!/usr/bin/env bash
-# Lanzador: el código vive en $APP (repositorio de Spec2Ship AI Assistant).
+# Lanzador: el código vive en $APP (repositorio de Spec2Ship Project Assistant).
 ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
 export ORCH_ROOT="\${ORCH_ROOT:-\$ROOT}"
 exec "\$ROOT/app/bin/$f" "\$@"
@@ -493,7 +565,7 @@ EOF
   for f in start.sh stop.sh; do
     cat > "$ORCH_ROOT/$f" <<EOF
 #!/usr/bin/env bash
-# Lanzador: el código vive en $APP (repositorio de Spec2Ship AI Assistant).
+# Lanzador: el código vive en $APP (repositorio de Spec2Ship Project Assistant).
 ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 export ORCH_ROOT="\${ORCH_ROOT:-\$ROOT}"
 exec "\$ROOT/app/$f" "\$@"
@@ -535,11 +607,11 @@ register_org_in_path() {
   fi
 
   # 2) Añadir $ORCH_ROOT/bin al perfil de shell del usuario (sin duplicar)
-  local line="export PATH=\"$ORCH_ROOT/bin:\$PATH\"  # Spec2Ship AI Assistant"
+  local line="export PATH=\"$ORCH_ROOT/bin:\$PATH\"  # Spec2Ship Project Assistant"
   local added="" rc
   for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
     [[ -f "$rc" ]] || continue
-    if ! grep -qE "# (AI Orchestrator|Spec2Ship AI Orquestor|Spec2Ship AI Assistant)" "$rc" 2>/dev/null; then
+    if ! grep -qE "# (AI Orchestrator|Spec2Ship AI Orquestor|Spec2Ship AI Assistant|Spec2Ship Project Assistant)" "$rc" 2>/dev/null; then
       printf '\n%s\n' "$line" >> "$rc"
       added="$added $rc"
     fi
@@ -589,7 +661,7 @@ create_visual_launcher() {
 
   if [[ "$WHAT_IF" == "1" ]]; then
     if [[ "$OS_NAME" == "Darwin" ]]; then
-      printf '  %s[WHATIF] Crearía ~/Applications/Spec2Ship AI Assistant.app (con spec2ship.icns) y %s/Spec2Ship.command%s\n' "$C_DIM" "$ORCH_ROOT" "$C_NC"
+      printf '  %s[WHATIF] Crearía ~/Applications/Spec2Ship Project Assistant.app (con spec2ship.icns) y %s/Spec2Ship.command%s\n' "$C_DIM" "$ORCH_ROOT" "$C_NC"
     else
       printf '  %s[WHATIF] Crearía ~/.local/share/applications/spec2ship.desktop (con spec2ship-isotipo-512.png)%s\n' "$C_DIM" "$C_NC"
     fi
@@ -601,7 +673,9 @@ create_visual_launcher() {
   local source_png="$APP/docs/brand/spec2ship-isotipo-512.png"
 
   if [[ "$OS_NAME" == "Darwin" ]]; then
-    local app_dir="$HOME/Applications/Spec2Ship AI Assistant.app"
+    local app_dir="$HOME/Applications/Spec2Ship Project Assistant.app"
+    # App con el nombre anterior del producto: se sustituye por la nueva
+    rm -rf "$HOME/Applications/Spec2Ship AI Assistant.app"
     local macos_dir="$app_dir/Contents/MacOS"
     local res_dir="$app_dir/Contents/Resources"
     mkdir -p "$macos_dir" "$res_dir"
@@ -618,9 +692,9 @@ create_visual_launcher() {
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>Spec2Ship AI Assistant</string>
+  <string>Spec2Ship Project Assistant</string>
   <key>CFBundleDisplayName</key>
-  <string>Spec2Ship AI Assistant</string>
+  <string>Spec2Ship Project Assistant</string>
   <key>CFBundleIdentifier</key>
   <string>com.spec2ship.ai-assistant</string>
   <key>CFBundleVersion</key>
@@ -666,8 +740,8 @@ EOF
     cat > "$desktop_file" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Spec2Ship AI Assistant
-Comment=Plano de control arquitectónico y orquestador de agentes IA
+Name=Spec2Ship Project Assistant
+Comment=Asistente de proyectos gestionado con IA
 Exec=bash -lc 'export ORCH_ROOT="$ORCH_ROOT"; "$ORCH_ROOT/start.sh" && source "$APP/bin/_env.sh" && open_url "\$ORCH_API/"'
 Icon=$icon_target
 Terminal=false
@@ -688,7 +762,9 @@ EOF
 # Flujo principal
 # ============================================================================
 
-say "🛰  Instalando Spec2Ship AI Assistant en $ORCH_ROOT ($OS_NAME)"
+s2s_banner
+export ORCH_BANNER_SHOWN=1  # start.sh no la repite al arrancar desde el instalador
+say "🛰  Instalando Spec2Ship Project Assistant en $ORCH_ROOT ($OS_NAME)"
 [[ "$WHAT_IF" == "1" ]] && printf '  %sModo simulación (--what-if): sin cambios en disco%s\n' "$C_DIM" "$C_NC"
 
 # --- Paso 1: Escaneo inicial de requisitos (CA-01) --------------------------
@@ -855,7 +931,7 @@ save_state
 VER_STR=""
 [[ -f "$APP/VERSION" ]] && VER_STR="$(cat "$APP/VERSION" 2>/dev/null || true)"
 printf '\n'
-ok "Spec2Ship AI Assistant ${VER_STR} instalado"
+ok "Spec2Ship Project Assistant ${VER_STR} instalado"
 say "  Código: $APP"
 say "  Datos:  $ORCH_ROOT"
 

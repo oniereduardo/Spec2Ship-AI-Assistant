@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from app.core import events
 from app.core.config import APP_ROOT, ORCH_ROOT, app_version
 from app.modules.system import notifications as notif_svc
-DEFAULT_REPO_URL = "https://github.com/oniereduardo/Spec2Ship-AI-Assistant"
+DEFAULT_REPO_URL = "https://github.com/oniereduardo/Spec2Ship-Project-Assistant"
 STATE_FILE = ORCH_ROOT / "update_state.json"
 _LOCK = threading.Lock()
 _PCT_RE = re.compile(r"(\d{1,3})%")
@@ -68,11 +68,35 @@ def _is_dirty() -> bool:
         return False
 
 
+# Nombres anteriores del repositorio oficial (AI-Orquestor → Spec2Ship-AI-Assistant → Spec2Ship-Project-Assistant).
+# Los forks (otro propietario) no se tocan.
+_OWNER = urlsplit(DEFAULT_REPO_URL).path.strip("/").split("/")[0]
+_LEGACY_ORIGIN = re.compile(r"^(.*[/:]" + re.escape(_OWNER) + r"/)(?:AI-Orquestor|Spec2Ship-AI-Assistant)(\.git)?$", re.I)
+
+
+def migrate_origin_url(url: str) -> str | None:
+    """URL del repositorio con su nombre actual si `url` usa un nombre anterior; None si no hay que cambiarla."""
+    m = _LEGACY_ORIGIN.match(url.strip())
+    return f"{m.group(1)}{urlsplit(DEFAULT_REPO_URL).path.rsplit('/', 1)[-1]}{m.group(2) or ''}" if m else None
+
+
+def _migrate_origin() -> None:
+    """Apunta origin al nombre actual del repositorio: no depende de la redirección de GitHub."""
+    try:
+        r = _git("remote", "get-url", "origin", timeout=5)
+        new = migrate_origin_url(r.stdout or "") if r.returncode == 0 else None
+        if new:
+            _git("remote", "set-url", "origin", new, timeout=5)
+    except Exception:
+        pass
+
+
 def _repo_slug() -> str:
     if is_git_repo():
         try:
             r = _git("remote", "get-url", "origin", timeout=5)
             url = (r.stdout or "").strip()
+            url = migrate_origin_url(url) or url
             m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
             if m:
                 return m.group(1)
@@ -151,7 +175,7 @@ def _github_json(url: str) -> Any:
         url,
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": f"Spec2Ship-AI-Assistant/{app_version()}",
+            "User-Agent": f"Spec2Ship-Project-Assistant/{app_version()}",
         },
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
@@ -266,7 +290,7 @@ def check_updates(auto: bool = False) -> dict[str, Any]:
 
 
 def schedule_startup_check() -> None:
-    """Lanza una verificación asíncrona al iniciar el orquestador sin bloquear el arranque."""
+    """Lanza una verificación asíncrona al iniciar Spec2Ship sin bloquear el arranque."""
     def _run() -> None:
         try:
             check_updates(auto=True)
@@ -290,6 +314,7 @@ def _download_worker(tag: str) -> None:
 
     try:
         _set_progress(10, "Conectando con el repositorio remoto…")
+        _migrate_origin()
         proc = subprocess.Popen(
             ["git", "fetch", "--tags", "--force", "--progress", "origin"],
             cwd=str(APP_ROOT),
@@ -371,7 +396,7 @@ def start_apply() -> dict[str, Any]:
         if st.get("status") != "ready_to_apply":
             raise ValueError("No hay una actualización descargada lista para aplicar")
         if _is_dirty():
-            raise ValueError("Hay cambios locales sin guardar en el repositorio del orquestador")
+            raise ValueError("Hay cambios locales sin guardar en el repositorio de Spec2Ship")
         tag = str(st.get("tag") or "").strip()
         if not tag:
             raise ValueError("Falta la etiqueta de la actualización a aplicar")

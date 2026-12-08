@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Actualiza Spec2Ship AI Assistant: descarga la última versión de la rama actual, reinstala dependencias,
+# Actualiza Spec2Ship Project Assistant: descarga la última versión de la rama actual, reinstala dependencias,
 # recompila el panel y reinicia el backend si estaba corriendo. Los datos del usuario no se tocan.
 set -euo pipefail
 APP="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,11 +9,12 @@ before="$(cat VERSION 2>/dev/null || echo '?')"
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "✗ Hay cambios sin confirmar en $APP; guárdalos o descártalos antes de actualizar." >&2; exit 1
 fi
-# El repositorio se renombró (AI-Orquestor → Spec2Ship-AI-Assistant): el remoto se actualiza para no depender de la
-# redirección de GitHub, que se perdería si alguien creara otro repositorio con el nombre antiguo.
+# El repositorio se renombró (AI-Orquestor → Spec2Ship-AI-Assistant → Spec2Ship-Project-Assistant): el remoto del
+# repositorio oficial se actualiza para no depender de la redirección de GitHub, que se perdería si alguien creara otro
+# repositorio con un nombre antiguo. Conserva el protocolo (https o ssh) y el sufijo .git; los forks no se tocan.
 origin_url="$(git remote get-url origin 2>/dev/null || true)"
-if [[ "$origin_url" == */AI-Orquestor || "$origin_url" == */AI-Orquestor.git ]]; then
-  git remote set-url origin "${origin_url%/AI-Orquestor*}/Spec2Ship-AI-Assistant${origin_url##*/AI-Orquestor}"
+if [[ "$origin_url" =~ ^(.*[/:]oniereduardo/)(AI-Orquestor|Spec2Ship-AI-Assistant)(\.git)?$ ]]; then
+  git remote set-url origin "${BASH_REMATCH[1]}Spec2Ship-Project-Assistant${BASH_REMATCH[3]}"
   echo "→ Remoto actualizado: $(git remote get-url origin)"
 fi
 echo "→ Descargando cambios ($(git rev-parse --abbrev-ref HEAD))…"
@@ -30,4 +31,4 @@ if [[ -n "$running_app" && "$(cd "$running_app" 2>/dev/null && pwd -P)" == "$(pw
   "$APP/stop.sh" >/dev/null 2>&1 || true
   "$APP/start.sh" --api >/dev/null
 fi
-echo "✓ Spec2Ship AI Assistant $before → $after"
+echo "✓ Spec2Ship Project Assistant $before → $after"

@@ -96,6 +96,9 @@ def ingest_contracts(body: IngestIn) -> dict[str, Any]:
             branch=body.branch,
             prune_sync=prune,
         )
+        from app.modules.memory_graph.sync import link_implementations
+
+        summary["implements"] = link_implementations(conn)
 
     publish("graph.updated", {"project_id": body.project_id, "ingested": summary["contracts_detected"]})
     return summary

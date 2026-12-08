@@ -16,7 +16,7 @@ const TYPES = [
   ["adr", "Decisión (ADR)", "Decision (ADR)"],
 ];
 
-/** Crear (artifact = null) o editar un artefacto .md del orquestador. */
+/** Crear (artifact = null) o editar un artefacto .md de Spec2Ship. */
 export default function ArtifactEditor({
   artifact,
   projects,

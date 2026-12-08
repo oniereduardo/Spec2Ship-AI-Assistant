@@ -76,3 +76,71 @@ def test_endpoints(client, home):
     assert client.post("/api/agents/config/Claude 2/instructions", json={"action": "install", "confirm": True}).status_code == 409
     for n in ("Codex", "Manual", "Claude 2"):
         client.delete(f"/api/agents/config/{n}")
+
+
+# ---------- S2S-086: bloques desactualizados ----------
+OLD_BLOCK = (
+    '<!-- ai-orchestrator:start agent="Claude Code" -->\n## Spec2Ship AI Assistant\n\n'
+    "Eres **Claude Code**. (versión anterior, sin Memory-First)\n"
+    '<!-- ai-orchestrator:end agent="Claude Code" -->\n'
+)
+
+
+def _old_file(home):
+    f = home / ".claude" / "CLAUDE.md"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("## Notas propias\n\n- algo mío\n\n" + OLD_BLOCK + "\n## Después del bloque\n\nTexto del usuario.\n")
+    return f
+
+
+def test_block_has_task_oriented_memory_first():
+    common = ("get_task_context", "context <", "since_version", "task:<", "read_memory_node", 'known_rules="*"')
+    for lang, needles in (("es", ("Memory-First, por tarea", "sin cambios", *common)),
+                          ("en", ("Memory-First, per task", "unchanged", *common))):
+        text = instructions.block("Claude Code", lang=lang)
+        assert all(n in text for n in needles), (lang, text)
+
+
+def test_old_block_is_outdated_and_refresh_rewrites_it_in_place(home):
+    f = _old_file(home)
+    assert instructions.status("claude-hook", "Claude Code") == "outdated"
+    done = instructions.refresh_outdated([{"name": "Claude Code", "delivery": "claude-hook"}])
+    assert done == [{"agent": "Claude Code", "file": str(f)}]
+    text = f.read_text()
+    assert instructions.status("claude-hook", "Claude Code") == "installed"
+    assert "Memory-First" in text and "versión anterior" not in text
+    # En su sitio: lo del usuario antes y después del bloque se conserva y en el mismo orden
+    assert text.startswith("## Notas propias\n\n- algo mío\n\n<!-- ai-orchestrator:start")
+    assert text.endswith("<!-- ai-orchestrator:end agent=\"Claude Code\" -->\n\n## Después del bloque\n\nTexto del usuario.\n")
+    assert (home / ".claude" / "CLAUDE.md.orch-bak").read_text().count("versión anterior") == 1
+    # Idempotente: un segundo refresco no cambia nada
+    assert instructions.refresh_outdated([{"name": "Claude Code", "delivery": "claude-hook"}]) == []
+
+
+def test_refresh_ignores_missing_manual_and_unknown(home):
+    manual = home / ".gemini" / "GEMINI.md"
+    manual.parent.mkdir(parents=True)
+    manual.write_text("1. Lee `~/.ai-orchestrator/ORCHESTRATOR.md`.\n")
+    agents = [{"name": "Antigravity", "delivery": "antigravity-hook"},   # manual
+              {"name": "OpenCode", "delivery": "opencode-plugin"},       # sin archivo
+              {"name": "Otro", "delivery": "manual"}, {"name": "", "delivery": "claude-hook"}]
+    assert instructions.refresh_outdated(agents) == []
+    assert manual.read_text() == "1. Lee `~/.ai-orchestrator/ORCHESTRATOR.md`.\n"
+    assert not (home / ".config" / "opencode" / "AGENTS.md").exists()
+
+
+def test_status_endpoint_reports_outdated(client, home):
+    _old_file(home)
+    agents = client.get("/api/agents").json()
+    agents = agents.get("agents", agents) if isinstance(agents, dict) else agents
+    cc = next(a for a in agents if a["name"] == "Claude Code")
+    assert cc["instructions"] == "outdated"
+
+
+def test_startup_refresh_updates_and_notifies(client, home):
+    from app import main
+    f = _old_file(home)
+    main._refresh_agent_instructions()
+    assert "Memory-First" in f.read_text()
+    notes = client.get("/api/notifications").json()["notifications"]
+    assert any(n["title"] == "Indicaciones de los agentes actualizadas" and "Claude Code" in n["body"] for n in notes)

@@ -1,4 +1,4 @@
-# 🛰️ Protocolo del Orquestador Global (API local)
+# 🛰️ Protocolo global de Spec2Ship (API local)
 
 > La fuente de verdad es el backend `http://localhost:8000` y la carpeta `~/.ai-orchestrator/`.
 
@@ -16,13 +16,13 @@ Usa siempre tu nombre tal cual aparece allí, en `ORCH_AGENT`.
    Si te pregunta algo, contesta con `orch reply <id> "…"`; si necesitas una decisión suya, `orch ask <tarea> "…"`.
    Si tu herramienta tiene la entrega automática instalada (Ajustes › Agentes), los mensajes aparecen solos en tu
    contexto como «📬 Mensajes del usuario…» y ya quedan marcados como leídos.
-   Si el usuario te pide «revisa tu buzón del orquestador», ejecuta `orch inbox`.
+   Si el usuario te pide «revisa tu buzón de Spec2Ship», ejecuta `orch inbox`.
 3. **Proyecto.** `orch` lo detecta por el directorio actual. Si el repo no está registrado, regístralo desde
    el panel (Ajustes → Añadir proyecto) o con:
    `curl -X POST localhost:8000/api/projects -H 'content-type: application/json' -H 'X-Orchestrator-Client: curl' -H "Authorization: Bearer $(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.ai-orchestrator/config.json')))['token'])")" -d '{"name":"<Nombre>","path":"<ruta absoluta>"}'`.
 4. **Map-First y Memory-First (obligatorio).**
    - Lee `~/.ai-orchestrator/projects/<id>/context/PROJECT_MAP.md` antes de abrir código (si falta o está desactualizado: `orch map`). Prohibido explorar a ciegas (`glob`, `find`, escaneos recursivos).
-   - **Consulta el Grafo de Memoria antes de planificar o implementar:** ejecuta `orch -p <id> graph context --query "<tema>"` o `orch -p <id> graph search "<tema>"` (o vía MCP `spec2ship-memory-graph`: `get_ecosystem_neighbors`, `inspect_contract`, `check_integration_compatibility`) para obtener reglas de negocio (`business_rule`), habilidades (`capability`), contratos cross-project (`EXPOSES`/`CONSUMES`) y dependencias vivas — además ilumina en tiempo real la Red Neuronal en el panel del usuario.
+   - **Consulta el Grafo de Memoria antes de planificar o implementar:** para una tarea, `orch context <TAREA> --role <rol>` (MCP `get_task_context`: módulos y contratos que toca, historial de esos módulos y reglas como referencia, en ~1.500 tokens; repite con `--since <versión>` para recibir solo «sin cambios»); sin tarea, `orch -p <id> graph context --query "<tema>"` o `orch -p <id> graph search "<tema>"` (o vía MCP `spec2ship-memory-graph`: `get_project_context`, `get_ecosystem_neighbors`, `inspect_contract`, `check_integration_compatibility`) para obtener reglas de negocio (`business_rule`), habilidades (`capability`), contratos cross-project (`EXPOSES`/`CONSUMES`) y dependencias vivas — además ilumina en tiempo real la Red Neuronal en el panel del usuario.
 5. **Reglas y skills.** Carga, en este orden (lo posterior prevalece):
    - `~/.ai-orchestrator/core-rules/*.md` — incluye obligatoriamente `01-task-planning-standard.md` (`GLOBAL_TASK_PLANNING_STANDARD`), `02-commit-standard.md` (`GLOBAL_COMMIT_STANDARD`), `03-qa-report-standard.md` (`GLOBAL_QA_REPORT_STANDARD`) y la de tu herramienta (`claude-code.md`, `antigravity.md`, `opencode.md`…).
    - `~/.ai-orchestrator/projects/<id>/rules/*.md` (diferencias propias del proyecto).
@@ -85,7 +85,7 @@ Cada vez que **planifiques, crees o modifiques un caso de uso o módulo**:
 
 ## 5. Artefactos (informes, planes, specs, diagramas, reportes…)
 
-Todo artefacto, diagrama o captura generada en el orquestador sigue obligatoriamente **`GLOBAL_DOCS_AND_ARTIFACTS_STANDARD`** y **`ARTIFACT_NAMING_STANDARD`** (`core-rules/04-docs-and-artifacts-standard.md`):
+Todo artefacto, diagrama o captura generada en Spec2Ship sigue obligatoriamente **`GLOBAL_DOCS_AND_ARTIFACTS_STANDARD`** y **`ARTIFACT_NAMING_STANDARD`** (`core-rules/04-docs-and-artifacts-standard.md`):
 
 - Proyecto registrado → `~/.ai-orchestrator/projects/<id>/artifacts/<task-or-proj>_<tipo>_<nombre-descriptivo>.<ext>`
 - Sin proyecto concreto → `~/.ai-orchestrator/artifacts/orch_<tipo>_<nombre-descriptivo>.<ext>` (`--general`)

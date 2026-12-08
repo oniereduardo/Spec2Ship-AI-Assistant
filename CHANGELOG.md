@@ -1,11 +1,15 @@
 # Changelog
 
-Todos los cambios relevantes de **Spec2Ship AI Assistant** se documentan en este archivo.
+Todos los cambios relevantes de **Spec2Ship Project Assistant** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado usa [Semantic Versioning](https://semver.org/).
 
 ## [Sin publicar]
 
 ### Añadido
+- **Contexto por tarea con menos tokens (`S2S-088`):**
+  - `orch context <TAREA>` y la herramienta MCP `get_task_context`: parten de los módulos que toca la tarea, ordenan por relevancia para su título y descripción, incluyen la memoria de las tareas anteriores en esos módulos (decisiones, relevos, reaperturas, fallos de pruebas y QA, commits) y caben en ~1.500 tokens. Con `since_version` responden solo «sin cambios» si nada cambió. `read_memory_node` lee una tarea entera con `task:<código>`.
+  - El contexto mide sus tokens reales y respeta `max_tokens` en toda la respuesta; formato compacto (sin campos vacíos ni metadatos pesados) y reglas obligatorias como referencia con `known_rules` (de ≈7.440 a ≈2.000 tokens en spec2ship).
+  - Grafo: módulos Python por subpaquete (`app/modules/*`), aristas `IMPLEMENTS` módulo → contrato y proyectos registrados dentro de otro sin módulos duplicados.
 - **Esquema de Licenciamiento Dual y guía empresarial (`S2S-094`):**
   - Reemplazada la licencia anterior en `LICENSE` por **PolyForm Noncommercial License 1.0.0** (aplicable exclusivamente a la **Community Edition** de uso individual no comercial).
   - Creados `LICENSE-COMMERCIAL.md` y `backend/app/enterprise/LICENSE` junto con cabeceras de derechos reservados en `backend/app/enterprise/` y `frontend/src/enterprise/` para regular el uso corporativo, multi-usuario y comercial (**Enterprise Edition**).
@@ -61,6 +65,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Indicador líquido con la barra contraída:** al cambiar de pantalla, el botón anterior se vacía como un envase y el nuevo se llena, con la superficie ondulada y burbujas. Respeta «reducir movimiento».
 
 ### Cambiado
+- **Nuevo nombre: Spec2Ship Project Assistant** (antes «Spec2Ship AI Assistant»), presentado como asistente de proyectos de software gestionado con IA (`S2S-010`).
+  - El repositorio pasa a `Spec2Ship-Project-Assistant`. Instalación: `curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.sh | bash` o, en Windows, `irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex`.
+  - `orch update` y la actualización desde el panel apuntan el remoto `origin` al nombre nuevo (solo el repositorio oficial; los forks no se tocan).
+  - El arranque automático de Windows, los accesos directos y la app de macOS con el nombre anterior se sustituyen por los nuevos. La carpeta de datos `~/.ai-orchestrator` y el comando `orch` no cambian.
 - **Cambio de licencia a Licenciamiento Dual (`S2S-094`):** sustituida la licencia anterior por **PolyForm Noncommercial License 1.0.0** (`LICENSE`, uso individual no comercial en Community Edition) y **Licencia Comercial Enterprise** (`LICENSE-COMMERCIAL.md` y `backend/app/enterprise/LICENSE`).
 - **Persistencia desacoplada con SQLAlchemy 2 y DTOs Pydantic:** reemplazo de acceso directo a `sqlite3` por `backend/app/db/session.py` sobre PostgreSQL 16 (conservando respaldo/rollback SQLite vía `ORCH_USE_SQLITE=1`), migración segura de configuración no secreta (manteniendo secretos fuera de BD en el llavero del sistema o `config.json` con permisos `0600`) y arquitectura modular por dominios (`backend/app/modules/` y `frontend/src/features/`).
 - **Interfaz sin rutas ni jerga técnica y nombres legibles:** eliminados los breadcrumbs de la barra de título (solo queda el título de la pantalla), las rutas de carpetas/archivos en Ajustes, Red de casos de uso, Guías y reglas, Paleta de comandos y el Asistente, las columnas «Comando / endpoint» y «Parámetros» en la tabla de MCPs, y las referencias visibles a archivos internos (`config.json`, `actions.json`, `mcps.json`, `start.sh`). Los nombres de habilidades en Habilidades y Paleta de comandos se muestran en lenguaje legible sin guiones ni guiones bajos (`humanSkillName`).

@@ -88,7 +88,6 @@ const DICT_EN = {
   // Navegación y shell
   'Proyecto': 'Project',
   'Todos los proyectos': 'All projects',
-  'Orquestador': 'Orchestrator',
   'Atajos': 'Shortcuts',
   'Dashboard': 'Dashboard',
   'Tablero de tareas': 'Task board',
@@ -114,7 +113,7 @@ const DICT_EN = {
   'Secciones': 'Sections',
   'Pausar o reanudar actualización en vivo': 'Pause or resume live updates',
   'Cambiar entre modo oscuro y claro': 'Switch between dark and light mode',
-  'Sin conexión con el orquestador': 'Disconnected from orchestrator',
+  'Sin conexión con Spec2Ship': 'Disconnected from Spec2Ship',
   'Reintentar ahora': 'Retry now',
   'Reconectando': 'Reconnecting',
 

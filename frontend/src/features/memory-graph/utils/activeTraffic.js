@@ -4,7 +4,7 @@ const cleanId = (v) => (typeof v === 'string' ? v.trim() : '')
 
 /**
  * Resuelve los IDs de aristas que deben iluminarse en la Red Neuronal ante un evento SSE.
- * Solo ilumina conexiones utilizadas activamente por un agente vía `graph.activity`;
+ * Solo ilumina conexiones utilizadas activamente por un agente vía `graph.activity` (con `payload.agent`);
  * jamás ilumina todas las aristas de un proyecto ni eventos masivos (`graph.synced`, `task.*`, etc.).
  */
 export function resolveActiveTrafficLinkIds(msg, links = []) {
@@ -12,6 +12,9 @@ export function resolveActiveTrafficLinkIds(msg, links = []) {
     return []
   }
   const payload = msg.payload && typeof msg.payload === 'object' ? msg.payload : {}
+  // S2S-089: solo hay tráfico si un agente está usando esas conexiones. El backend ya no publica la actividad
+  // del panel (vista previa del contexto, lectura de reglas…); un evento sin agente se ignora por si acaso.
+  if (!cleanId(payload.agent)) return []
 
   // 1. Si el payload indica aristas concretas, iluminar exactamente esa lista.
   if (Array.isArray(payload.edge_ids) && payload.edge_ids.length > 0) {

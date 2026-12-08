@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Revisa el código implementado contra las reglas del orquestador (core-rules), las del proyecto (projects/<id>/rules) y las habilidades que apliquen. Detecta errores críticos y propone el código corregido.
+description: Revisa el código implementado contra las reglas de Spec2Ship (core-rules), las del proyecto (projects/<id>/rules) y las habilidades que apliquen. Detecta errores críticos y propone el código corregido.
 ---
 
 # Revisión de código contra las reglas del proyecto
@@ -27,7 +27,7 @@ description: Revisa el código implementado contra las reglas del orquestador (c
 
 4. **Propón el código corregido** para cada error crítico, en bloques de código o editando directamente si el usuario lo permite.
 
-5. Si la revisión forma parte de una tarea del orquestador, registra el resultado: `orch log <tarea> "Revisión: N errores críticos, M advertencias" --kind decision`.
+5. Si la revisión forma parte de una tarea de Spec2Ship, registra el resultado: `orch log <tarea> "Revisión: N errores críticos, M advertencias" --kind decision`.
 
 ## Criterio de éxito
 El usuario recibe la lista de errores y advertencias con la regla que incumplen y el código corregido para cada error crítico.

@@ -103,16 +103,16 @@ def _dialog(code: str) -> bool:
     msg = _message(code)
     system = platform.system()
     if system == "Darwin" and shutil.which("osascript"):
-        script = ("display dialog " + json.dumps(msg, ensure_ascii=False) + ' with title "Spec2Ship AI Assistant" buttons {"OK"} '
+        script = ("display dialog " + json.dumps(msg, ensure_ascii=False) + ' with title "Spec2Ship Project Assistant" buttons {"OK"} '
                   'default button 1 with icon note giving up after ' + str(CODE_TTL))
         return _popen_stdin(["osascript", "-"], script)
     if system == "Windows" and shutil.which("powershell"):
         ps = ("Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show("
-              + "'" + msg.replace("'", "''") + "', 'Spec2Ship AI Assistant') | Out-Null")
+              + "'" + msg.replace("'", "''") + "', 'Spec2Ship Project Assistant') | Out-Null")
         return _popen_stdin(["powershell", "-NoProfile", "-NonInteractive", "-Command", "-"], ps,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and shutil.which("zenity"):
-        return _popen_stdin(["zenity", "--text-info", "--title=Spec2Ship AI Assistant", f"--timeout={CODE_TTL}"], msg)
+        return _popen_stdin(["zenity", "--text-info", "--title=Spec2Ship Project Assistant", f"--timeout={CODE_TTL}"], msg)
     return False
 
 
@@ -148,7 +148,7 @@ def start() -> dict:
         if not how:
             _pending.clear()
             raise PairingError(503, "No hay forma de mostrarte el código: sin escritorio ni terminal interactiva. "
-                                    "Arranca el orquestador desde una terminal (./start.sh) y vuelve a intentarlo")
+                                    "Arranca Spec2Ship desde una terminal (./start.sh) y vuelve a intentarlo")
         _last_start = now
         _pending.clear()
         _pending.update({"code": code, "expires": now + CODE_TTL, "attempts": 0})

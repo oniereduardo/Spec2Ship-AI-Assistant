@@ -1,0 +1,52 @@
+name: Error al instalar o arrancar
+description: El instalador o el arranque de Spec2Ship falló (Windows, macOS o Linux).
+title: "[Instalación] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por avisar. Si el instalador abrió esta página, el error y las versiones ya vienen rellenados.
+        Antes de enviar, revisa que no incluyan datos que no quieras publicar: esta incidencia es pública.
+  - type: dropdown
+    id: metodo
+    attributes:
+      label: Cómo instalaste
+      options:
+        - Automático (irm … | iex en Windows)
+        - Automático (curl … | bash en macOS o Linux)
+        - Manual (docs/windows-install.md o README)
+    validations:
+      required: true
+  - type: input
+    id: so
+    attributes:
+      label: Sistema operativo
+      placeholder: Windows 10.0.26100 / macOS 15 / Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: powershell
+    attributes:
+      label: Versión de PowerShell (solo Windows)
+      placeholder: "5.1.26100 (Desktop)"
+  - type: textarea
+    id: error
+    attributes:
+      label: Error que mostró
+      description: El mensaje en rojo del instalador.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: registros
+    attributes:
+      label: Registros
+      description: |
+        Arrastra aquí el zip de la carpeta de registros. En Windows lo genera este comando:
+        `Compress-Archive "$env:USERPROFILE\.ai-orchestrator\logs","$env:LOCALAPPDATA\orquestador\install_state.json" "$env:USERPROFILE\Desktop\spec2ship-logs.zip" -Force`
+        En macOS y Linux, adjunta `~/.ai-orchestrator/logs`.
+  - type: textarea
+    id: contexto
+    attributes:
+      label: Algo más
+      description: Qué estabas haciendo, si es la primera instalación, si usas VPN o proxy…

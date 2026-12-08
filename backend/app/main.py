@@ -1,7 +1,8 @@
-"""Spec2Ship AI Assistant — API local (solo 127.0.0.1; escrituras con token Bearer y X-Orchestrator-Client)."""
+"""Spec2Ship Project Assistant — API local (solo 127.0.0.1; escrituras con token Bearer y X-Orchestrator-Client)."""
 import asyncio
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import HTTPException, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -46,6 +47,41 @@ from .core.security import LocalOnlyMiddleware
 FRONTEND_DIST = APP_ROOT / "frontend" / "dist"
 
 
+def _refresh_agent_instructions() -> None:
+    """S2S-086: los agentes configurados reciben siempre la versión actual del bloque de indicaciones (Memory-First)."""
+    try:
+        from .modules.agents import instructions
+        from .modules.agents.service import configured
+        from .modules.system import notifications
+        done = instructions.refresh_outdated(configured())
+        if done:
+            names = ", ".join(d["agent"] for d in done)
+            notifications.create(
+                "Indicaciones de los agentes actualizadas",
+                f"{names}: se actualizó el bloque de Spec2Ship en su archivo de instrucciones (copia en .orch-bak).",
+                kind="agents", level="info", link="settings",
+            )
+    except Exception:  # el arranque nunca falla por esto
+        pass
+
+
+def _refresh_agent_mcp_tokens() -> None:
+    """Los agentes con el MCP del orquestador instalado llevan el token actual (si no, reciben 401 y piden OAuth)."""
+    try:
+        from .modules.integrations.mcps_service import refresh_local_mcp_headers
+        from .modules.system import notifications
+        done = refresh_local_mcp_headers()
+        if done:
+            files = ", ".join(sorted({d["file"].replace(str(Path.home()), "~") for d in done}))
+            notifications.create(
+                "Conexión MCP de los agentes reparada",
+                f"Se actualizó el token del MCP de Spec2Ship en {files}. Reinicia esos agentes o vuelve a conectar el MCP.",
+                kind="agents", level="info", link="mcps",
+            )
+    except Exception:  # el arranque nunca falla por esto
+        pass
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     events.bind_loop(asyncio.get_running_loop())
@@ -59,6 +95,8 @@ async def lifespan(_: FastAPI):
     backup.maybe_daily_backup()
     from .modules.system import updater
     updater.schedule_startup_check()
+    _refresh_agent_instructions()
+    _refresh_agent_mcp_tokens()
     from .modules.memory_graph import watcher as git_watcher
     git_watcher.start()
     try:
@@ -70,10 +108,10 @@ async def lifespan(_: FastAPI):
 def create_app() -> FastAPI:
     """Factory FastAPI: monta routers Community y, solo si ORCH_EDITION='enterprise', hooks Enterprise."""
     application = FastAPI(
-        title="Spec2Ship AI Assistant",
+        title="Spec2Ship Project Assistant",
         version=app_version(),
         lifespan=lifespan,
-        description="Estado, reglas, skills, MCPs y grafo de conocimiento del orquestador multi-agente.",
+        description="Estado, reglas, skills, MCPs y grafo de conocimiento de Spec2Ship, el asistente de proyectos gestionado con IA.",
     )
 
     @application.exception_handler(StarletteHTTPException)
@@ -164,7 +202,9 @@ def create_app() -> FastAPI:
 
         @application.get("/{full_path:path}", include_in_schema=False)
         def spa(full_path: str):
-            if full_path == "api" or full_path.startswith("api/"):
+            # .well-known: un cliente MCP que recibe 401 busca aquí OAuth; con el HTML del panel fallaba con un
+            # error de JSON en vez de decir que el token no vale
+            if full_path == "api" or full_path.startswith(("api/", ".well-known/")):
                 raise HTTPException(404, f"No existe la ruta /{full_path}")
             target = (FRONTEND_DIST / full_path).resolve()
             if full_path and FRONTEND_DIST in target.parents and target.is_file():

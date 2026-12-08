@@ -1,6 +1,6 @@
 import { useId } from "react";
 
-/* Marca de Spec2Ship AI Assistant (lámina «Marca · logotipo e isotipo» v2 del prototipo).
+/* Marca de Spec2Ship Project Assistant (lámina «Marca · logotipo e isotipo» v2 del prototipo).
    Isotipo: un agente, un robot en el centro de una red neuronal cuyas conexiones salen como sinapsis hacia otros
    nodos. Degradado #9393F8 → #5656D3, esquinas r = 8/32. Desde 24 px el isotipo completo; a 20 px o menos, la
    versión simple (cabeza y antena), porque las sinapsis se funden. En la interfaz el «2» usa el acento (--acc). */
@@ -71,7 +71,7 @@ export function Isotype({ size = 26, title, simple }) {
   );
 }
 
-/** Logotipo: isotipo + «Spec2Ship» (Inter SemiBold −1,5 %) sobre «AI Assistant» (Inter Medium +2 %). */
+/** Logotipo: isotipo + «Spec2Ship» (Inter SemiBold −1,5 %) sobre «Project Assistant» (Inter Medium +2 %). */
 export function Logo({ size = 26 }) {
   const name = Math.round(size * 0.56 * 2) / 2; // 26 px → 14,5 px, como en la lámina
   return (
@@ -98,7 +98,7 @@ export function Logo({ size = 26 }) {
             color: "var(--muted)",
           }}
         >
-          AI Assistant
+          Project Assistant
         </span>
       </span>
     </span>

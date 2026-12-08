@@ -1,10 +1,10 @@
-<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/spec2ship-logo-dark.svg"><img alt="Spec2Ship AI Assistant" src="docs/brand/spec2ship-logo-light.svg" width="295"></picture></h1>
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/spec2ship-logo-dark.svg"><img alt="Spec2Ship Project Assistant" src="docs/brand/spec2ship-logo-light.svg" width="295"></picture></h1>
 
 > [Read in English](README.en.md) · [Guía Enterprise y Licenciamiento](docs/ENTERPRISE.md) · [Guía de inicio (ES)](docs/getting-started.es.md) · [Getting Started (EN)](docs/getting-started.en.md) · [Changelog](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md) · [Licencia Community](LICENSE) · [Licencia Comercial](LICENSE-COMMERCIAL.md)
 
-**Spec2Ship AI Assistant** es un **Plano de Control Arquitectónico y Orquestador Multi-Agente de IA** diseñado para coordinar agentes de desarrollo (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot o agentes propios) sobre uno o varios repositorios interconectados.
+**Spec2Ship Project Assistant** es un **asistente de proyectos de software gestionado con inteligencia artificial**: convierte las especificaciones en tareas planificadas, las reparte entre agentes de IA (Claude Code, Antigravity, OpenCode, Cursor, Codex CLI, Gemini CLI, Windsurf, GitHub Copilot o agentes propios) y sigue cada una hasta la entrega, con aprobación de planes, QA y trazabilidad sobre uno o varios repositorios interconectados.
 
-Resuelve la fragmentación entre agentes mediante:
+Para ello combina:
 - **Grafo de Memoria Relacional Cross-Project (PostgreSQL 16 + SQLAlchemy 2 + Alembic):** conecta proyectos, módulos, reglas operativas, habilidades y contratos API bajo identidades canónicas (`canonical_key`) y relaciones tipadas (`EXPOSES`, `CONSUMES`, `IMPLEMENTS`, `GOVERNED_BY`, `DEPENDS_ON`).
 - **Interoperabilidad políglota y API Managers / Swaggers:** ingesta AST con Tree-sitter y especificaciones OpenAPI/Swagger/WSO2 (con autenticación multi-IdP en el llavero del sistema), detección de *breaking changes* y generación de tareas por endpoints pendientes.
 - **Protocolo *Memory-First* vía MCP local (`/api/mcp`):** servidor MCP (HTTP JSON-RPC 2.0 y stdio) con 9 herramientas para consultar contexto priorizado (`ContextBuilder` de 1 a 3 saltos con reglas obligatorias garantizadas), búsqueda híbrida RRF, inspección de contratos y pruebas en vivo de endpoints.
@@ -37,15 +37,25 @@ Spec2Ship separa estrictamente el núcleo individual (**Community**) de la front
 
 ### Prerrequisitos verificados
 - **Sistema operativo:** **macOS** o **Linux** (soporte principal).
-  - **Windows / WSL2:** en pruebas mediante `install.ps1`, `start.ps1` y PostgreSQL 16 nativo o en WSL2; consulta [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md).
+  - **Windows 10 22H2 / 11 (en pruebas):** instalación automática o manual, a elegir (ver abajo y [docs/windows-install.md](docs/windows-install.md)). PostgreSQL 16 nativo o en WSL2: [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md).
 - **Git**, **Python 3.11 o superior** (con módulo `venv`) y **Node.js 18 o superior** (`npm`).
 - **PostgreSQL 16** en ejecución en `localhost:5432` (recomendado; si no está disponible o si defines `ORCH_USE_SQLITE=1`, el backend usa SQLite local en `$ORCH_ROOT/projects/orchestrator.db`).
 
-### Opción A — Instalador automático (macOS y Linux)
+### Opción A — Instalador automático
+
+**macOS y Linux** (Terminal):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.sh | bash
 ```
+
+**Windows** (PowerShell 5.1 o superior; no hace falta abrirlo como administrador):
+
+```powershell
+irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
+```
+
+Comprueba Python, Node.js, Git, PostgreSQL y WSL 2 y te ofrece instalar con `winget` lo que falte. Si algo falla, muestra un enlace para [informar del error](https://github.com/oniereduardo/Spec2Ship-Project-Assistant/issues/new?template=error-instalacion.yml) con el mensaje ya rellenado y otro a la instalación manual. ¿Prefieres instalarlo a mano en Windows? Sigue la [instalación manual paso a paso](docs/windows-install.md#instalación-manual).
 
 El instalador separa el código (`$ORCH_ROOT/app`, por defecto `~/.ai-orchestrator/app`) de tus datos (`$ORCH_ROOT`: configuración, reglas, habilidades, artefactos y respaldos), compila el panel web, añade `$ORCH_ROOT/bin` al `PATH`, arranca el backend en `http://127.0.0.1:8000` y abre el asistente de primer uso.
 
@@ -53,12 +63,14 @@ Opciones admitidas por `install.sh`:
 - Variables de entorno: `ORCH_ROOT=<carpeta>`, `ORCH_REPO=<url-git>`, `ORCH_PORT=<puerto>` (por defecto `8000`).
 - Argumentos CLI: `--branch <rama>` (por defecto `main`), `--no-start`, `--no-path`.
 
-### Opción B — Clonado manual, PostgreSQL 16 y migraciones Alembic
+### Opción B — Clonado manual, PostgreSQL 16 y migraciones Alembic (macOS y Linux)
+
+> En Windows, sigue la [instalación manual para Windows](docs/windows-install.md#instalación-manual).
 
 ```bash
 # 1. Clonar el repositorio
-git clone https://github.com/oniereduardo/Spec2Ship-AI-Assistant.git
-cd Spec2Ship-AI-Assistant
+git clone https://github.com/oniereduardo/Spec2Ship-Project-Assistant.git
+cd Spec2Ship-Project-Assistant
 
 # 2. Preparar el entorno Python y compilar el panel web
 python3 -m venv backend/.venv
@@ -108,11 +120,12 @@ orch update                          # actualiza código, dependencias y reinici
 Spec2Ship impone una **frontera unidireccional estricta** entre el núcleo Community y las extensiones Enterprise: ningún módulo en `backend/app/modules/` ni en `frontend/src/features/` puede importar desde `enterprise/`.
 
 ```text
-Spec2Ship-AI-Assistant/
+Spec2Ship-Project-Assistant/
 ├── LICENSE                         # PolyForm Noncommercial 1.0.0 (Community Edition)
 ├── LICENSE-COMMERCIAL.md           # Términos de Licencia Comercial (Enterprise Edition)
 ├── THIRD_PARTY_NOTICES.md          # Licencias de componentes y skills de terceros
-├── install.sh / install.ps1        # Instaladores (macOS/Linux y Windows)
+├── install.sh / install.ps1        # Instaladores (macOS/Linux) y arranque para Windows (irm | iex)
+├── scripts/install-windows.ps1     # Instalador real de Windows (UTF-8 con BOM; lo ejecuta install.ps1)
 ├── start.sh / stop.sh              # Arranque y parada de servicios (y equivalentes .ps1)
 ├── bin/
 │   ├── orch                        # Cliente CLI para agentes (Python stdlib)
@@ -122,6 +135,7 @@ Spec2Ship-AI-Assistant/
 ├── docs/
 │   ├── ENTERPRISE.md               # Arquitectura empresarial, seguridad, roles y licenciamiento
 │   ├── getting-started.{es,en}.md  # Guías de inicio paso a paso
+│   ├── windows-install.md          # Instalación en Windows: automática o manual
 │   └── windows-postgresql-wsl2.md  # Guía PostgreSQL 16 en Windows / WSL2
 ├── defaults/                       # Reglas, skills iniciales, plantillas y registro MCP base
 ├── backend/
@@ -194,4 +208,4 @@ Este repositorio **ya no se distribuye bajo licencia open-source permisiva/copyl
 
 Para licencias comerciales, evaluaciones de equipo o acuerdos a medida:
 - Consulta la guía técnica en [docs/ENTERPRISE.md](docs/ENTERPRISE.md) y los términos en [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).
-- Abre una consulta con la etiqueta `licensing` en el repositorio oficial ([Spec2Ship-AI-Assistant](https://github.com/oniereduardo/Spec2Ship-AI-Assistant)) o contacta directamente al titular de los derechos de autor indicado en [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).
+- Abre una consulta con la etiqueta `licensing` en el repositorio oficial ([Spec2Ship-Project-Assistant](https://github.com/oniereduardo/Spec2Ship-Project-Assistant)) o contacta directamente al titular de los derechos de autor indicado en [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).

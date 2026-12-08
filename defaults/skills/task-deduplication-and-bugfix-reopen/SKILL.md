@@ -1,6 +1,6 @@
 ---
 name: task-deduplication-and-bugfix-reopen
-description: Regla global permanente (GLOBAL_TASK_DEDUPLICATION_RULE) de deduplicación, consolidación y reapertura inteligente de tareas en todos los proyectos del orquestador.
+description: Regla global permanente (GLOBAL_TASK_DEDUPLICATION_RULE) de deduplicación, consolidación y reapertura inteligente de tareas en todos los proyectos de Spec2Ship.
 triggers:
   - recibir una nueva orientación, solicitud de cambio, ajuste o reporte de fallo del usuario
   - crear, planificar, modificar o reabrir una tarea o subtarea en el tablero

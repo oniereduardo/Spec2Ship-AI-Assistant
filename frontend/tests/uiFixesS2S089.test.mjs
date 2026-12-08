@@ -58,7 +58,7 @@ test('resolveActiveTrafficLinkIds ignora eventos bulk o no-activity (0 aristas i
 
 test('resolveActiveTrafficLinkIds nunca ilumina todas las aristas de un proyecto sin nodo concreto', () => {
   const ids = resolveActiveTrafficLinkIds(
-    { event: 'graph.activity', payload: { action: 'ping', project_id: 'spec2ship', node_id: 'project:spec2ship' } },
+    { event: 'graph.activity', payload: { agent: 'Claude Code', action: 'ping', project_id: 'spec2ship', node_id: 'project:spec2ship' } },
     SAMPLE_LINKS,
   )
   assert.deepEqual(ids, [])
@@ -69,6 +69,7 @@ test('read_memory_node en regla global solo ilumina las aristas GOVERNED_BY de e
     {
       event: 'graph.activity',
       payload: {
+        agent: 'Claude Code',
         action: 'read_memory_node',
         project_id: '',
         node_id: 'rule:core:02-commit-standard',
@@ -85,6 +86,7 @@ test('test_api_endpoint ilumina únicamente la arista exacta del contrato probad
     {
       event: 'graph.activity',
       payload: {
+        agent: 'Claude Code',
         action: 'test_api_endpoint',
         project_id: 'novapay',
         node_id: 'canonical:api:rest:POST:/api/v1/transfers',
@@ -101,6 +103,7 @@ test('inspect_contract sin project_id ilumina solo las conexiones directas de es
     {
       event: 'graph.activity',
       payload: {
+        agent: 'Claude Code',
         action: 'inspect_contract',
         node_id: 'canonical:api:rest:POST:/api/v1/transfers',
         canonical_key: 'api:rest:POST:/api/v1/transfers',
@@ -117,6 +120,7 @@ test('get_project_context ilumina únicamente las aristas de los nodos consultad
     {
       event: 'graph.activity',
       payload: {
+        agent: 'Claude Code',
         action: 'context',
         project_id: 'spec2ship',
         node_id: 'project:spec2ship',
@@ -132,7 +136,7 @@ test('resolveActiveTrafficLinkIds respeta edge_ids explícitos cuando el backend
   const ids = resolveActiveTrafficLinkIds(
     {
       event: 'graph.activity',
-      payload: { action: 'custom', project_id: 'spec2ship', edge_ids: ['e-uc-dep'] },
+      payload: { agent: 'Claude Code', action: 'custom', project_id: 'spec2ship', edge_ids: ['e-uc-dep'] },
     },
     SAMPLE_LINKS,
   )
@@ -160,4 +164,27 @@ test('isOutsideElement detecta clics fuera y dentro usando composedPath y fallba
   // Entradas nulas seguras (CA-04)
   assert.equal(isOutsideElement(null, { target: outsideCanvas }), false)
   assert.equal(isOutsideElement(container, null), false)
+})
+
+test('S2S-089: la vista previa del contexto desde el panel (sin agente) no ilumina ninguna conexión', () => {
+  const payload = {
+    action: 'context',
+    project_id: 'spec2ship',
+    node_id: 'project:spec2ship',
+    node_ids: ['rule:core:02-commit-standard', 'spec2ship:uc:mcps'],
+  }
+  assert.deepEqual(resolveActiveTrafficLinkIds({ event: 'graph.activity', payload }, SAMPLE_LINKS), [])
+  assert.deepEqual(resolveActiveTrafficLinkIds({ event: 'graph.activity', payload: { ...payload, agent: '  ' } }, SAMPLE_LINKS), [])
+  assert.deepEqual(
+    resolveActiveTrafficLinkIds({ event: 'graph.activity', payload: { ...payload, agent: 'Antigravity' } }, SAMPLE_LINKS).sort(),
+    ['e-s2s-rule', 'e-s2s-uc1'],
+  )
+})
+
+test('S2S-089: edge_ids explícitos sin agente tampoco iluminan', () => {
+  const ids = resolveActiveTrafficLinkIds(
+    { event: 'graph.activity', payload: { action: 'custom', project_id: 'spec2ship', edge_ids: ['e-uc-dep'] } },
+    SAMPLE_LINKS,
+  )
+  assert.deepEqual(ids, [])
 })

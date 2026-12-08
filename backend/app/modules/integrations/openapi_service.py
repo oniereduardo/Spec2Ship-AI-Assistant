@@ -255,7 +255,7 @@ def apply(cid: str, body: ApplyIn = ApplyIn()):
                 "project_id": p["id"], "code": code, "title": title[:300], "priority": body.priority or plan_cfg.get("priority") or "medium",
                 "agent": plan_cfg.get("agent") or "", "sprint": body.sprint, "tags": ["openapi", g["tag"]],
                 "description": oas.task_description(result["api"], g["tag"], eps, result["source_used"] or s["name"])})
-            add_log(conn, project_id=p["id"], task_id=t["id"], kind="status", agent="Spec2Ship AI Assistant",
+            add_log(conn, project_id=p["id"], task_id=t["id"], kind="status", agent="Spec2Ship Project Assistant",
                     message=f"Tarea creada desde el contrato OpenAPI ({n} endpoint{'s' if n != 1 else ''})")
             subs = []
             for i, sub in enumerate(oas.subtasks(s, g["tag"], eps), 1):

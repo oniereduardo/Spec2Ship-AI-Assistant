@@ -3,7 +3,7 @@ Commercial Enterprise License required.
 
 All source code, modules, schemas, and documentation located within
 `backend/app/enterprise/` and `frontend/src/enterprise/` are proprietary
-components of **Spec2Ship AI Assistant — Enterprise Edition**.
+components of **Spec2Ship Project Assistant — Enterprise Edition**.
 
 These directories are explicitly EXCLUDED from the PolyForm Noncommercial
 License 1.0.0 (`LICENSE` in the repository root).

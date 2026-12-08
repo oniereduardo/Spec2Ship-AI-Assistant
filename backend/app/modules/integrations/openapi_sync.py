@@ -1,5 +1,5 @@
 """Conector «Contrato OpenAPI → tareas»: descarga el contrato de una API, detecta los endpoints que el código del
-proyecto aún no usa y los planifica como tareas del orquestador (una por etiqueta, con subtareas por capa).
+proyecto aún no usa y los planifica como tareas de Spec2Ship (una por etiqueta, con subtareas por capa).
 
 Configuración (no secreta) en la entrada del registro de conectores, `type: "openapi"`:
 
@@ -90,7 +90,7 @@ def build_request(url: str, *, method: str = "GET", headers: dict | None = None,
     """Petición saliente con las cabeceras de credenciales como `unredirected`: urllib no las reenvía si el servidor
     responde con una redirección, así un 30x (a otro host o no) nunca se lleva el token del IdP a otro destino."""
     req = urllib.request.Request(url, data=data, method=method)
-    for k, v in {"Accept": "application/json", "User-Agent": "Spec2Ship-AI-Assistant", **(headers or {})}.items():
+    for k, v in {"Accept": "application/json", "User-Agent": "Spec2Ship-Project-Assistant", **(headers or {})}.items():
         if CREDENTIAL_HEADER_RE.search(k):
             req.add_unredirected_header(k, v)
         else:

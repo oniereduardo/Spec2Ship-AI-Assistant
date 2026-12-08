@@ -1,6 +1,6 @@
 # 📋 Estándar Global de Planificación de Tareas (`GLOBAL_TASK_PLANNING_STANDARD`)
 
-> Regla global permanente y obligatoria para **todos los proyectos registrados o futuros** en el orquestador, independientemente del lenguaje, framework o stack tecnológico.
+> Regla global permanente y obligatoria para **todos los proyectos registrados o futuros** en Spec2Ship, independientemente del lenguaje, framework o stack tecnológico.
 
 Toda tarea nueva o refactorizada debe alinearse con la tarjeta del Kanban —donde el icono superior izquierdo ya identifica el proyecto, junto con el código de tarea, estimación en horas, prioridad y progreso de subtareas (`completadas/total`)— y estructurarse estrictamente bajo las 5 secciones siguientes:
 

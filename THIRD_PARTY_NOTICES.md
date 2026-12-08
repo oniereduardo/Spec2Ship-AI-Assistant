@@ -1,6 +1,6 @@
 # Avisos de terceros
 
-Spec2Ship AI Assistant (Licenciamiento Dual: Community Edition bajo PolyForm Noncommercial 1.0.0 en `LICENSE` y Enterprise Edition bajo `LICENSE-COMMERCIAL.md`) incluye, en `defaults/skills/`, habilidades de terceros distribuidas con licencia MIT.
+Spec2Ship Project Assistant (Licenciamiento Dual: Community Edition bajo PolyForm Noncommercial 1.0.0 en `LICENSE` y Enterprise Edition bajo `LICENSE-COMMERCIAL.md`) incluye, en `defaults/skills/`, habilidades de terceros distribuidas con licencia MIT.
 Se conservan sin cambios salvo donde se indica.
 
 | Habilidades | Origen | Licencia |

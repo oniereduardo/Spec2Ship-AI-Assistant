@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from app.core import config as core_config
 from app.core.context import current_workspace_id
-from app.core.events import publish
+from app.core.events import publish, publish_agent_activity
 from app.modules.artifacts import router as artifacts
 from app.modules.integrations import mcps_service
 from app.modules.integrations import openapi_sync as oas
@@ -661,7 +661,7 @@ def _create_tasks_for_missing(
                 project_id=proj["id"],
                 task_id=t["id"],
                 kind="status",
-                agent="Spec2Ship AI Assistant",
+                agent="Spec2Ship Project Assistant",
                 message=f"Tarea planificada desde API Manager «{mgr['name']}» ({n} endpoint{'s' if n != 1 else ''})",
             )
             subs = []
@@ -798,9 +798,7 @@ def sync_manager(mid: str, body: SyncManagerIn | None = None) -> dict[str, Any]:
             )
         ingested_node_ids = [f"canonical:{canonical_resolver.normalize_artifact_key(a)}" for a in artifacts_list[:24]]
         publish("graph.updated", {"project_id": proj["id"], "api_manager_id": mid, "ingested": graph_summary["contracts_detected"]})
-        publish(
-            "graph.activity",
-            {
+        publish_agent_activity({
                 "action": "sync_api_manager",
                 "project_id": proj["id"],
                 "node_id": f"project:{proj['id']}",
@@ -988,9 +986,7 @@ def probe_endpoint(mid: str, body: ProbeEndpointIn, *, human_confirmed: bool = F
 
     norm_path = canonical_resolver.normalize_api_path(body.path)
     ckey = f"api:rest:{body.method}:{norm_path}"
-    publish(
-        "graph.activity",
-        {
+    publish_agent_activity({
             "action": "test_api_endpoint",
             "project_id": pid,
             "node_id": f"canonical:{ckey}",

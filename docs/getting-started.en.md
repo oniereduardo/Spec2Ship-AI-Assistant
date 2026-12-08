@@ -1,4 +1,4 @@
-# Getting Started · Spec2Ship AI Assistant
+# Getting Started · Spec2Ship Project Assistant
 
 > [Leer esta guía en español](getting-started.es.md)
 
@@ -20,14 +20,16 @@ This guide takes you from zero to registering your projects, connecting your AI 
 ### macOS and Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.sh | bash
 ```
 
 ### Windows (PowerShell 5.1+)
 
 ```powershell
-irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-AI-Assistant/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 ```
+
+If something fails, the installer shows a link to report the error and another to the [step-by-step manual install](windows-install.md#instalación-manual) (in Spanish), which you can also choose from the start.
 
 ### What gets installed and where
 
@@ -48,11 +50,11 @@ When you open `http://127.0.0.1:8000` for the first time, a 6-step wizard walks 
 
 1. **Language & workspace folder:** choose your language and point to the folder containing your repositories (e.g. `~/Projects` or `~/workspace`).
 2. **Register projects:** the wizard scans the folder, detects each stack and analyzer (Flutter, Spring Boot, JS/TS, Python, Go, Rust, .NET, Laravel, Django, etc.), and assigns project colors.
-   - After registration, the orchestrator builds the **Use-Case Network** showing modules and cross-module dependencies.
+   - After registration, Spec2Ship builds the **Use-Case Network** showing modules and cross-module dependencies.
    - If your language isn't listed, you can add a declarative analyzer in **Settings › Analyzers** without writing code.
 3. **Configure agents:** pick the tools you use (**Claude Code**, **Antigravity**, **OpenCode**, Cursor, Codex, Gemini CLI, or a custom agent).
    - **Automatic delivery** (Claude Code, Antigravity, and OpenCode): installs a hook/plugin in the agent's config so dashboard messages and plan approvals reach it automatically at the start of each turn. You always get a diff preview first, and a `.orch-bak` backup is saved before modifying any file.
-   - **Orchestrator instructions:** adds a fenced block to the agent's global instructions file (`~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`, or `~/.config/opencode/AGENTS.md`) telling it where the rules live and how to report via `orch`. Existing instructions are never overwritten.
+   - **Spec2Ship instructions:** adds a fenced block to the agent's global instructions file (`~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`, or `~/.config/opencode/AGENTS.md`) telling it where the rules live and how to report via `orch`. Existing instructions are never overwritten.
 4. **Integrations (optional):** connect GitLab, GitHub, or Basecamp. Credentials are stored in your OS keychain (macOS Keychain, Linux Secret Service, or Windows Credential Manager).
 5. **Starter rules:** apply a base rule pack (Neutral, Flutter, Web, or Python) without overwriting existing files.
 6. **Summary & autostart (optional):** optionally enable starting the backend automatically on login.

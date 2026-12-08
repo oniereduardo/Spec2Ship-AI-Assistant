@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from app.core.context import current_workspace_id
-from app.core.events import publish
+from app.core.events import publish, publish_agent_activity
 from app.db.models import normalize_canonical_key
 from app.modules.memory_graph import canonical_resolver, repository
 from app.modules.memory_graph.sync import node_id_project
@@ -85,8 +85,34 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "max_depth": {"type": "integer", "minimum": 1, "maximum": 3, "default": 2},
                 "max_nodes": {"type": "integer", "minimum": 1, "maximum": 100, "default": 24},
                 "max_tokens": {"type": "integer", "minimum": 100, "maximum": 16000, "default": 2000},
+                "known_rules": {
+                    "type": "string",
+                    "description": "Reglas obligatorias que ya tienes (ids separados por comas, o * si ya leíste las core-rules): llegan como referencia, sin extracto, y ahorras tokens.",
+                },
             },
             "required": ["project_id"],
+        },
+    },
+    {
+        "name": "get_task_context",
+        "description": (
+            "Contexto de la memoria para UNA tarea (úsalo al tomar una tarea, antes que get_project_context): parte de "
+            "los módulos que toca, ordena por relevancia para su título y descripción, incluye lo que pasó antes en esos "
+            "módulos (decisiones, reaperturas, fallos de QA, commits) y cabe en ~1.500 tokens. Guarda `version` y "
+            "envíala como since_version al volver a pedirlo: si nada cambió recibes solo «sin cambios»."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "Código de la tarea (ej. S2S-088) o su id numérico."},
+                "project_id": {"type": "string", "description": "Proyecto, si el código pudiera repetirse."},
+                "role": {"type": "string", "description": "Rol del agente (backend_dev, frontend_dev, qa_engineer…)."},
+                "max_tokens": {"type": "integer", "minimum": 400, "maximum": 16000, "default": 1500},
+                "known_rules": {"type": "string", "default": "*",
+                                "description": "Reglas obligatorias que ya tienes (* = todas: llegan como referencia). Vacío para recibir su extracto."},
+                "since_version": {"type": "string", "description": "`version` de la respuesta anterior para esta tarea."},
+            },
+            "required": ["task"],
         },
     },
     {
@@ -173,7 +199,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "node_id": {"type": "string", "description": "ID o canonical_key del nodo (ej. rule:global:02-commit-standard, cap:skill:postgresql)."},
+                "node_id": {"type": "string", "description": "ID o canonical_key del nodo (ej. rule:global:02-commit-standard, cap:skill:postgresql), o task:<código> para leer una tarea anterior completa (ej. task:S2S-088)."},
                 "workspace_id": {"type": "string", "description": "Workspace opcional."},
             },
             "required": ["node_id"],
@@ -304,9 +330,7 @@ def get_ecosystem_neighbors(
     active_ids.extend(f"project:{p['project_id']}" for p in res["upstream"][:8])
     active_ids.extend(f"project:{p['project_id']}" for p in res["downstream"][:8])
     active_ids.extend(c["node_id"] for c in res["shared_contracts"][:16])
-    publish(
-        "graph.activity",
-        {
+    publish_agent_activity({
             "action": "get_ecosystem_neighbors",
             "project_id": project_id,
             "node_id": f"project:{project_id}",
@@ -423,7 +447,7 @@ def inspect_contract(
         "business_rules": rules,
         "breaking_changes": meta.get("breaking_changes") or [],
     }
-    publish("graph.activity", {"action": "inspect_contract", "node_id": node["id"], "canonical_key": res["canonical_key"]})
+    publish_agent_activity({"action": "inspect_contract", "node_id": node["id"], "canonical_key": res["canonical_key"]})
     return res
 
 
@@ -531,9 +555,7 @@ def check_integration_compatibility(
         "details": details,
     }
     active_ids = [f"project:{project_id}", *target_ids[:20]]
-    publish(
-        "graph.activity",
-        {
+    publish_agent_activity({
             "action": "check_integration_compatibility",
             "project_id": project_id,
             "node_id": f"project:{project_id}",
@@ -550,6 +572,7 @@ def get_project_context(
     max_depth: int = 2,
     max_nodes: int = 24,
     max_tokens: int = 2000,
+    known_rules: str | None = None,
 ) -> dict[str, Any]:
     """Devuelve contexto priorizado del proyecto desde ContextBuilder (emite SSE graph.activity)."""
     from app.modules.memory_graph import service as graph_service
@@ -561,6 +584,7 @@ def get_project_context(
         max_depth=max(1, min(3, max_depth)),
         max_nodes=max(1, min(100, max_nodes)),
         max_tokens=max(100, min(16000, max_tokens)),
+        known_rules=known_rules,
     )
 
 
@@ -668,6 +692,17 @@ def read_memory_node(
     from app.core import config as core_config
 
     ws = workspace_id or current_workspace_id()
+    if node_id.startswith("task:"):  # S2S-088: las líneas de memoria de tareas remiten a la tarea completa
+        from app.modules.memory_graph.task_memory import task_summary
+
+        with repository.session() as conn:
+            task = task_summary(conn, node_id.split(":", 1)[1])
+        if not task:
+            raise HTTPException(404, f"Tarea '{node_id}' no encontrada")
+        publish_agent_activity({"action": "read_memory_node", "project_id": task["project_id"],
+                                "node_id": node_id, "node_ids": [f"project:{task['project_id']}"]})
+        return {**task, "workspace_id": ws, "canonical_key": task["id"], "tags": [], "mandatory": False, "path": "",
+                "connected_projects": [task["project_id"]], "edges": []}
     norm_key = normalize_canonical_key(node_id)
     with repository.session() as conn:
         node = repository.row(
@@ -703,9 +738,7 @@ def read_memory_node(
         if _pid_from_node(e["source"]) or _pid_from_node(e["target"])
     })
     active_ids = [node["id"], *(f"project:{pid}" for pid in connected_projects[:12])]
-    publish(
-        "graph.activity",
-        {
+    publish_agent_activity({
             "action": "read_memory_node",
             "project_id": node.get("project_id") or (connected_projects[0] if len(connected_projects) == 1 else ""),
             "node_id": node["id"],
@@ -758,6 +791,20 @@ def _dispatch_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             max_depth=int(arguments.get("max_depth", 2)),
             max_nodes=int(arguments.get("max_nodes", 24)),
             max_tokens=int(arguments.get("max_tokens", 2000)),
+            known_rules=(",".join(arguments["known_rules"]) if isinstance(arguments.get("known_rules"), list)
+                         else arguments.get("known_rules")),
+        )
+    if name == "get_task_context":
+        from app.modules.memory_graph.task_context import get_task_context
+
+        kr = arguments.get("known_rules", "*")
+        return get_task_context(
+            task=str(arguments["task"]),
+            project_id=arguments.get("project_id"),
+            role=arguments.get("role"),
+            max_tokens=int(arguments.get("max_tokens", 1500)),
+            known_rules=",".join(kr) if isinstance(kr, list) else kr,
+            since_version=arguments.get("since_version"),
         )
     if name == "search_memory_graph":
         return search_memory_graph(
@@ -861,16 +908,33 @@ router = APIRouter(prefix="/api/mcp", tags=["mcp"])
 
 
 @router.post("")
-def mcp_http_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
+def mcp_http_endpoint(payload: dict[str, Any]) -> Any:
     """Endpoint HTTP JSON-RPC 2.0 del servidor MCP federado de Spec2Ship."""
+    # Notificaciones (sin id): MCP Streamable HTTP pide 202 sin cuerpo; responder con JSON confunde a los clientes
+    if isinstance(payload, dict) and "id" not in payload and str(payload.get("method") or "").startswith("notifications/"):
+        from fastapi import Response
+
+        return Response(status_code=202)
     return handle_mcp_jsonrpc(payload)
+
+
+@router.get("")
+def mcp_http_stream() -> Any:
+    """Sin flujo SSE del servidor: 405, como indica MCP Streamable HTTP (un 404 parecía que el servidor no existía)."""
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"detail": "Este servidor MCP no abre un flujo SSE: usa POST"}, status_code=405, headers={"Allow": "POST"})
 
 
 def run_stdio() -> None:
     """Ejecuta el servidor MCP sobre stdin/stdout (para Cursor, Claude Desktop, Antigravity, VS Code)."""
+    import os
+
+    from app.core.events import set_caller
     from app.db import init_db
 
     init_db()
+    set_caller("mcp", os.environ.get("ORCH_AGENT", ""))
     for line in sys.stdin:
         raw = line.strip()
         if not raw:

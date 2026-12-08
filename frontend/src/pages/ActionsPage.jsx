@@ -17,7 +17,7 @@ const GRID = 'minmax(260px, 1.8fr) minmax(150px, .9fr) 132px 112px'
 // [id, titleEs, titleEn, método, descEs, descEn, params, external, endpoint, bodyFn]
 const BUILTIN_ACTIONS = [
   ['workflow-status', 'Estado del flujo', 'Workflow status', 'GET', 'Tareas activas por proyecto y agente, y último relevo', 'Active tasks by project and agent, plus latest handoff', [], false, '/api/actions/workflow-status'],
-  ['project-map', 'Mapa del proyecto', 'Project map', 'POST', 'Regenera el mapa de arquitectura del proyecto en el orquestador', 'Regenerates the project architecture map inside the orchestrator', ['PROJECT'], false, '/api/actions/project-map', (c) => ({ project_id: c.project })],
+  ['project-map', 'Mapa del proyecto', 'Project map', 'POST', 'Regenera el mapa de arquitectura del proyecto en Spec2Ship', 'Regenerates the project architecture map inside Spec2Ship', ['PROJECT'], false, '/api/actions/project-map', (c) => ({ project_id: c.project })],
   ['monthly-report', 'Reporte mensual', 'Monthly report', 'POST', 'Reúne tareas cerradas y commits del mes para el reporte', 'Collects closed tasks and commits for the monthly report', ['PROJECT_OR_ALL', 'MONTH'], false, '/api/actions/monthly-report', (c) => ({ month: c.month, project_id: c.project || 'all' })],
   ['graph-sync', 'Sincronizar red', 'Sync network', 'POST', 'Regenera los módulos y dependencias de la red desde el código', 'Rebuilds use-case network modules and dependencies from code', ['PROJECT'], false, '/api/graph/sync', (c) => ({ project_id: c.project })],
 ]

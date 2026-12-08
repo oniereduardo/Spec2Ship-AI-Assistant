@@ -1,4 +1,4 @@
-# Protocolo de trabajo con el orquestador
+# Protocolo de trabajo con Spec2Ship
 
 Reglas para cualquier agente de IA que trabaje en estos proyectos.
 

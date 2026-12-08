@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arranca el backend de Spec2Ship AI Assistant en segundo plano (sirve también el panel compilado).
+# Arranca el backend de Spec2Ship Project Assistant en segundo plano (sirve también el panel compilado).
 #   ./start.sh                    solo backend → http://127.0.0.1:$ORCH_PORT (por defecto 8000)
 #   ./start.sh --dev              además el servidor de desarrollo del panel (Vite, :5173)
 #   ./start.sh --open             abre el panel web en el navegador al terminar
@@ -18,6 +18,78 @@ if [[ -t 1 ]]; then
 else
   C_RED=''; C_GREEN=''; C_YELLOW=''; C_CYAN=''; C_NC=''
 fi
+
+# Cabecera de marca (isotipo + «S2S Project Assistant»)
+# >>> s2s-banner (generado por scripts/brand/terminal_banner.py --write; no editar a mano)
+S2S_BANNER_ROWS=(
+  '0--0--2a-3a-3a-1ab3b-3b-3b-3b-3b-1bc3c-3c-3c-3c-3c-1cd3d-3d-3d-2d-'
+  '2a-3a-3a-1ab3b-3b-3b-3b-3b-1bc1cW3W-3W-1cW3c-1cd3d-3d-3d-3d-1de3e-3e-2e-'
+  '3a-1ab3b-3b-3b-3b-3b-1bc3c-3c-3c-1WL1WL1cd3d-3d-3d-3d-1de3e-3e-3e-3e-3e-0--0--0--0--2--3--3--3--3--3--3--2--0--0--2a-3a-3a-1ab3b-3b-1bc2c-0--0--2--3--3--3--3--3--3--2--'
+  '3b-3b-3b-3b-3b-1bc3c-1cW1cW1cW1cW1LW1LW1dW1dW1dW1dW3e-3e-3e-3e-3e-1ef3f-0--0--0--0--3--3--0--0--0--0--1--1--0--0--1a-1a-0--0--0--0--3c-1cd0--0--3--3--0--0--0--0--1--1--'
+  '3b-3b-1bW1bW3c-3c-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3e-3e-1eW1fW3f-3f-0--0--0--0--3--3--0--0--0--0--0--0--0--0--0--0--0--0--0--0--3d-3d-0--0--3--3--'
+  '3b-1bc1Wc1Wc1cL3c-3W-3W-3W-1Wd1Wd3W-3W-1We1We3W-3W-3W-1ef1fL1Wf1Wf3f-3f-0--0--0--0--1--3--3--3--3--3--3--2--0--0--2c-3c-3c-1cd3d-3d-1de1e-0--0--1--3--3--3--3--3--3--2--'
+  '3c-3c-3c-3c-3W-3W-3W-3W-3W-3d-1de3W-3W-3e-3e-3W-3W-3W-3W-3W-3f-3f-1fg3g-0--0--0--0--0--0--0--0--0--0--3--3--0--0--3c-1cd0--0--0--0--0--0--0--0--0--0--0--0--0--0--3--3--'
+  '3c-3c-3c-1cd1WL1Wd3W-3W-3W-1eW1eW3W-3W-1eW1eW3W-3W-3W-1Wf1WL1fg3g-3g-3g-0--0--0--0--2--2--0--0--0--0--3--3--0--0--3d-3d-0--0--0--0--0--0--0--0--2--2--0--0--0--0--3--3--'
+  '3c-1cd3W-3W-3d-3d-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-3W-1fg3g-3W-3W-3g-3g-0--0--0--0--1--3--3--3--3--3--3--1--0--0--1de3e-3e-3e-1ef3f-3f-1fg0--0--1--3--3--3--3--3--3--1--'
+  '3d-3d-3d-3d-1de3e-3e-1We1We1We1Wf1Wf1Wf1Wf1Wf1Wf1Wg3g-3g-3g-3g-3g-1gh3h-'
+  '1d-3d-1de3e-3e-3e-3e-3e-1ef3f-3f-3f-3f-3f-1fg3g-3g-3g-3g-3g-1gh3h-3h-1h-0--0--0--0--Pa-0a-Ra-0a-Oa-0b-Jb-0b-Eb-0c-Cc-0c-Tc-0d-0d-0d-Ad-0e-Se-0e-Se-0f-If-0f-Sf-0g-Tg-0g-Ag-0h-Nh-0h-Th-'
+  '0--0--1e-3e-3e-3e-1ef3f-3f-3f-3f-3f-1fg3g-3g-3g-3g-3g-1gh3h-3h-1h-'
+)
+S2S_BANNER_WIDTH=61
+s2s_banner_color() {
+  case "$1" in
+    a) S2S_TC='147;147;248'; S2S_C256=105 ;;
+    b) S2S_TC='138;138;243'; S2S_C256=105 ;;
+    c) S2S_TC='130;130;237'; S2S_C256=105 ;;
+    d) S2S_TC='121;121;232'; S2S_C256=104 ;;
+    e) S2S_TC='112;112;227'; S2S_C256=62 ;;
+    f) S2S_TC='103;103;222'; S2S_C256=62 ;;
+    g) S2S_TC='95;95;216'; S2S_C256=62 ;;
+    h) S2S_TC='86;86;211'; S2S_C256=62 ;;
+    W) S2S_TC='255;255;255'; S2S_C256=231 ;;
+    L) S2S_TC='228;228;250'; S2S_C256=255 ;;
+  esac
+}
+# Pinta la cabecera centrada. Solo en una terminal con color (no en logs, tuberías ni con NO_COLOR).
+# ORCH_BANNER=truecolor|256|off fuerza el modo; COLUMNS fija el ancho (tests).
+s2s_banner_sgr() {
+  local f b
+  if [ "$1" = "-" ]; then f=39; else
+    s2s_banner_color "$1"
+    if [ "$3" = truecolor ]; then f="38;2;$S2S_TC"; else f="38;5;$S2S_C256"; fi
+  fi
+  if [ "$2" = "-" ]; then b=49; else
+    s2s_banner_color "$2"
+    if [ "$3" = truecolor ]; then b="48;2;$S2S_TC"; else b="48;5;$S2S_C256"; fi
+  fi
+  S2S_SGR=$'\033'"[${f};${b}m"
+}
+s2s_banner() {
+  local mode="${ORCH_BANNER:-}" cols pad row out cur g fg bg i n
+  if [ -z "$mode" ]; then
+    if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ] || [ "${TERM:-dumb}" = dumb ]; then return 0; fi
+    case "${COLORTERM:-}" in truecolor|24bit) mode=truecolor ;; *) mode=256 ;; esac
+  fi
+  if [ "$mode" = off ]; then return 0; fi
+  cols="${COLUMNS:-}"
+  if [ -z "$cols" ]; then cols=$(tput cols 2>/dev/null || echo 80); fi
+  pad=$(( (cols - S2S_BANNER_WIDTH) / 2 ))
+  if [ "$pad" -lt 0 ]; then pad=0; fi
+  printf '\n'
+  for row in "${S2S_BANNER_ROWS[@]}"; do
+    out=""; cur=""; n=${#row}; i=0
+    while [ "$i" -lt "$n" ]; do
+      g=${row:$i:1}; fg=${row:$((i + 1)):1}; bg=${row:$((i + 2)):1}
+      if [ "$fg$bg" != "$cur" ]; then s2s_banner_sgr "$fg" "$bg" "$mode"; out="${out}${S2S_SGR}"; cur="$fg$bg"; fi
+      # Llaves obligatorias: bash 3.2 lee los bytes de ▀ como parte del nombre si se escribe $out▀
+      case "$g" in 0) out="${out} " ;; 1) out="${out}▀" ;; 2) out="${out}▄" ;; 3) out="${out}█" ;; *) out="${out}${g}" ;; esac
+      i=$((i + 3))
+    done
+    printf '%*s\033[1m%s\033[0m\n' "$pad" '' "$out"
+  done
+  printf '\n'
+}
+# <<< s2s-banner
 
 DEV=0
 OPEN_PANEL=0
@@ -209,7 +281,7 @@ EOF
     mkdir -p "$unit_dir"
     cat > "$unit" <<EOF
 [Unit]
-Description=Spec2Ship AI Assistant One-Shot Auto-Start
+Description=Spec2Ship Project Assistant One-Shot Auto-Start
 
 [Service]
 Type=oneshot
@@ -267,9 +339,9 @@ preflight_check() {
   # 2) Bloquear arranque si hay un reinicio pendiente (wsl_pending_reboot=true)
   if [[ "$ST_WSL_PENDING" == "true" ]]; then
     printf '\n%s⚠ ARRANQUE BLOQUEADO: hay un reinicio pendiente de WSL/sistema (wsl_pending_reboot=true).%s\n' "$C_YELLOW" "$C_NC" >&2
-    printf '  Reinicia el equipo antes de iniciar Spec2Ship AI Assistant.\n' >&2
+    printf '  Reinicia el equipo antes de iniciar Spec2Ship Project Assistant.\n' >&2
     if [[ "$PREFLIGHT_ONLY" == "0" && -t 0 && -z "${CI:-}" && "${ORCH_NON_INTERACTIVE:-0}" != "1" ]]; then
-      printf '  ¿Deseas reiniciar ahora y programar el auto-arranque temporal del orquestador? [S/n] '
+      printf '  ¿Deseas reiniciar ahora y programar el auto-arranque temporal de Spec2Ship? [S/n] '
       local ans=""
       read -r ans || ans=""
       if is_yes "$ans" "S"; then
@@ -323,6 +395,9 @@ fi
 if [[ "$PREFLIGHT_ONLY" == "1" ]]; then
   printf '%s✓ Pre-flight check completado sin bloqueos.%s\n' "$C_GREEN" "$C_NC"
   exit 0
+fi
+if [[ -z "${ORCH_BANNER_SHOWN:-}" ]]; then
+  s2s_banner
 fi
 
 # ============================================================================

@@ -18,7 +18,7 @@ from typing import Any
 from app.core import settings
 from app.core import secrets
 
-UA = "Spec2Ship AI Assistant (local)"
+UA = "Spec2Ship Project Assistant (local)"
 
 PROVIDER_SPECS: dict[str, dict[str, Any]] = {
     "jira": {

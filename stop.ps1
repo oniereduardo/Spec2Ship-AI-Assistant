@@ -1,4 +1,4 @@
-# Detiene el backend (y el frontend de desarrollo) arrancados con start.ps1 (Windows).
+﻿# Detiene el backend (y el frontend de desarrollo) arrancados con start.ps1 (Windows).
 $App = $PSScriptRoot
 . (Join-Path $App 'bin\_env.ps1')
 foreach ($svc in 'backend', 'frontend') {
@@ -9,7 +9,7 @@ foreach ($svc in 'backend', 'frontend') {
     Remove-Item $pidfile -Force
   }
 }
-# Por si se arrancó a mano o con el arranque automático: lo que escuche en el puerto del orquestador.
+# Por si se arrancó a mano o con el arranque automático: lo que escuche en el puerto de Spec2Ship.
 try {
   Get-NetTCPConnection -LocalPort ([int]$env:ORCH_PORT) -State Listen -ErrorAction Stop |
     ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }

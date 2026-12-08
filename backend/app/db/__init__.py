@@ -1,4 +1,4 @@
-"""Capa de base de datos del orquestador (SQLAlchemy 2, modelos, sesión y helpers)."""
+"""Capa de base de datos de Spec2Ship (SQLAlchemy 2, modelos, sesión y helpers)."""
 from . import session as _session
 from .helpers import JSON_COLUMNS, JSON_LIST_COLUMNS, now, row, rows
 from .models import (

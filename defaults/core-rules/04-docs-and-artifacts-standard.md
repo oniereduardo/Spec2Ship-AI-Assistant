@@ -1,6 +1,6 @@
 # 📚 Estándar Global de Artefactos, Nomenclatura y Documentación Viva (`GLOBAL_DOCS_AND_ARTIFACTS_STANDARD`)
 
-> Regla global permanente y obligatoria para **todos los proyectos registrados o futuros** en el orquestador, independientemente del stack tecnológico. Reemplaza cualquier convención anterior sobre nombres de artefactos.
+> Regla global permanente y obligatoria para **todos los proyectos registrados o futuros** en Spec2Ship, independientemente del stack tecnológico. Reemplaza cualquier convención anterior sobre nombres de artefactos.
 
 ---
 

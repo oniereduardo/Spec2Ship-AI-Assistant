@@ -54,7 +54,7 @@ export function PairBrowser({ onPaired, intro = true }) {
       {how && (
         <span style={{ fontSize: 12.5 }}>
           {how === 'terminal'
-            ? L('Escribe el código que ha aparecido en la terminal donde arrancaste el orquestador.', 'Type the code shown in the terminal where you started the orchestrator.')
+            ? L('Escribe el código que ha aparecido en la terminal donde arrancaste Spec2Ship.', 'Type the code shown in the terminal where you started Spec2Ship.')
             : L('Escribe el código que ha aparecido en la ventana del sistema. Caduca en 2 minutos.', 'Type the code shown in the system window. It expires in 2 minutes.')}
         </span>
       )}

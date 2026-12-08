@@ -6,7 +6,7 @@ import { Btn, Modal } from "@/shared/components/Form";
 import Icon, { Spinner } from "@/shared/components/Icons";
 import { AgentAvatar, IntegrationLogo } from "@/shared/components/Shared";
 
-/** Modal para importar al orquestador los servidores MCP configurados en los agentes conectados. */
+/** Modal para importar a Spec2Ship los servidores MCP configurados en los agentes conectados. */
 export default function ImportAgentMcpsModal({ onClose, onImported }) {
   const { L } = useT();
   const toast = useToast();
@@ -162,7 +162,7 @@ export default function ImportAgentMcpsModal({ onClose, onImported }) {
       ) : agents.length === 0 ? (
         <div style={{ padding: "24px 14px", borderRadius: 10, border: "1px dashed var(--line)", textAlign: "center", color: "var(--muted)", fontSize: 12.5 }}>
           {L(
-            "Aún no tienes agentes configurados en el orquestador. Añade uno en Ajustes › Configurar agentes.",
+            "Aún no tienes agentes configurados en Spec2Ship. Añade uno en Ajustes › Configurar agentes.",
             "You do not have any agents configured yet. Add one in Settings › Configure agents.",
           )}
         </div>

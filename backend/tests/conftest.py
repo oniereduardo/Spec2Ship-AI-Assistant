@@ -1,6 +1,7 @@
-"""Entorno aislado: cada ejecución usa un ORCH_ROOT temporal con dos repos git de juguete.
+"""Entorno aislado: cada ejecución usa un ORCH_ROOT y una carpeta personal (HOME) temporales, con dos repos git de juguete.
 
-Nunca toca ~/.ai-orchestrator real (ni su base de datos, config.json, registro MCP o artefactos).
+Nunca toca ~/.ai-orchestrator real (ni su base de datos, config.json, registro MCP o artefactos) ni los archivos
+de instrucciones de los agentes en la carpeta personal.
 """
 import json
 import os
@@ -15,6 +16,30 @@ ROOT = Path(tempfile.mkdtemp(prefix="orch-test-"))
 os.environ["ORCH_ROOT"] = str(ROOT)
 os.environ["ORCH_DB"] = str(ROOT / "projects" / "orchestrator.db")
 os.environ["ORCH_SECRETS"] = "file"  # nunca tocar el llavero real del sistema
+# Carpeta personal temporal: los archivos de instrucciones, hooks y MCP de los agentes (~/.claude/CLAUDE.md,
+# ~/.gemini/GEMINI.md…) nunca son los reales, aunque el backend los actualice al arrancar (S2S-086).
+_REAL_HOME = Path.home()
+os.environ["ORCH_REAL_HOME"] = str(_REAL_HOME)  # para leer configuración propia de las pruebas (private-terms.txt)
+os.environ["HOME"] = os.environ["USERPROFILE"] = str(ROOT / "home")
+(ROOT / "home").mkdir(parents=True, exist_ok=True)
+# Las cachés sí son las reales (gramáticas de tree-sitter de los extractores): descargarlas en cada ejecución es lento
+# y sin red falla. Solo cachés: nada de configuración de agentes.
+os.environ.setdefault("XDG_CACHE_HOME", str(_REAL_HOME / ".cache"))
+if (_REAL_HOME / "Library" / "Caches").is_dir():
+    (ROOT / "home" / "Library").mkdir(exist_ok=True)
+    (ROOT / "home" / "Library" / "Caches").symlink_to(_REAL_HOME / "Library" / "Caches", target_is_directory=True)
+if os.name == "nt":
+    # Windows resuelve la caché de las gramáticas (%LOCALAPPDATA%) a partir del perfil del proceso: con el USERPROFILE
+    # temporal apuntaba a una carpeta inexistente, no cargaba ninguna gramática y Java (sin plan B por regex) no
+    # detectaba contratos. Unión de directorios (no requiere permisos de administrador) a la carpeta real.
+    _local = Path(os.environ.get("LOCALAPPDATA") or _REAL_HOME / "AppData" / "Local")
+    (ROOT / "home" / "AppData").mkdir(exist_ok=True)
+    if _local.is_dir():
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(ROOT / "home" / "AppData" / "Local"), str(_local)],
+                       capture_output=True, check=False)
+        os.environ["LOCALAPPDATA"] = str(_local)
+    (ROOT / "home" / "AppData" / "Local").mkdir(exist_ok=True)
+os.environ.setdefault("GIT_CONFIG_NOSYSTEM", "1")
 
 REAL = Path(__file__).resolve().parents[2]  # ~/.ai-orchestrator
 

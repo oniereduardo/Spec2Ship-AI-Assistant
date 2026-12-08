@@ -331,7 +331,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
       Notification.permission === "granted"
     ) {
       try {
-        new Notification("Spec2Ship AI Assistant", {
+        new Notification("Spec2Ship Project Assistant", {
           body,
           tag: `s2s-test-${Date.now()}`,
         });
@@ -342,7 +342,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
     }
     try {
       await api.post("/api/actions/notify", {
-        title: "Spec2Ship AI Assistant",
+        title: "Spec2Ship Project Assistant",
         message: body,
       });
       toast(
@@ -490,8 +490,8 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
         <CardHead
           title={L("Conexión", "Connection")}
           sub={L(
-            "Cómo habla el panel con el backend local del orquestador.",
-            "How the dashboard connects to the local orchestrator backend.",
+            "Cómo habla el panel con el backend local de Spec2Ship.",
+            "How the dashboard connects to the local Spec2Ship backend.",
           )}
           right={
             <span
@@ -842,8 +842,8 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
                 className="hv"
                 onClick={() => setDeleteProjectTarget(p)}
                 title={L(
-                  `Eliminar ${p.name} del orquestador`,
-                  `Delete ${p.name} from orchestrator`,
+                  `Eliminar ${p.name} de Spec2Ship`,
+                  `Delete ${p.name} from Spec2Ship`,
                 )}
                 aria-label={L(
                   `Eliminar ${p.name}`,
@@ -1776,12 +1776,12 @@ function AgentConfigCard({
       title:
         action === "install"
           ? L(
-              `¿Añadir indicaciones del orquestador a ${agent.name}?`,
-              `Add orchestrator instructions to ${agent.name}?`,
+              `¿Añadir indicaciones de Spec2Ship a ${agent.name}?`,
+              `Add Spec2Ship instructions to ${agent.name}?`,
             )
           : L(
-              `¿Retirar indicaciones del orquestador de ${agent.name}?`,
-              `Remove orchestrator instructions from ${agent.name}?`,
+              `¿Retirar indicaciones de Spec2Ship de ${agent.name}?`,
+              `Remove Spec2Ship instructions from ${agent.name}?`,
             ),
       detail: L(
         "Se actualiza el archivo global de instrucciones del agente y se guarda copia de respaldo.",
@@ -1888,6 +1888,7 @@ function AgentConfigCard({
 
   const instLabel = {
     installed: [L("Añadidas", "Added"), "#2FB67C"],
+    outdated: [L("Desactualizadas", "Outdated"), "#D29922"],
     manual: [L("Manuales", "Manual"), "#D29922"],
     missing: [L("Sin añadir", "Not added"), "var(--muted)"],
     unsupported: [L("No disponible", "Unavailable"), "var(--muted)"],
@@ -2253,8 +2254,8 @@ function AgentConfigCard({
                 >
                   <span style={{ fontSize: 12.5, fontWeight: 500 }}>
                     {L(
-                      "Indicaciones del orquestador",
-                      "Orchestrator instructions",
+                      "Indicaciones de Spec2Ship",
+                      "Spec2Ship instructions",
                     )}
                   </span>
                   <span
@@ -2272,12 +2273,12 @@ function AgentConfigCard({
                       onClick={() => applyInstructions("install")}
                       style={{ padding: "5px 10px", fontSize: 12 }}
                     >
-                      {agent.instructions === "installed"
+                      {agent.instructions === "installed" || agent.instructions === "outdated"
                         ? L("Actualizar indicaciones", "Update instructions")
                         : L("Añadir indicaciones", "Add instructions")}
                     </Btn>
                   )}
-                  {agent.instructions === "installed" && (
+                  {(agent.instructions === "installed" || agent.instructions === "outdated") && (
                     <button
                       type="button"
                       className="hv"
@@ -4898,8 +4899,8 @@ function SystemSection() {
       ok: enabling ? L("Activar", "Turn on") : L("Desactivar", "Turn off"),
       title: enabling
         ? L(
-            "¿Arrancar el orquestador al iniciar sesión?",
-            "Start the orchestrator when you log in?",
+            "¿Arrancar Spec2Ship al iniciar sesión?",
+            "Start Spec2Ship when you log in?",
           )
         : L(
             "¿Dejar de arrancarlo al iniciar sesión?",
@@ -4907,12 +4908,12 @@ function SystemSection() {
           ),
       detail: enabling
         ? L(
-            "El orquestador se iniciará automáticamente en segundo plano la próxima vez que inicies sesión.",
-            "The orchestrator will start automatically in the background the next time you log in.",
+            "Spec2Ship se iniciará automáticamente en segundo plano la próxima vez que inicies sesión.",
+            "Spec2Ship will start automatically in the background the next time you log in.",
           )
         : L(
-            "El orquestador sigue abierto ahora; solo dejará de arrancar automáticamente al iniciar sesión.",
-            "The orchestrator keeps running now; it will just stop starting automatically at login.",
+            "Spec2Ship sigue abierto ahora; solo dejará de arrancar automáticamente al iniciar sesión.",
+            "Spec2Ship keeps running now; it will just stop starting automatically at login.",
           ),
       prefix: "POST",
       command: "/api/system/autostart",
@@ -4952,8 +4953,8 @@ function SystemSection() {
         <CardHead
           title={L("Comprobaciones", "System checks")}
           sub={L(
-            "Lo que el orquestador necesita de tu equipo. El panel no instala programas: si falta algo, aquí se explica qué.",
-            "What the orchestrator needs on your machine. The dashboard does not install software: if anything is missing, it is explained here.",
+            "Lo que Spec2Ship necesita de tu equipo. El panel no instala programas: si falta algo, aquí se explica qué.",
+            "What Spec2Ship needs on your machine. The dashboard does not install software: if anything is missing, it is explained here.",
           )}
           right={
             data && (
@@ -5044,7 +5045,7 @@ function SystemSection() {
                 className="mono"
                 style={{ fontSize: 11, color: "var(--muted)" }}
               >
-                Spec2Ship AI Assistant {data.version}
+                Spec2Ship Project Assistant {data.version}
               </span>
             )
           }
@@ -5058,8 +5059,8 @@ function SystemSection() {
                   `Not available on ${auto.os}.`,
                 )
               : L(
-                  "Abre el orquestador en segundo plano cada vez que entras en tu equipo, sin tener que iniciarlo manualmente.",
-                  "Opens the orchestrator in the background every time you log in, without starting it manually.",
+                  "Abre Spec2Ship en segundo plano cada vez que entras en tu equipo, sin tener que iniciarlo manualmente.",
+                  "Opens Spec2Ship in the background every time you log in, without starting it manually.",
                 )
           }
         >
@@ -5232,8 +5233,8 @@ function SystemSection() {
       <Card>
         <CardHead
           title={L(
-            "Indicaciones del orquestador por agente",
-            "Orchestrator instructions per agent",
+            "Indicaciones de Spec2Ship por agente",
+            "Spec2Ship instructions per agent",
           )}
           sub={L(
             "Bloque de instrucciones globales de cada agente con las reglas y cómo informar. El resto de su configuración no se toca y antes se guarda una copia de seguridad.",
@@ -5348,10 +5349,10 @@ function SystemSection() {
 
       <Card>
         <CardHead
-          title={L("Autodiagnóstico del orquestador", "Orchestrator self-test")}
+          title={L("Autodiagnóstico de Spec2Ship", "Spec2Ship self-test")}
           sub={L(
-            "Ejecuta las pruebas automáticas del orquestador sobre una copia temporal (no toca tus datos).",
-            "Runs automated orchestrator tests on a temporary copy without touching your real data.",
+            "Ejecuta las pruebas automáticas de Spec2Ship sobre una copia temporal (no toca tus datos).",
+            "Runs automated Spec2Ship tests on a temporary copy without touching your real data.",
           )}
           right={
             <Btn

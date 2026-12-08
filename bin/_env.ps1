@@ -1,4 +1,4 @@
-﻿# Variables comunes de los scripts de Spec2Ship AI Assistant en Windows (se carga con «. _env.ps1»).
+﻿# Variables comunes de los scripts de Spec2Ship Project Assistant en Windows (se carga con «. _env.ps1»).
 #   ORCH_ROOT  carpeta de datos (por defecto %USERPROFILE%\.ai-orchestrator)
 #   ORCH_PORT  puerto del backend: variable de entorno, «port» en config.json o 8000
 if (-not $env:ORCH_ROOT) { $env:ORCH_ROOT = Join-Path $env:USERPROFILE '.ai-orchestrator' }

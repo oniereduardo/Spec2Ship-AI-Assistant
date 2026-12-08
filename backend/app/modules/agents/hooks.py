@@ -103,10 +103,10 @@ function fetchInbox(cwd) {{
 
 def opencode_plugin(agent: str, major: int | None = None) -> str:
     major = opencode_major() if major is None else major
-    head = f"// Instalado por Spec2Ship AI Assistant: inyecta en el contexto los mensajes del panel para {agent}.\n"
+    head = f"// Instalado por Spec2Ship Project Assistant: inyecta en el contexto los mensajes del panel para {agent}.\n"
     if major >= 2:
         # OpenCode 2.x: un único servidor atiende todas las carpetas; la carpeta de cada sesión (y con ella el
-        # proyecto del orquestador) se obtiene de la propia sesión.
+        # proyecto de Spec2Ship) se obtiene de la propia sesión.
         return head + f"// Formato de plugin de OpenCode 2.x.\n" + _opencode_fetch(agent) + '''
 async function sessionDir(api, cache, sessionID) {
   if (!sessionID) return "";
@@ -136,7 +136,7 @@ export default {
       if (ctx.sessionID && api.session?.synthetic) {
         try {
           Promise.resolve(api.session.synthetic({
-            sessionID: ctx.sessionID, text, description: "📬 Buzón del orquestador", resume: false,
+            sessionID: ctx.sessionID, text, description: "📬 Buzón de Spec2Ship", resume: false,
           })).catch(() => {});
         } catch {}
       }
@@ -162,7 +162,7 @@ export default OrchInboxPlugin;
 def _shell_hook(agent: str, flag: str = "=plain") -> str:
     return (
         "#!/usr/bin/env sh\n"
-        f"# Instalado por Spec2Ship AI Assistant: entrega automática del buzón para {agent}.\n"
+        f"# Instalado por Spec2Ship Project Assistant: entrega automática del buzón para {agent}.\n"
         f"{_cmd(agent, flag)}\n"
     )
 
