@@ -28,6 +28,17 @@ os.environ.setdefault("XDG_CACHE_HOME", str(_REAL_HOME / ".cache"))
 if (_REAL_HOME / "Library" / "Caches").is_dir():
     (ROOT / "home" / "Library").mkdir(exist_ok=True)
     (ROOT / "home" / "Library" / "Caches").symlink_to(_REAL_HOME / "Library" / "Caches", target_is_directory=True)
+if os.name == "nt":
+    # Windows resuelve la caché de las gramáticas (%LOCALAPPDATA%) a partir del perfil del proceso: con el USERPROFILE
+    # temporal apuntaba a una carpeta inexistente, no cargaba ninguna gramática y Java (sin plan B por regex) no
+    # detectaba contratos. Unión de directorios (no requiere permisos de administrador) a la carpeta real.
+    _local = Path(os.environ.get("LOCALAPPDATA") or _REAL_HOME / "AppData" / "Local")
+    (ROOT / "home" / "AppData").mkdir(exist_ok=True)
+    if _local.is_dir():
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(ROOT / "home" / "AppData" / "Local"), str(_local)],
+                       capture_output=True, check=False)
+        os.environ["LOCALAPPDATA"] = str(_local)
+    (ROOT / "home" / "AppData" / "Local").mkdir(exist_ok=True)
 os.environ.setdefault("GIT_CONFIG_NOSYSTEM", "1")
 
 REAL = Path(__file__).resolve().parents[2]  # ~/.ai-orchestrator

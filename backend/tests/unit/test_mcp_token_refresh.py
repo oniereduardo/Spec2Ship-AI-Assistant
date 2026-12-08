@@ -1,5 +1,6 @@
 """Token del MCP del orquestador en las configuraciones de los agentes: se repara al arrancar y al regenerarlo."""
 import json
+from pathlib import Path
 
 from app.core import settings
 from app.modules.integrations import mcps_service
@@ -34,7 +35,7 @@ def test_refresh_updates_only_stale_local_entries(tmp_path, monkeypatch):
     oc, ag, ok, bad = _configs(tmp_path, monkeypatch, token)
     before_ok = ok.read_text()
     fixed = mcps_service.refresh_local_mcp_headers()
-    assert sorted((f["file"].rsplit("/", 1)[-1], f["entry"]) for f in fixed) == [
+    assert sorted((Path(f["file"]).name, f["entry"]) for f in fixed) == [
         ("mcp_config.json", "spec2ship-memory-graph"), ("opencode.json", "spec2ship-memory-graph")]
     o = json.loads(oc.read_text())["mcp"]
     assert o["spec2ship-memory-graph"]["headers"] == {"X-Orchestrator-Client": "mcp", "X-Orchestrator-Agent": "OpenCode",
