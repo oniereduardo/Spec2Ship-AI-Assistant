@@ -69,12 +69,13 @@ def block(agent: str, lang: str | None = None) -> str:
 
 You are **{agent}**. In the projects registered in Spec2Ship (`{orch_projects}`):
 
-1. Read `{root}/ORCHESTRATOR.md` and follow `{root}/core-rules/00-orchestrator-protocol.md` plus the mandatory global standards (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
+1. Read `{root}/ORCHESTRATOR.md` and follow `{root}/core-rules/00-orchestrator-protocol.md` plus the mandatory global standards (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`, `05-task-classification-standard.md`).
 2. **Memory-First, per task**: when you take a task and before exploring the code, ask Spec2Ship's memory for its context: `spec2ship-memory-graph` MCP → `get_task_context` (`task` = its code, `role`) or `{orch} context <CODE> --role <role>`. It brings the modules and contracts the task touches, what happened before in them (decisions, reopenings, QA failures, commits) and the mandatory rules as references (you already have them). Keep its `version` and send it as `since_version` (`--since`) when asking again: if nothing changed you only get "unchanged". Expand only what you need with `read_memory_node` (also `task:<code>`), `inspect_contract` or `search_memory_graph`. Without a task: `get_project_context` with `known_rules="*"`. If memory does not cover something, explore the code and note it in the task log.
-3. Your role rules: `{rules}` (plus `{root}/projects/<id>/rules/` if it exists). Skills: `{root}/skills/`. Code map: `{root}/projects/<id>/context/PROJECT_MAP.md`.
-4. Report every task, plan, status change, test result and handoff with `{orch} …`.
+3. **Every task you write comes with its plan**: classify its complexity (time and whether the plan needs approval) and its priority (order) with `05-task-classification-standard.md` (skill `task-classification`) and create it with `{orch} task new "Title" -f plan.md --complexity <level> --priority <level> --hours <N>`. No task starts without a plan; high and critical complexity wait for "APPROVED". Next task to implement: `{orch} next`.
+4. Your role rules: `{rules}` (plus `{root}/projects/<id>/rules/` if it exists). Skills: `{root}/skills/`. Code map: `{root}/projects/<id>/context/PROJECT_MAP.md`.
+5. Report every task, plan, status change, test result and handoff with `{orch} …`.
    If Spec2Ship does not answer: `{start_cmd}`.
-5. Documents the user asks for (reports, plans, specs…): save them as `.md` with
+6. Documents the user asks for (reports, plans, specs…): save them as `.md` with
    `{orch} artifact save -t "Title" -f file.md --type <type>`.
 
 Outside those projects, this block does not apply."""
@@ -83,12 +84,13 @@ Outside those projects, this block does not apply."""
 
 Eres **{agent}**. En los proyectos registrados en Spec2Ship (`{orch_projects}`):
 
-1. Lee `{root}/ORCHESTRATOR.md` y sigue `{root}/core-rules/00-orchestrator-protocol.md` junto con los estándares globales obligatorios (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`).
+1. Lee `{root}/ORCHESTRATOR.md` y sigue `{root}/core-rules/00-orchestrator-protocol.md` junto con los estándares globales obligatorios (`01-task-planning-standard.md`, `02-commit-standard.md`, `03-qa-report-standard.md`, `04-docs-and-artifacts-standard.md`, `05-task-classification-standard.md`).
 2. **Memory-First, por tarea**: al tomar una tarea y antes de explorar el código, pide su contexto a la memoria de Spec2Ship: MCP `spec2ship-memory-graph` → `get_task_context` (`task` = su código, `role`) o `{orch} context <CÓDIGO> --role <rol>`. Trae los módulos y contratos que toca la tarea, lo que pasó antes en ellos (decisiones, reaperturas, fallos de QA, commits) y las reglas obligatorias como referencia (ya las tienes). Guarda su `version` y envíala como `since_version` (`--since`) al volver a pedirlo: si nada cambió recibes solo «sin cambios». Amplía solo lo que necesites con `read_memory_node` (también `task:<código>`), `inspect_contract` o `search_memory_graph`. Sin tarea: `get_project_context` con `known_rules="*"`. Si la memoria no cubre algo, explóralo en el código y anótalo en el log de la tarea.
-3. Tus reglas de rol: `{rules}` (más `{root}/projects/<id>/rules/` si existe). Skills: `{root}/skills/`. Mapa del código: `{root}/projects/<id>/context/PROJECT_MAP.md`.
-4. Reporta cada tarea, plan, cambio de estado, resultado de test y relevo con `{orch} …`.
+3. **Toda tarea que redactes llega con su plan**: clasifica su complejidad (tiempo y si el plan necesita aprobación) y su prioridad (orden) con `05-task-classification-standard.md` (skill `task-classification`) y créala con `{orch} task new "Título" -f plan.md --complexity <nivel> --priority <nivel> --hours <N>`. Ninguna tarea se empieza sin plan; las de complejidad alta y crítica esperan «APROBADO». Siguiente tarea a implementar: `{orch} next`.
+4. Tus reglas de rol: `{rules}` (más `{root}/projects/<id>/rules/` si existe). Skills: `{root}/skills/`. Mapa del código: `{root}/projects/<id>/context/PROJECT_MAP.md`.
+5. Reporta cada tarea, plan, cambio de estado, resultado de test y relevo con `{orch} …`.
    Si Spec2Ship no responde: `{start_cmd}`.
-5. Documentos que pida el usuario (informes, planes, specs…): guárdalos como `.md` con
+6. Documentos que pida el usuario (informes, planes, specs…): guárdalos como `.md` con
    `{orch} artifact save -t "Título" -f archivo.md --type <tipo>`.
 
 Fuera de esos proyectos, este bloque no aplica."""

@@ -24,7 +24,7 @@ Usa siempre tu nombre tal cual aparece allí, en `ORCH_AGENT`.
    - Lee `~/.ai-orchestrator/projects/<id>/context/PROJECT_MAP.md` antes de abrir código (si falta o está desactualizado: `orch map`). Prohibido explorar a ciegas (`glob`, `find`, escaneos recursivos).
    - **Consulta el Grafo de Memoria antes de planificar o implementar:** para una tarea, `orch context <TAREA> --role <rol>` (MCP `get_task_context`: módulos y contratos que toca, historial de esos módulos y reglas como referencia, en ~1.500 tokens; repite con `--since <versión>` para recibir solo «sin cambios»); sin tarea, `orch -p <id> graph context --query "<tema>"` o `orch -p <id> graph search "<tema>"` (o vía MCP `spec2ship-memory-graph`: `get_project_context`, `get_ecosystem_neighbors`, `inspect_contract`, `check_integration_compatibility`) para obtener reglas de negocio (`business_rule`), habilidades (`capability`), contratos cross-project (`EXPOSES`/`CONSUMES`) y dependencias vivas — además ilumina en tiempo real la Red Neuronal en el panel del usuario.
 5. **Reglas y skills.** Carga, en este orden (lo posterior prevalece):
-   - `~/.ai-orchestrator/core-rules/*.md` — incluye obligatoriamente `01-task-planning-standard.md` (`GLOBAL_TASK_PLANNING_STANDARD`), `02-commit-standard.md` (`GLOBAL_COMMIT_STANDARD`), `03-qa-report-standard.md` (`GLOBAL_QA_REPORT_STANDARD`) y la de tu herramienta (`claude-code.md`, `antigravity.md`, `opencode.md`…).
+   - `~/.ai-orchestrator/core-rules/*.md` — incluye obligatoriamente `01-task-planning-standard.md` (`GLOBAL_TASK_PLANNING_STANDARD`), `02-commit-standard.md` (`GLOBAL_COMMIT_STANDARD`), `03-qa-report-standard.md` (`GLOBAL_QA_REPORT_STANDARD`), `05-task-classification-standard.md` (`GLOBAL_TASK_CLASSIFICATION_STANDARD`) y la de tu herramienta (`claude-code.md`, `antigravity.md`, `opencode.md`…).
    - `~/.ai-orchestrator/projects/<id>/rules/*.md` (diferencias propias del proyecto).
    - Skills: `~/.ai-orchestrator/skills/` (incluyendo `global-workflow-standards`) y overrides en `~/.ai-orchestrator/projects/<id>/skills/`.
      Inventario con disparadores: `GET /api/skills`.
@@ -35,8 +35,9 @@ Estados: `pending` → `planning` → `in_progress` → `testing` → `done`.
 
 | Momento | Comando `orch` | Endpoint |
 | :--- | :--- | :--- |
-| Verificar/reutilizar o crear tarea (`GLOBAL_TASK_DEDUPLICATION_RULE`: `skills/task-deduplication-and-bugfix-reopen/SKILL.md`) | `orch tasks` → reabrir/añadir subtarea o `orch task new "Título" -c WEB-050 --priority high` | `GET/POST /api/tasks` |
-| Plan de implementación (pasa a `planning`) | `orch plan WEB-050 -f plan.md` | `POST /api/tasks/{id}/plan` |
+| Verificar/reutilizar o crear tarea (`GLOBAL_TASK_DEDUPLICATION_RULE`: `skills/task-deduplication-and-bugfix-reopen/SKILL.md`) | `orch tasks` → reabrir/añadir subtarea, o clasificarla (`05-task-classification-standard.md`, skill `task-classification`) y crearla **con su plan**: `orch task new "Título" -c WEB-050 -f plan.md --complexity high --priority medium --hours 8` | `GET/POST /api/tasks` |
+| Plan de implementación (pasa a `planning`; obligatorio antes de empezar cualquier tarea) | `orch plan WEB-050 -f plan.md [--complexity …] [--priority …]` | `POST /api/tasks/{id}/plan` |
+| Elegir la siguiente tarea (prioridad, luego complejidad) | `orch next [--mine]` | `GET /api/tasks/next` |
 | **Esperar aprobación** (si el plan la requiere) | `orch inbox` hasta ver «APROBADO» o «CAMBIOS PEDIDOS» | `GET /api/inbox?agent=…` |
 | Subtareas por agente | `orch task sub WEB-050 "Capa de datos" --agent "<Agente>"` | `POST /api/tasks/{id}/subtasks` |
 | Tomar la tarea (pasa a `in_progress`) | `orch claim WEB-050` | `POST /api/actions/claim` |
@@ -51,7 +52,11 @@ Reglas:
   - **Planificación (`GLOBAL_TASK_PLANNING_STANDARD`):** Toda tarea nueva o refactorizada debe seguir las 5 secciones de `core-rules/01-task-planning-standard.md` (Ficha sin repetir nombre de proyecto, Alcance Técnico e Impacto, Criterios de Aceptación `CA-XX`, Plan de Ejecución Atómico con `Validación rápida` y Estrategia de Validación).
   - **Commits (`GLOBAL_COMMIT_STANDARD` + `AUTO_COMMIT_ON_COMPLETE`):** Todo commit nuevo debe ser atómico y seguir `<tipo>(<alcance>): [<TASK-CODE>] <resumen imperativo en minúsculas, máx. 72 caracteres>`, disparando el cierre automático en Git al pasar una tarea a `COMPLETADAS` (`done`) (`core-rules/02-commit-standard.md` §4). Prohibido reescribir historial Git previo.
   - **Reportes QA (`GLOBAL_QA_REPORT_STANDARD`):** Todo cierre de funcionalidad, modificación o ciclo QA debe generar su reporte en las 5 secciones y tablas obligatorias de `core-rules/03-qa-report-standard.md`, incluyendo fragmentos de código de donde se detectó cada error y de la solución aplicada (`orch qa <tarea>` / `PUT /api/tasks/{id}/qa-report` / `orch test`).
-- **Aprobación del plan.** Según Ajustes (por defecto: prioridad alta y crítica), tras `orch plan` el plan queda
+- **Plan obligatorio.** Toda tarea que redacta un agente llega con plan, complejidad y prioridad (si falta algo,
+  422), y ninguna tarea se empieza sin plan (`orch claim` devuelve 409). Ver `core-rules/05-task-classification-standard.md`.
+- **Orden.** La prioridad decide el orden (crítica → alta → media → baja; a igual prioridad, la de mayor complejidad):
+  `orch next`.
+- **Aprobación del plan.** Según Ajustes (por defecto: **complejidad** alta y crítica), tras `orch plan` el plan queda
   «pendiente de revisión» y `orch claim` devuelve 409 hasta que el usuario lo apruebe en el panel. Si pide cambios,
   léelos con `orch inbox`, envía un plan nuevo con `orch plan` y vuelve a esperar. No implementes antes.
 - **Agentes deshabilitados** (vista Agentes del panel) no pueden recibir relevos: el handoff devuelve 409.

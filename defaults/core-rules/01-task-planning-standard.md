@@ -2,7 +2,7 @@
 
 > Regla global permanente y obligatoria para **todos los proyectos registrados o futuros** en Spec2Ship, independientemente del lenguaje, framework o stack tecnológico.
 
-Toda tarea nueva o refactorizada debe alinearse con la tarjeta del Kanban —donde el icono superior izquierdo ya identifica el proyecto, junto con el código de tarea, estimación en horas, prioridad y progreso de subtareas (`completadas/total`)— y estructurarse estrictamente bajo las 5 secciones siguientes:
+Toda tarea nueva o refactorizada debe alinearse con la tarjeta del Kanban —donde el icono superior izquierdo ya identifica el proyecto, junto con el código de tarea, estimación en horas, complejidad, prioridad y progreso de subtareas (`completadas/total`)— y estructurarse estrictamente bajo las 5 secciones siguientes:
 
 ---
 
@@ -10,7 +10,7 @@ Toda tarea nueva o refactorizada debe alinearse con la tarjeta del Kanban —don
 
 - **Código y Título:** Código único de tarea (ej. `S2S-020`) y título claro orientado a acción. No repetir el nombre del proyecto dentro del título ni de la ficha, ya que la tarjeta Kanban lo identifica visualmente.
 - **Tipo:** `Nueva Funcionalidad` | `Modificación` | `Bugfix` | `Refactor`
-- **Estimación y Prioridad:** Horas estimadas y nivel de prioridad (`Urgente` / `Alta` / `Media` / `Baja`), sincronizados con los metadatos de la tarjeta.
+- **Estimación, Complejidad y Prioridad:** Horas estimadas, complejidad (`Baja` ≤ 2 h / `Media` 2–6 h / `Alta` 6–16 h / `Crítica` 16–40 h) y prioridad (`Urgente` / `Alta` / `Media` / `Baja`), sincronizadas con la tarjeta. Formato: `- **Estimación, Complejidad y Prioridad:** 6 h · Complejidad **Alta** · Prioridad **Media**`. La complejidad decide el tiempo asignado y si el plan necesita aprobación; la prioridad, el orden de implementación. Cómo elegirlas: `core-rules/05-task-classification-standard.md`.
 - **Objetivo / Valor:** Qué problema resuelve o qué capacidad habilita (máximo 2 líneas).
 - **Dependencias / Prerrequisitos:** Tareas previas, variables de entorno, servicios externos o herramientas requeridas.
 
