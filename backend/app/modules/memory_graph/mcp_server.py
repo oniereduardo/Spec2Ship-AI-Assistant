@@ -908,9 +908,22 @@ router = APIRouter(prefix="/api/mcp", tags=["mcp"])
 
 
 @router.post("")
-def mcp_http_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
+def mcp_http_endpoint(payload: dict[str, Any]) -> Any:
     """Endpoint HTTP JSON-RPC 2.0 del servidor MCP federado de Spec2Ship."""
+    # Notificaciones (sin id): MCP Streamable HTTP pide 202 sin cuerpo; responder con JSON confunde a los clientes
+    if isinstance(payload, dict) and "id" not in payload and str(payload.get("method") or "").startswith("notifications/"):
+        from fastapi import Response
+
+        return Response(status_code=202)
     return handle_mcp_jsonrpc(payload)
+
+
+@router.get("")
+def mcp_http_stream() -> Any:
+    """Sin flujo SSE del servidor: 405, como indica MCP Streamable HTTP (un 404 parecía que el servidor no existía)."""
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"detail": "Este servidor MCP no abre un flujo SSE: usa POST"}, status_code=405, headers={"Allow": "POST"})
 
 
 def run_stdio() -> None:

@@ -518,8 +518,12 @@ def refresh_local_mcp_headers() -> list[dict[str, str]]:
                     if not _is_local_orch_mcp_url(str(entry.get("url") or entry.get("serverUrl") or "")):
                         continue
                     headers = entry.get("headers") if isinstance(entry.get("headers"), dict) else {}
-                    if headers.get("Authorization") == want and headers.get("X-Orchestrator-Client"):
+                    copilot_fix = family == "copilot" and (entry.get("type") != "http" or "tools" not in entry)
+                    if headers.get("Authorization") == want and headers.get("X-Orchestrator-Client") and not copilot_fix:
                         continue
+                    if copilot_fix:
+                        entry["type"] = "http"
+                        entry.setdefault("tools", ["*"])
                     entry["headers"] = {**headers, "X-Orchestrator-Client": headers.get("X-Orchestrator-Client") or "mcp",
                                         "Authorization": want}
                     changed.append(str(name))
@@ -561,6 +565,8 @@ def _format_agent_mcp_entry(family: str, server: dict[str, Any], *, agent_name: 
         entry = {"serverUrl": url}
     elif family == "claude":
         entry = {"type": "http", "url": url}
+    elif family == "copilot":
+        entry = {"type": "http", "url": url, "tools": ["*"]}  # formato de ~/.copilot/mcp-config.json
     else:
         entry = {"url": url}
     if headers:

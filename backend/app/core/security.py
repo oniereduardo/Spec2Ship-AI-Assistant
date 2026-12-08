@@ -45,13 +45,17 @@ class LocalOnlyMiddleware(BaseHTTPMiddleware):
         if origin and origin != "null" and not LOCAL_ORIGIN.match(origin):
             return _deny(403, f"Origen no permitido: {origin}", request)
         if request.method not in SAFE and request.url.path.startswith("/api/") and request.url.path not in OPEN_PATHS:
-            if not request.headers.get("x-orchestrator-client"):
-                return _deny(403, "Falta la cabecera X-Orchestrator-Client", request)
             from . import panel_session  # import diferido: config antes que el servicio
             auth = request.headers.get("authorization", "")
             token = settings.load()["token"]
+            bearer_ok = secrets.compare_digest(auth, f"Bearer {token}")
+            # La cabecera propia frena peticiones de otras webs; en el endpoint MCP, con el token válido (que una web no
+            # puede conocer) no hace falta: hay clientes MCP que no envían cabeceras personalizadas en todas las peticiones
+            mcp_ok = bearer_ok and request.url.path.rstrip("/") == "/api/mcp"
+            if not request.headers.get("x-orchestrator-client") and not mcp_ok:
+                return _deny(403, "Falta la cabecera X-Orchestrator-Client", request)
             if (request.url.path not in PAIRING_PATHS and not panel_session.valid(request.cookies.get(panel_session.COOKIE))
-                    and not secrets.compare_digest(auth, f"Bearer {token}")):
+                    and not bearer_ok):
                 return _deny(401, "Token inválido o ausente (Authorization: Bearer …). Ver ~/.ai-orchestrator/config.json", request)
         agent = request.headers.get("x-orchestrator-agent")
         if agent:

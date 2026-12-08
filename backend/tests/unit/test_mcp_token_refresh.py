@@ -60,3 +60,35 @@ def test_regenerating_the_token_updates_the_agents(client, tmp_path, monkeypatch
 def test_well_known_is_json_404_not_the_panel(client):
     r = client.get("/.well-known/oauth-authorization-server")
     assert r.status_code == 404 and r.headers["content-type"].startswith("application/json")
+
+
+def test_copilot_entry_gets_http_type_and_tools(tmp_path, monkeypatch):
+    token = settings.load()["token"]
+    cp = tmp_path / "mcp-config.json"
+    cp.write_text(json.dumps({"mcpServers": {"spec2ship-memory-graph": {"url": URL, "headers": {
+        "X-Orchestrator-Client": "mcp", "Authorization": f"Bearer {token}"}}}}))
+    for fam in list(mcps_service._AGENT_MCP_REL_PATHS):
+        monkeypatch.setitem(mcps_service._AGENT_MCP_PATHS, fam, [])
+    monkeypatch.setitem(mcps_service._AGENT_MCP_PATHS, "copilot", [cp])
+    assert mcps_service.refresh_local_mcp_headers() == [{"file": str(cp), "entry": "spec2ship-memory-graph"}]
+    e = json.loads(cp.read_text())["mcpServers"]["spec2ship-memory-graph"]
+    assert e["type"] == "http" and e["tools"] == ["*"] and e["headers"]["Authorization"] == f"Bearer {token}"
+    assert mcps_service._format_agent_mcp_entry("copilot", {"type": "http", "url": URL})[1]["type"] == "http"
+
+
+def test_mcp_http_transport_rules(client):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    token = settings.load()["token"]
+    raw = TestClient(app, base_url="http://127.0.0.1:8000")  # sin las cabeceras por defecto del fixture
+    init = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    # Con el token válido basta, aunque el cliente no envíe X-Orchestrator-Client
+    assert raw.post("/api/mcp", json=init, headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    # Sin token ni cabecera: sigue rechazado
+    assert raw.post("/api/mcp", json=init).status_code == 403
+    assert raw.post("/api/mcp", json=init, headers={"Authorization": "Bearer otro"}).status_code == 403
+    # Notificaciones: 202 sin cuerpo; GET: 405
+    r = client.post("/api/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert r.status_code == 202 and r.content == b""
+    assert client.get("/api/mcp").status_code == 405
