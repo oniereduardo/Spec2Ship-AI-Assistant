@@ -5,6 +5,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [0.3.0] - 2026-12-08
+
 ### Añadido
 - **Paso automático de SQLite a PostgreSQL (`S2S-117`):**
   - Al arrancar, también al terminar una actualización desde el panel, Spec2Ship crea la base `spec2ship` si PostgreSQL responde con las credenciales guardadas. Si PostgreSQL está vacío y SQLite tiene datos, los copia, conserva SQLite intacto y lo avisa en el panel.
