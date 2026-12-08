@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api, qs } from '@/core/api'
 import { useToast } from '@/core/live'
-import { PRIORITY, STATUS, TASK_TYPE } from '@/shared/utils/util'
-import { priorityLabel, statusLabel, taskTypeLabel, useT } from '@/core/i18n'
+import { COMPLEXITY, PRIORITY, STATUS, TASK_TYPE, complexityHoursWarning } from '@/shared/utils/util'
+import { complexityLabel, priorityLabel, statusLabel, taskTypeLabel, useT } from '@/core/i18n'
 import { useConfirm } from '@/shared/components/Confirm'
 import { useTaskPatch } from '@/features/kanban/utils/useTaskPatch'
 import { Btn, Field, Modal, Seg, inputStyle, tagsToList } from '@/shared/components/Form'
@@ -23,6 +23,7 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
     code: task?.code ?? '',
     description: task?.description ?? '',
     priority: task?.priority ?? 'medium',
+    complexity: task?.complexity ?? 'medium',
     task_type: task?.task_type ?? 'feature',
     status: task?.status ?? 'pending',
     agent: task?.agent ?? '',
@@ -57,6 +58,12 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
     return () => { alive = false }
   }, [f.project_id]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const hoursRange = (cx) => {
+    const [lo, hi] = COMPLEXITY[cx]?.hours ?? [0, 0]
+    return lo ? `${lo}–${hi} h` : `≤ ${hi} h`
+  }
+  const hoursWarn = complexityHoursWarning(f.complexity, f.estimated_hours.trim() === '' ? null : Number(f.estimated_hours.replace(',', '.')))
+
   const save = async (e) => {
     e?.preventDefault()
     const errors = {}
@@ -69,7 +76,7 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
     setErr(errors)
     if (Object.keys(errors).length) { setErrSeq((n) => n + 1); return }
     setBusy(true)
-    const body = { title: f.title.trim(), code: f.code.trim() || null, description: f.description, priority: f.priority, task_type: f.task_type, status: f.status, agent: f.agent, sprint: f.sprint.trim(), estimated_hours: estNum, prerequisites: f.prerequisites.trim(), out_of_scope: f.out_of_scope.trim(), validation_strategy: f.validation_strategy.trim(), tags: tagsToList(f.tags) }
+    const body = { title: f.title.trim(), code: f.code.trim() || null, description: f.description, priority: f.priority, complexity: f.complexity, task_type: f.task_type, status: f.status, agent: f.agent, sprint: f.sprint.trim(), estimated_hours: estNum, prerequisites: f.prerequisites.trim(), out_of_scope: f.out_of_scope.trim(), validation_strategy: f.validation_strategy.trim(), tags: tagsToList(f.tags) }
     try {
       let t
       if (editing) {
@@ -131,8 +138,14 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
         <Field group label={L('Tipo', 'Type')}>
           <Seg label={L('Tipo', 'Type')} value={f.task_type} onChange={set('task_type')} options={Object.entries(TASK_TYPE).map(([k, v]) => [k, taskTypeLabel(k, lang), v.color])} />
         </Field>
-        <Field group label={L('Prioridad', 'Priority')}>
+        <Field group label={L('Prioridad', 'Priority')} hint={L('Decide el orden de implementación (Urgente → Baja).', 'Sets the implementation order (Urgent → Low).')}>
           <Seg label={L('Prioridad', 'Priority')} value={f.priority} onChange={set('priority')} options={Object.entries(PRIORITY).map(([k, v]) => [k, priorityLabel(k, lang), v.color])} />
+        </Field>
+        <Field group label={L('Complejidad', 'Complexity')} hint={L(
+          `Decide el tiempo asignado (${hoursRange(f.complexity)}) y si el plan necesita tu aprobación.`,
+          `Sets the allotted time (${hoursRange(f.complexity)}) and whether the plan needs your approval.`,
+        )}>
+          <Seg label={L('Complejidad', 'Complexity')} value={f.complexity} onChange={set('complexity')} options={Object.entries(COMPLEXITY).map(([k, v]) => [k, complexityLabel(k, lang), v.color])} />
         </Field>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
           <Field label={L('Fase', 'Phase')}>
@@ -153,7 +166,15 @@ export default function TaskForm({ task, projects, agentsList = AGENTS, defaultP
             </datalist>
           </Field>
           <Field label={L('Tiempo estimado (h)', 'Estimated time (h)')} error={err.estimated_hours} errorKey={errSeq}>
-            <input type="number" min="0" max="2000" step="0.5" value={f.estimated_hours} onChange={set('estimated_hours')} placeholder="4" style={inputStyle} />
+            <input type="number" min="0" max="2000" step="0.5" value={f.estimated_hours} onChange={set('estimated_hours')} placeholder={String(COMPLEXITY[f.complexity]?.hours[1] ?? 4)} style={inputStyle} />
+            {hoursWarn && (
+              <div role="status" style={{ marginTop: 6, fontSize: 11.5, color: '#F0B429' }}>
+                {hoursWarn.split
+                  ? L('Más de 40 h: divide la tarea.', 'Over 40 h: split the task.')
+                  : L(`Fuera del rango de complejidad ${complexityLabel(f.complexity, lang).toLowerCase()} (${hoursRange(f.complexity)}): se guarda igualmente.`,
+                    `Outside the ${complexityLabel(f.complexity, lang).toLowerCase()} complexity range (${hoursRange(f.complexity)}): it is saved anyway.`)}
+              </div>
+            )}
           </Field>
         </div>
         <Field label={L('Etiquetas', 'Tags')} hint={L('Separadas por comas. «blocked» marca la tarea como bloqueada.', 'Comma-separated. “blocked” marks the task as blocked.')}>

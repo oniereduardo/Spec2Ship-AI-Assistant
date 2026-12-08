@@ -1,4 +1,4 @@
-export const DEFAULT_FILTERS = { q: '', agent: '', priority: '', tag: '', sprint: '' }
+export const DEFAULT_FILTERS = { q: '', agent: '', priority: '', complexity: '', tag: '', sprint: '' }
 
 const fold = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 
@@ -9,6 +9,7 @@ export function filterTasks(tasks, raw) {
     if (f.agent === '__none__' && t.agent) return false
     if (f.agent && f.agent !== '__none__' && t.agent !== f.agent) return false
     if (f.priority && t.priority !== f.priority) return false
+    if (f.complexity && (t.complexity || 'medium') !== f.complexity) return false
     if (f.tag && !(t.tags ?? []).includes(f.tag)) return false
     if (f.sprint === '__none__' && t.sprint) return false
     if (f.sprint && f.sprint !== '__none__' && t.sprint !== f.sprint) return false

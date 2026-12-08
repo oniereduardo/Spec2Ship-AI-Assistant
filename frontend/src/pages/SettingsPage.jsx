@@ -953,8 +953,8 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
                     "All tasks wait for your approval (orch claim is blocked until approved).",
                   )
                 : L(
-                    "Solo las tareas de prioridad alta y crítica esperan tu aprobación.",
-                    "Only high and urgent priority tasks wait for approval.",
+                    "Solo las tareas de complejidad alta y crítica esperan tu aprobación. Toda tarea necesita un plan antes de empezar.",
+                    "Only high and critical complexity tasks wait for approval. Every task needs a plan before it starts.",
                   )
           }
         >
@@ -963,7 +963,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
             value={s.plan_review ?? "high"}
             options={[
               ["never", L("Nunca", "Never")],
-              ["high", L("Alta y crítica", "High & urgent")],
+              ["high", L("Alta y crítica", "High & critical")],
               ["always", L("Siempre", "Always")],
             ]}
             onChange={(v) =>

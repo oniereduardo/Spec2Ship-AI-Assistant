@@ -5,8 +5,8 @@ import { useSettings } from '@/core/settings'
 import { useScrollLock } from '@/shared/utils/scroll'
 import { usePresence } from '@/shared/utils/motion'
 import { ResizeHandle, usePanelWidth } from '@/shared/components/Resizable'
-import { COLUMNS, COLUMN_TARGET, PRIORITY, STATUS, TASK_TYPE, ago, tint } from '@/shared/utils/util'
-import { columnLabel, priorityLabel, statusLabel, taskTypeLabel, useT } from '@/core/i18n'
+import { COLUMNS, COLUMN_TARGET, COMPLEXITY, PRIORITY, STATUS, TASK_TYPE, ago, tint } from '@/shared/utils/util'
+import { columnLabel, complexityLabel, priorityLabel, statusLabel, taskTypeLabel, useT } from '@/core/i18n'
 import { DEFAULT_FILTERS, countActiveFilters, filterTasks } from '@/features/kanban/utils/taskFilters'
 import { useTaskPatch } from '@/features/kanban/utils/useTaskPatch'
 import Icon from '@/shared/components/Icons'
@@ -34,7 +34,12 @@ function decorate(t, byId) {
     sub: total ? `${done}/${total}` : '—',
   }
 }
-const sortT = (a, b) => (a.pr.n === b.pr.n ? new Date(b.updated_at) - new Date(a.updated_at) : b.pr.n - a.pr.n)
+const CX_RANK = { critical: 0, high: 1, medium: 2, low: 3 }
+const PR_RANK = { critical: 0, high: 1, medium: 2, low: 3 }
+// S2S-107: el orden de implementación lo marca la prioridad; a igual prioridad, primero la de mayor complejidad
+const sortT = (a, b) => (PR_RANK[a.priority] ?? 2) - (PR_RANK[b.priority] ?? 2)
+  || (CX_RANK[a.complexity] ?? 2) - (CX_RANK[b.complexity] ?? 2)
+  || new Date(b.updated_at) - new Date(a.updated_at)
 
 export default function Tasks({ project, projects, byId, configuredAgents = [], arg, go, setCrumb }) {
   const { lang, en, L } = useT()
@@ -191,6 +196,10 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
             <option value="">{L('Todas las prioridades', 'All priorities')}</option>
             {Object.entries(PRIORITY).map(([k]) => <option key={k} value={k}>{priorityLabel(k, lang)}</option>)}
           </select>
+          <select aria-label={L('Filtrar por complejidad', 'Filter by complexity')} value={filters.complexity} onChange={setFilter('complexity')} style={selStyle}>
+            <option value="">{L('Todas las complejidades', 'All complexities')}</option>
+            {Object.entries(COMPLEXITY).map(([k]) => <option key={k} value={k}>{complexityLabel(k, lang)}</option>)}
+          </select>
           {tags.length > 0 && (
             <select aria-label={L('Filtrar por etiqueta', 'Filter by tag')} value={filters.tag} onChange={setFilter('tag')} style={selStyle}>
               <option value="">{L('Todas las etiquetas', 'All tags')}</option>
@@ -279,6 +288,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                           {selecting && <input type="checkbox" checked={isChecked} onChange={() => {}} aria-label={L(`Seleccionar ${t.ref}`, `Select ${t.ref}`)} style={{ accentColor: 'var(--acc)', pointerEvents: 'none' }} />}
                           <ProjectIcon project={t.p} size={18} />
                           {t.sprint && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.sprint}</span>}
+                          <CxBadge t={t} lang={lang} />
                           {t.estimated_hours != null && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.estimated_hours} h</span>}
                           {(t.blocked_by?.length > 0 || t.tags?.includes('blocked')) && (
                             <span className="mono" title={t.blocked_by?.length ? `${L('Bloqueada por', 'Blocked by')}: ${t.blocked_by.map((d) => `${d.code || '#' + d.id} ${d.title}`).join(', ')}` : L('Bloqueada', 'Blocked')}
@@ -329,6 +339,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                   <span className="mono trunc" style={{ fontSize: 11.5, color: 'var(--muted)', minWidth: 0 }}>{t.code ? <>{t.code} <span style={{ opacity: 0.65 }}>· #{t.id}</span></> : `#${t.id}`}</span>
                   <span style={{ fontWeight: 500, display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                     <span className="trunc">{t.title}</span>
+                    <CxBadge t={t} lang={lang} />
                     {t.estimated_hours != null && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none' }}>{t.estimated_hours} h</span>}
                     {t.blocked_by?.length > 0 && <span className="mono" style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, color: '#F05252', border: '1px solid rgba(240,82,82,.35)', flex: 'none' }}>{L('bloqueada por', 'blocked by')} {t.blocked_by.map((d) => d.code || `#${d.id}`).join(', ')}</span>}
                     {t.reopened_deps?.length > 0 && <ReopenedDepsBadge deps={t.reopened_deps} L={L} />}
@@ -416,6 +427,17 @@ export function ProjBadge({ p }) {
   return (
     <span className="mono" title={p.name || p.short} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 10.5, padding: '2px 7px 2px 6px', borderRadius: 5, background: tint(p.color, 0.14), color: 'var(--fg)', whiteSpace: 'nowrap', minWidth: 0, flex: '0 1 auto' }}>
       <Dot c={p.color} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{p.short}</span>
+    </span>
+  )
+}
+function CxBadge({ t, lang, long = false }) {
+  const cx = COMPLEXITY[t.complexity] ? t.complexity : 'medium'
+  const c = COMPLEXITY[cx]
+  const word = lang === 'en' ? 'Complexity' : 'Complejidad'
+  return (
+    <span className="mono" title={`${word} ${complexityLabel(cx, lang).toLowerCase()}`}
+      style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: tint(c.color, 0.14), color: c.color, flex: 'none', whiteSpace: 'nowrap' }}>
+      {long ? `${word}: ${complexityLabel(cx, lang)}` : complexityLabel(cx, lang)}
     </span>
   )
 }
@@ -662,6 +684,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
               <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 10.5, padding: '2px 7px', borderRadius: 5, border: '1px solid var(--line)' }}><Dot c={STATUS[t.status].color} />{statusLabel(t.status, lang)}</span>
               {t.task_type && TASK_TYPE[t.task_type] && <span className="mono" style={{ fontSize: 10.5, padding: '2px 7px', borderRadius: 5, background: tint(TASK_TYPE[t.task_type].color, 0.14), color: TASK_TYPE[t.task_type].color }}>{taskTypeLabel(t.task_type, lang)}</span>}
               <span style={{ fontSize: 11.5, color: PRIORITY[t.priority].color }}>● {priorityLabel(t.priority, lang)}</span>
+              <CxBadge t={t} lang={lang} long />
             </>}
             {t && <button className="hv" onClick={() => onEdit(t)} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 7, border: '1px solid var(--line)', fontSize: 12 }}><Icon name="edit" size={13} />{L('Editar', 'Edit')}</button>}
             <button className="hv" onClick={onClose} aria-label={L('Cerrar', 'Close')} style={{ marginLeft: t ? 0 : 'auto', width: 30, height: 30, borderRadius: 7, display: 'grid', placeItems: 'center' }}><Icon name="close" size={15} stroke={2} /></button>

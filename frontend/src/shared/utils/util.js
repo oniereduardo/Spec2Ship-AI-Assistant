@@ -28,6 +28,22 @@ export const PRIORITY = {
   medium: { label: 'Media', color: '#D29922', n: 2 },
   low: { label: 'Baja', color: '#8B93A1', n: 1 },
 }
+// S2S-107: complejidad = cuánto cuesta (rango de horas y si el plan necesita aprobación); la prioridad decide el orden
+export const COMPLEXITY = {
+  critical: { label: 'Crítica', color: '#C062E8', hours: [16, 40] },
+  high: { label: 'Alta', color: '#7C7CF0', hours: [6, 16] },
+  medium: { label: 'Media', color: '#4C8DFF', hours: [2, 6] },
+  low: { label: 'Baja', color: '#8B93A1', hours: [0, 2] },
+}
+
+/** Aviso si las horas no caben en el rango de la complejidad (mismo criterio que el backend); null si caben. */
+export function complexityHoursWarning(complexity, hours) {
+  const range = COMPLEXITY[complexity]?.hours
+  if (!range || hours == null || Number.isNaN(Number(hours))) return null
+  const h = Number(hours)
+  return h < range[0] || h > range[1] ? { range, split: h > COMPLEXITY.critical.hours[1] } : null
+}
+
 export const TASK_TYPE = {
   feature: { label: 'Nueva Funcionalidad', color: '#4C8DFF' },
   modification: { label: 'Modificación', color: '#7C7CF0' },

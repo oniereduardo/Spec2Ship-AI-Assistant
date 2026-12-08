@@ -1224,7 +1224,7 @@ export default function Onboarding({
                   >
                     {[
                       ["never", L("Nunca", "Never")],
-                      ["high", L("Alta y crítica", "High & urgent")],
+                      ["high", L("Alta y crítica", "High & critical")],
                       ["always", L("Siempre", "Always")],
                     ].map(([v, lbl]) => (
                       <button
@@ -1258,8 +1258,8 @@ export default function Onboarding({
                             "Every task waits for your go-ahead before writing code.",
                           )
                         : L(
-                            "Recomendado: solo las tareas de prioridad alta y crítica piden tu visto bueno.",
-                            "Recommended: only high and urgent priority tasks ask for approval.",
+                            "Recomendado: solo las tareas de complejidad alta y crítica piden tu visto bueno.",
+                            "Recommended: only high and critical complexity tasks ask for approval.",
                           )}
                   </span>
                 </div>
@@ -2230,7 +2230,7 @@ export default function Onboarding({
                       ? L("Nunca", "Never")
                       : planReview === "always"
                         ? L("Siempre", "Always")
-                        : L("Alta y crítica", "High & urgent"),
+                        : L("Complejidad alta y crítica", "High & critical complexity"),
                   ],
                   [
                     L("Notificaciones", "Notifications"),

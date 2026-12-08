@@ -73,6 +73,15 @@ export function priorityLabel(key, lang = currentLang) {
   return (lang === 'en' ? PRIORITY_EN[key] : es[key]) ?? key
 }
 
+const COMPLEXITY_LABELS = {
+  es: { critical: 'Crítica', high: 'Alta', medium: 'Media', low: 'Baja' },
+  en: { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' },
+}
+
+export function complexityLabel(key, lang = currentLang) {
+  return COMPLEXITY_LABELS[lang === 'en' ? 'en' : 'es'][key] ?? key
+}
+
 export function taskTypeLabel(key, lang = currentLang) {
   const es = { feature: 'Nueva Funcionalidad', modification: 'Modificación', bugfix: 'Bugfix', refactor: 'Refactor' }
   return (lang === 'en' ? TASK_TYPE_EN[key] : es[key]) ?? key
