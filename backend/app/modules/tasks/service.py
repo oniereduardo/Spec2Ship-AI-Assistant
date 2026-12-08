@@ -104,10 +104,43 @@ def _with_children(conn, t: dict) -> dict:
     return t
 
 
+_LEVEL_RANK = "CASE {col} WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END"
+# S2S-107: orden de implementación. Manda la prioridad; a igual prioridad, primero la de mayor complejidad
+_PRIORITY_ORDER = f"{_LEVEL_RANK.format(col='priority')}, {_LEVEL_RANK.format(col='complexity')}"
+
+
+def next_task(project_id: Optional[str] = None, agent: Optional[str] = None):
+    """Siguiente tarea a implementar (S2S-107 · CA-05): la de mayor prioridad y, a igual prioridad, la de mayor
+    complejidad. Salta las que dependen de tareas abiertas y las que esperan tu aprobación o tienen cambios pedidos.
+    Con `agent`, solo las suyas o sin asignar."""
+    where = ["deleted_at IS NULL", "parent_id IS NULL", "status IN ('pending','planning','in_progress')"]
+    args: list[Any] = []
+    if project_id:
+        where.append("project_id=?"); args.append(project_id)
+    if agent:
+        where.append("(agent='' OR agent=?)"); args.append(agent)
+    skipped: dict[str, list[str]] = {"blocked": [], "awaiting_review": [], "changes_requested": []}
+    with session() as conn:
+        for t in rows(conn.execute("SELECT * FROM tasks WHERE " + " AND ".join(where) +
+                                   f" ORDER BY {_PRIORITY_ORDER}, created_at ASC, id ASC", args)):
+            ref = t["code"] or f"#{t['id']}"
+            if _open_blockers(conn, t["id"]):
+                skipped["blocked"].append(ref)
+            elif t.get("review_state") == "pending_review":
+                skipped["awaiting_review"].append(ref)
+            elif t.get("review_state") == "changes_requested":
+                skipped["changes_requested"].append(ref)
+            else:
+                return {"task": t, "skipped": skipped}
+    return {"task": None, "skipped": skipped}
+
+
 def list_tasks(project_id: Optional[str] = None, status: Optional[str] = None, agent: Optional[str] = None,
                sprint: Optional[str] = None, q: Optional[str] = None, parent_id: Optional[int] = None,
                top_level: bool = Query(True, description="solo tareas raíz (sin parent)"),
-               include_subtasks: bool = False, limit: int = Query(500, le=5000)):
+               include_subtasks: bool = False, limit: int = Query(500, le=5000),
+               order: Literal["recent", "priority"] = Query("recent", description="recent | priority (S2S-107: "
+                                                            "prioridad, luego complejidad, luego la más antigua)")):
     where, args = ["deleted_at IS NULL"], []
     if project_id:
         where.append("project_id=?"); args.append(project_id)
@@ -125,7 +158,8 @@ def list_tasks(project_id: Optional[str] = None, status: Optional[str] = None, a
     elif top_level:
         where.append("parent_id IS NULL")
     sql = "SELECT * FROM tasks WHERE " + " AND ".join(where)
-    sql += " ORDER BY updated_at DESC, id DESC LIMIT ?"
+    sql += f" ORDER BY {_PRIORITY_ORDER}, created_at ASC, id ASC LIMIT ?" if order == "priority" else \
+        " ORDER BY updated_at DESC, id DESC LIMIT ?"
     with session() as conn:
         result = rows(conn.execute(sql, (*args, limit)))
         if result:

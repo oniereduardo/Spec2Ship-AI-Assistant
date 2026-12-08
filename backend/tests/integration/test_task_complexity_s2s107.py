@@ -158,3 +158,34 @@ def test_ca08_missing_column_is_added_and_backfilled(tmp_path):
         assert add_missing_columns(conn) == []  # idempotente
     got = [r[0] for r in sqlite3.connect(db).execute("SELECT complexity FROM tasks ORDER BY id")]
     assert got == ["high", "critical", "low"]
+
+
+def test_ca05_next_task_follows_priority_then_complexity(client):
+    client.post("/api/projects", json={"id": "nx-shop", "name": "nx", "path": "/tmp/nx-shop-s2s107"})
+
+    def mk(title, prio, cx, **extra):
+        t = client.post("/api/tasks", json={"project_id": "nx-shop", "title": title, "priority": prio,
+                                            "complexity": cx, **extra}).json()
+        if extra.get("status") != "done":
+            client.post(f"/api/tasks/{t['id']}/plan", json={"plan": "1. Hacer", "agent": "Claude Code"})
+        return t
+
+    low = mk("baja", "low", "critical")
+    med_simple = mk("media simple", "medium", "low")
+    med_complex = mk("media compleja", "medium", "medium")
+    crit_waiting = mk("crítica que espera aprobación", "critical", "critical")  # complejidad crítica → revisión
+    high_blocked = mk("alta bloqueada", "high", "low")
+    client.post(f"/api/tasks/{high_blocked['id']}/deps", json={"depends_on_id": low["id"]})
+
+    r = client.get("/api/tasks/next", params={"project_id": "nx-shop"}).json()
+    assert r["task"]["id"] == med_complex["id"]  # a igual prioridad (media), primero la de mayor complejidad
+    assert r["skipped"]["awaiting_review"] == [f"#{crit_waiting['id']}"]
+    assert r["skipped"]["blocked"] == [f"#{high_blocked['id']}"]
+
+    ordered = client.get("/api/tasks", params={"project_id": "nx-shop", "order": "priority"}).json()
+    assert [t["id"] for t in ordered] == [crit_waiting["id"], high_blocked["id"], med_complex["id"],
+                                         med_simple["id"], low["id"]]
+    # Con agent: solo las suyas o sin asignar
+    client.patch(f"/api/tasks/{med_complex['id']}", json={"agent": "Antigravity"})
+    r = client.get("/api/tasks/next", params={"project_id": "nx-shop", "agent": "Claude Code"}).json()
+    assert r["task"]["id"] == med_simple["id"]

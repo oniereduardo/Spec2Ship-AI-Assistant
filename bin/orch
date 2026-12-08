@@ -7,13 +7,15 @@ se puede forzar con -p <id>. Las tareas se referencian por id numérico o por c�
   orch status
   orch version | orch update | orch open [carpeta] [--view tasks]
   orch projects
-  orch tasks [--status in_progress,testing]
+  orch tasks [--status in_progress,testing] [--order priority]
+  orch next [--mine]                       # siguiente tarea a implementar (prioridad, luego complejidad)
   orch task show WEB-040
-  orch task new "Título" [-c WEB-050] [--priority high] [--agent "Claude Code"] [-d "desc"]
+  orch task new "Título" -f plan.md --complexity high --priority medium [-c WEB-050] [--hours 8] [-d "desc"]
+  orch task set WEB-050 [--complexity medium] [--priority high] [--hours 4]
   orch task sub WEB-050 "Subtarea" [--agent Antigravity]
   orch task status WEB-050 in_progress [-m "nota"]
   orch task status WEB-050 done --force "motivo"   # cerrar aunque tenga dependencias abiertas
-  orch plan WEB-050 -f plan.md            | orch plan WEB-050 -m "1. …"
+  orch plan WEB-050 -f plan.md [--complexity high] [--priority medium] | orch plan WEB-050 -m "1. …"
   orch log WEB-050 "mensaje" [--level success|warn|error] [--kind log|decision|note]
   orch test WEB-050 passed --suite unit --passed 42 [--failed 0] [--cmd "npm test"] [--output-file out.txt]
   orch claim WEB-050 ["Claude Code"]
@@ -131,6 +133,11 @@ def task_id(ref, project):
     if not isinstance(res, dict) or "id" not in res:
         sys.exit(f"✗ No se encontró la tarea {ref}")
     return int(res["id"])
+
+
+def _print_warnings(r) -> None:
+    for w in (r or {}).get("warnings") or []:
+        print(f"⚠  {w}")
 
 
 def out(obj, short=None):
@@ -332,11 +339,18 @@ def main():
 
     sub.add_parser("status"); sub.add_parser("projects"); sub.add_parser("map")
     s = sub.add_parser("tasks"); s.add_argument("--status"); s.add_argument("--all", action="store_true")
+    s.add_argument("--order", choices=["recent", "priority"], default="recent")
+    s = sub.add_parser("next", help="siguiente tarea a implementar: prioridad, luego complejidad (S2S-107)")
+    s.add_argument("--mine", action="store_true", help="solo las asignadas a ORCH_AGENT o sin asignar")
 
     t = sub.add_parser("task"); ts = t.add_subparsers(dest="action", required=True)
     x = ts.add_parser("show"); x.add_argument("ref")
     x = ts.add_parser("new"); x.add_argument("title"); x.add_argument("-c", "--code"); x.add_argument("-d", "--description", default="")
-    x.add_argument("--priority", default="medium"); x.add_argument("--type", dest="task_type", default="feature")
+    # S2S-107: un agente indica siempre plan (-f), complejidad y prioridad (core-rules/05-task-classification-standard.md)
+    x.add_argument("--priority", help="low | medium | high | critical (o baja/media/alta/crítica)")
+    x.add_argument("--complexity", help="low | medium | high | critical (o baja/media/alta/crítica)")
+    x.add_argument("-f", "--plan-file", help="plan de implementación (GLOBAL_TASK_PLANNING_STANDARD)")
+    x.add_argument("--type", dest="task_type", default="feature")
     x.add_argument("--agent", default=DEFAULT_AGENT); x.add_argument("--status", default="pending")
     x.add_argument("--prerequisites", default=""); x.add_argument("--out-of-scope", default="")
     x.add_argument("--validation-strategy", default="")
@@ -346,9 +360,12 @@ def main():
     x.add_argument("--files", default=""); x.add_argument("--commits", default="")
     x.add_argument("--force", default="", metavar="MOTIVO", help="cerrar (done) aunque tenga dependencias abiertas; el motivo queda en el log")
     x = ts.add_parser("delete"); x.add_argument("ref")
+    x = ts.add_parser("set", help="cambia complejidad, prioridad u horas"); x.add_argument("ref")
+    x.add_argument("--complexity"); x.add_argument("--priority"); x.add_argument("--hours", type=float, dest="estimated_hours")
 
     x = sub.add_parser("plan"); x.add_argument("ref"); x.add_argument("-f", "--file"); x.add_argument("-m", "--message")
     x.add_argument("--agent", default=DEFAULT_AGENT); x.add_argument("--hours", type=float, dest="estimated_hours")
+    x.add_argument("--complexity"); x.add_argument("--priority")
     x.add_argument("--type", dest="task_type"); x.add_argument("--prerequisites"); x.add_argument("--out-of-scope"); x.add_argument("--validation-strategy")
     x = sub.add_parser("qa"); x.add_argument("ref"); x.add_argument("-f", "--file")
     x.add_argument("--verdict", default="APROBADO"); x.add_argument("--type", dest="intervention_type", default="Nueva Funcionalidad")
@@ -479,30 +496,62 @@ def main():
         return
     if a.cmd == "map":
         return out(call("POST", "/api/actions/project-map", {"project_id": detect_project(a.project)}))
+    if a.cmd == "next":
+        q = {"project_id": detect_project(a.project)}
+        if a.mine:
+            q["agent"] = DEFAULT_AGENT
+        r = call("GET", "/api/tasks/next?" + urllib.parse.urlencode(q))
+        if J:
+            return out(r)
+        t, sk = r.get("task"), r.get("skipped") or {}
+        if t:
+            print(f"→ {t['code'] or '#' + str(t['id'])} · {t['title']}")
+            print(f"  prioridad {t['priority']} · complejidad {t.get('complexity') or '-'} · {t['status']}"
+                  + (f" · {t['estimated_hours']:g} h" if t.get("estimated_hours") is not None else "")
+                  + ("" if (t.get("plan") or "").strip() else " · sin plan: regístralo con orch plan"))
+        else:
+            print("No hay tareas listas para implementar.")
+        for k, label in (("awaiting_review", "esperan tu aprobación"), ("changes_requested", "con cambios pedidos"),
+                         ("blocked", "bloqueadas por dependencias")):
+            if sk.get(k):
+                print(f"  {label}: {', '.join(sk[k])}")
+        return
     if a.cmd == "tasks":
-        q = {"status": a.status, "limit": 500}
+        q = {"status": a.status, "limit": 500, "order": a.order if a.order != "recent" else None}
         if not a.all:
             q["project_id"] = detect_project(a.project)
         ts_ = call("GET", "/api/tasks?" + urllib.parse.urlencode({k: v for k, v in q.items() if v}))
         if J:
             return out(ts_)
         for t in ts_:
-            print(f"{t['id']:>5} {t['status']:<11} {t['code'] or '-':<10} {t['subtask_done']}/{t['subtask_total']:<3} {t['agent'] or '-':<12} {t['title'][:70]}")
+            cx = {"low": "baja", "medium": "media", "high": "alta", "critical": "crít."}.get(t.get("complexity") or "", "-")
+            print(f"{t['id']:>5} {t['status']:<11} {t['code'] or '-':<10} {t['subtask_done']}/{t['subtask_total']:<3} {cx:<5} {t['agent'] or '-':<12} {t['title'][:70]}")
         return
 
     project = a.project
     if a.cmd == "task":
         if a.action == "new":
             body = {"project_id": detect_project(project), "title": a.title, "code": a.code, "description": a.description,
-                    "priority": a.priority, "task_type": a.task_type, "agent": a.agent, "status": a.status,
+                    "task_type": a.task_type, "agent": a.agent, "status": a.status,
                     "prerequisites": a.prerequisites, "out_of_scope": a.out_of_scope,
                     "validation_strategy": a.validation_strategy,
                     "tags": [x.strip() for x in a.tags.split(",") if x.strip()],
                     "files": [x.strip() for x in a.files.split(",") if x.strip()]}
             if a.estimated_hours is not None:
                 body["estimated_hours"] = a.estimated_hours
+            for k in ("priority", "complexity"):
+                if getattr(a, k):
+                    body[k] = getattr(a, k)
+            if a.plan_file:
+                body["plan"] = open(a.plan_file, encoding="utf-8").read()
             r = call("POST", "/api/tasks", body)
-            return out(r, None if J else f"✓ tarea {r['id']} {r['code'] or ''} creada")
+            if J:
+                return out(r)
+            print(f"✓ tarea {r['id']} {r['code'] or ''} creada ({r['status']} · complejidad {r.get('complexity')} · prioridad {r['priority']})")
+            _print_warnings(r)
+            if r.get("review_state") == "pending_review":
+                print("⏸  Plan registrado: espera la aprobación del usuario. No implementes hasta que `orch inbox` muestre «APROBADO».")
+            return
         tid = task_id(a.ref, project)
         if a.action == "show":
             return out(call("GET", f"/api/tasks/{tid}"))
@@ -527,16 +576,28 @@ def main():
             return out(r, None if J else f"✓ {r['code'] or r['id']} → {r['status']}")
         if a.action == "delete":
             return out(call("DELETE", f"/api/tasks/{tid}"))
+        if a.action == "set":
+            patch = {k: getattr(a, k) for k in ("complexity", "priority", "estimated_hours") if getattr(a, k) is not None}
+            if not patch:
+                sys.exit("Indica --complexity, --priority o --hours")
+            r = call("PATCH", f"/api/tasks/{tid}", patch)
+            if J:
+                return out(r)
+            print(f"✓ {r['code'] or r['id']}: complejidad {r.get('complexity')} · prioridad {r['priority']}"
+                  + (f" · {r['estimated_hours']:g} h" if r.get("estimated_hours") is not None else ""))
+            return _print_warnings(r)
     if a.cmd == "plan":
         text = open(a.file, encoding="utf-8").read() if a.file else (a.message or ("" if sys.stdin.isatty() else sys.stdin.read()))
         plan_body = {"plan": text, "agent": a.agent}
         if a.estimated_hours is not None:
             plan_body["estimated_hours"] = a.estimated_hours
-        for k in ("task_type", "prerequisites", "out_of_scope", "validation_strategy"):
+        for k in ("task_type", "prerequisites", "out_of_scope", "validation_strategy", "complexity", "priority"):
             v = getattr(a, k, None)
             if v is not None:
                 plan_body[k] = v
         r = call("POST", f"/api/tasks/{task_id(a.ref, project)}/plan", plan_body)
+        if not J:
+            _print_warnings(r)
         if not J and r.get("review_state") == "pending_review":
             print("⏸  Plan registrado: espera la aprobación del usuario. No implementes hasta que `orch inbox` muestre «APROBADO».")
             return
