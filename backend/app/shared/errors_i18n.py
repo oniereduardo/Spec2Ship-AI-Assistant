@@ -30,8 +30,6 @@ EXACT = {
     "Archivo de papelera no reconocible": "Unrecognised trash file",
     "Escribe la contraseña de PostgreSQL": "Enter the PostgreSQL password",
     "No se encuentra PostgreSQL en este equipo": "PostgreSQL was not found on this computer",
-    "Restablecer la contraseña desde el panel solo está disponible en Windows":
-        "Resetting the password from the panel is only available on Windows",
     "Spec2Ship ya usa PostgreSQL": "Spec2Ship already uses PostgreSQL",
     "Ya hay un cambio de base de datos en curso": "A database switch is already in progress",
     "Cambiar la base de datos solo se puede desde un navegador emparejado con el panel":

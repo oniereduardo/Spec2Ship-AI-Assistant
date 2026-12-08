@@ -49,14 +49,15 @@ def test_save_credentials_replaces_only_that_user(tmp_path: Path, monkeypatch: p
     monkeypatch.setenv("PGUSER", "antes")
     autoselect.save_credentials("postgres", r"a:b\c")
     lines = f.read_text(encoding="utf-8").splitlines()
-    assert lines == ["otro:5432:*:ana:secreto", r"localhost:5432:*:postgres:a\:b\\c", r"127.0.0.1:5432:*:postgres:a\:b\\c"]
+    # Las de Spec2Ship primero (pg_user() toma la primera entrada de localhost:5432); las ajenas se conservan
+    assert lines == [r"localhost:5432:*:postgres:a\:b\\c", r"127.0.0.1:5432:*:postgres:a\:b\\c", "otro:5432:*:ana:secreto"]
     assert os.environ["PGUSER"] == "postgres"
     if os.name != "nt":
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
     # La lectura deshace el escape y encuentra el usuario
     monkeypatch.delenv("PGUSER")
     assert autoselect._pgpass_user() == "postgres"
-    assert autoselect._split_pgpass(lines[1]) == ["localhost", "5432", "*", "postgres", r"a:b\c"]
+    assert autoselect._split_pgpass(lines[0]) == ["localhost", "5432", "*", "postgres", r"a:b\c"]
 
 
 def test_pg_user_prefers_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -230,15 +231,42 @@ def test_credentials_rejects_bad_user(client, panel, on_sqlite) -> None:
     assert r.status_code == 422
 
 
-def test_reset_only_on_windows(client, panel, on_sqlite, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(database_switch, "_is_windows", lambda: False)
-    r = client.post("/api/system/database/reset-postgres", headers=panel)
-    assert r.status_code == 400 and "Windows" in r.json()["detail"]
-    monkeypatch.setattr(database_switch, "_is_windows", lambda: True)
+@pytest.mark.parametrize("windows", [True, False])
+def test_reset_on_every_platform(client, panel, on_sqlite, monkeypatch: pytest.MonkeyPatch, windows: bool) -> None:
+    """S2S-120: también en macOS y Linux (diálogo de administrador o pkexec)."""
+    monkeypatch.setattr(database_switch, "_is_windows", lambda: windows)
     monkeypatch.setattr(database_switch, "_postgres_installed", lambda: True)
     r = client.post("/api/system/database/reset-postgres", headers=panel)
     assert r.status_code == 200, r.text
     assert on_sqlite == [True]
+
+
+def test_reset_without_postgres(client, panel, on_sqlite, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(database_switch, "_postgres_installed", lambda: False)
+    r = client.post("/api/system/database/reset-postgres", headers=panel)
+    assert r.status_code == 400 and "No se encuentra PostgreSQL" in r.json()["detail"]
+    assert on_sqlite == []
+
+
+def test_launch_passes_reset_to_the_unix_script(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    monkeypatch.setattr(database_switch, "_is_windows", lambda: False)
+    monkeypatch.setattr(database_switch, "ORCH_ROOT", tmp_path)
+    monkeypatch.setattr(database_switch.subprocess, "Popen", lambda cmd, **k: seen.append(cmd))
+    database_switch._launch(reset=True)
+    database_switch._launch(reset=False)
+    assert seen[0][1].endswith("switch_database.sh") and seen[0][-1] == "reset"
+    assert seen[1][-1] != "reset"
+
+
+def test_save_credentials_cli_reads_password_from_stdin(tmp_path: Path) -> None:
+    f = tmp_path / "pgpass"
+    env = {**os.environ, "PGPASSFILE": str(f)}
+    r = subprocess.run([sys.executable, "-m", "app.db.autoselect", "save-credentials", "ana"], input="Secreta123\n",
+                       cwd=APP / "backend", capture_output=True, text=True, timeout=60, env=env)
+    assert r.returncode == 0, r.stderr
+    assert f.read_text(encoding="utf-8").splitlines()[0] == "localhost:5432:*:ana:Secreta123"
+    assert "Secreta123" not in r.stdout
 
 
 def test_already_on_postgres_is_rejected(client, panel, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -288,7 +288,8 @@ def save_credentials(user: str, password: str) -> Path:
                 continue
             if line.strip():
                 keep.append(line)
-    lines = [*keep, f"localhost:5432:*:{u}:{p}", f"127.0.0.1:5432:*:{u}:{p}"]
+    # Primero: pg_user() toma el usuario de la primera entrada de localhost:5432
+    lines = [f"localhost:5432:*:{u}:{p}", f"127.0.0.1:5432:*:{u}:{p}", *keep]
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")
@@ -305,6 +306,21 @@ def save_credentials(user: str, password: str) -> Path:
     return path
 
 
+def _cli(argv: list[str] | None = None) -> int:
+    """`python -m app.db.autoselect save-credentials <usuario>`: la contraseña llega por la entrada estándar (nunca en
+    la línea de comandos). Lo usa scripts/switch_database.sh tras restablecer el acceso desde el panel."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 2 or args[0] != "save-credentials":
+        print("Uso: python -m app.db.autoselect save-credentials <usuario>  (contraseña por stdin)", file=sys.stderr)
+        return 2
+    password = sys.stdin.readline().rstrip("\n")
+    if not password:
+        print("Falta la contraseña en la entrada estándar", file=sys.stderr)
+        return 2
+    print(save_credentials(args[1], password))
+    return 0
+
+
 def read_switch(orch_root: Path) -> dict[str, Any]:
     try:
         data = json.loads((orch_root / SWITCH_NAME).read_text(encoding="utf-8-sig"))
@@ -313,5 +329,10 @@ def read_switch(orch_root: Path) -> dict[str, Any]:
         return {}
 
 
-def write_switch(orch_root: Path, status: str, step: str = "", error: str = "") -> None:
-    _write_json(orch_root / SWITCH_NAME, {"status": status, "step": step, "error": error, "at": _now()})
+def write_switch(orch_root: Path, status: str, step: str = "", error: str = "", command: str = "") -> None:
+    _write_json(orch_root / SWITCH_NAME, {"status": status, "step": step, "error": error, "command": command,
+                                          "at": _now()})
+
+
+if __name__ == "__main__":
+    sys.exit(_cli())
