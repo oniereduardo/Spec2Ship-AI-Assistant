@@ -235,6 +235,29 @@ function Get-PostgresBinDir {
 # Deja en $script:OrchDbReason por qué no se usa PostgreSQL (no-server, auth, role, no-db, error) (S2S-113).
 $script:OrchDbReason = ''
 $script:OrchDbError = ''
+# S2S-117: con el backend parado, el backend decide la base (python -m app.db.migration auto): crea «spec2ship» si
+# falta y copia los datos de SQLite cuando PostgreSQL está vacío. Devuelve su JSON o $null si no se pudo ejecutar
+# (entonces se usa la detección con psql de Resolve-OrchDatabaseUrl).
+function Invoke-OrchDatabaseAuto {
+  if ($env:ORCH_USE_SQLITE -or $env:ORCH_DATABASE_URL) { return $null }
+  $py = Join-Path $Backend $(if (Test-IsWindowsPlatform) { '.venv\Scripts\python.exe' } else { '.venv/bin/python' })
+  if (-not (Test-Path $py)) { return $null }
+  $prevPref = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  Push-Location $Backend
+  try {
+    # stdout: una línea JSON; stderr (progreso de la copia) va directo a la consola
+    $lines = @(& $py -m app.db.migration auto)
+    $json = $lines | Where-Object { "$_".Trim().StartsWith('{') } | Select-Object -Last 1
+    if (-not $json) { return $null }
+    return ($json | ConvertFrom-Json)
+  } catch {
+    return $null
+  } finally {
+    Pop-Location
+    $ErrorActionPreference = $prevPref
+  }
+}
+
 function Resolve-OrchDatabaseUrl {
   $script:OrchDbReason = ''; $script:OrchDbError = ''
   if ($env:ORCH_USE_SQLITE) { return $null }
@@ -436,16 +459,28 @@ if ($pgBin -and (($env:PATH -split [IO.Path]::PathSeparator) -notcontains $pgBin
   # El backend hereda el PATH: así encuentra pg_dump para las copias de seguridad
   $env:PATH = $pgBin + [IO.Path]::PathSeparator + $env:PATH
 }
-$dbUrl = Resolve-OrchDatabaseUrl
-if ($dbUrl) {
-  $env:ORCH_DATABASE_URL = $dbUrl
-  Write-Host '• Base de datos: PostgreSQL 16 (spec2ship)'
-} elseif (-not $env:ORCH_USE_SQLITE -and $pgBin) {
-  # S2S-113: el motivo concreto y cómo arreglarlo, en lugar de pasar a SQLite sin explicación
-  Get-OrchSqliteFallbackMessage | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+$backendUp = [bool](Test-OrchHealth)
+$auto = if ($backendUp) { $null } else { Invoke-OrchDatabaseAuto }
+if ($auto) {
+  # S2S-117: decisión de app.db.migration auto (crea la base y copia los datos de SQLite si hace falta)
+  if ($auto.engine -eq 'postgresql' -and $auto.url) {
+    $env:ORCH_DATABASE_URL = [string]$auto.url
+    Write-Host '• Base de datos: PostgreSQL 16 (spec2ship)'
+  } elseif ($auto.message -and $auto.reason -notin @('no-server', 'forced')) {
+    Write-Host "⚠ Spec2Ship usa SQLite: $($auto.message). Resuélvelo en el panel: Ajustes › Sistema › Base de datos." -ForegroundColor Yellow
+  }
+} elseif (-not $backendUp) {
+  $dbUrl = Resolve-OrchDatabaseUrl
+  if ($dbUrl) {
+    $env:ORCH_DATABASE_URL = $dbUrl
+    Write-Host '• Base de datos: PostgreSQL 16 (spec2ship)'
+  } elseif (-not $env:ORCH_USE_SQLITE -and $pgBin) {
+    # S2S-113: el motivo concreto y cómo arreglarlo, en lugar de pasar a SQLite sin explicación
+    Get-OrchSqliteFallbackMessage | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+  }
 }
 
-if (Test-OrchHealth) {
+if ($backendUp) {
   Write-Host "• Backend ya escuchando en :$($env:ORCH_PORT)"
 } else {
   $proc = Start-Process -WindowStyle Hidden -PassThru -FilePath $Uvicorn `

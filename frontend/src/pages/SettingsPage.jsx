@@ -18,6 +18,7 @@ import DeleteProjectModal from "@/features/projects/components/DeleteProjectModa
 import TeamRolesPanel from "@/features/projects/components/TeamRolesPanel";
 import ProjectInfoModal from "@/features/projects/components/ProjectInfoModal";
 import { UpdateCard } from "@/features/settings/components/UpdateManager";
+import { DatabaseCard } from "@/features/settings/components/DatabaseCard";
 import { AgentModal, HookPreviewModal } from "@/features/agents/components/AgentModals";
 import { Btn, Seg, inputStyle } from "@/shared/components/Form";
 import {
@@ -5024,6 +5025,7 @@ function SystemSection() {
   return (
     <>
       <UpdateCard />
+      <DatabaseCard />
       <Card>
         <CardHead
           title={L("Comprobaciones", "System checks")}

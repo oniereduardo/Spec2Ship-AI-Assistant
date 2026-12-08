@@ -6,6 +6,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Añadido
+- **Paso automático de SQLite a PostgreSQL (`S2S-117`):**
+  - Al arrancar, también al terminar una actualización desde el panel, Spec2Ship crea la base `spec2ship` si PostgreSQL responde con las credenciales guardadas. Si PostgreSQL está vacío y SQLite tiene datos, los copia, conserva SQLite intacto y lo avisa en el panel.
+  - Si la copia falla o falta la contraseña, sigue con SQLite y explica el motivo. Si PostgreSQL ya tiene proyectos, no copia nada.
+  - Nueva tarjeta **Ajustes › Sistema › Base de datos**: muestra la base en uso y permite escribir la contraseña de `postgres` y pasar a PostgreSQL sin ejecutar scripts. En Windows permite también restablecerla: solo hay que aceptar el aviso de UAC (nuevo `install-windows.ps1 -ConfigurePostgres -ResetPassword`, sin preguntas).
+  - Antes, `start.sh` y `start.ps1` pasaban a PostgreSQL en cuanto existía la base, aunque estuviera vacía, y el panel arrancaba sin proyectos.
 - **Asignación automática y trabajo en paralelo entre agentes (`S2S-108`):**
   - Las tareas llevan **rol requerido** (`required_role`, del catálogo de Agentes) y se asignan solas al crearlas o planificarlas: agente **activo** con ese rol y menos carga; si los del rol están inactivos, el activo disponible; si no hay activos, el inactivo con el rol. Nunca a un agente deshabilitado. Ajuste «Asignar tareas automáticamente» y aviso en el buzón del agente.
   - **Reservas de archivos:** una tarea en implementación reserva los archivos de su plan, sus commits y sus relevos. `orch files check|claim|locks`, aviso en `orch claim` y hook `pre-commit` opcional (un solo interruptor en Ajustes para todos los proyectos, también los que se registren después) que impide a un agente commitear archivos reservados por otro.

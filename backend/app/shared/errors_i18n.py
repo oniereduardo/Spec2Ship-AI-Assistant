@@ -28,6 +28,17 @@ EXACT = {
     "No se encontró el proyecto, la lista o la cuenta de Basecamp (revisa los ids)":
         "The Basecamp project, list or account was not found (check the ids)",
     "Archivo de papelera no reconocible": "Unrecognised trash file",
+    "Escribe la contraseña de PostgreSQL": "Enter the PostgreSQL password",
+    "No se encuentra PostgreSQL en este equipo": "PostgreSQL was not found on this computer",
+    "Restablecer la contraseña desde el panel solo está disponible en Windows":
+        "Resetting the password from the panel is only available on Windows",
+    "Spec2Ship ya usa PostgreSQL": "Spec2Ship already uses PostgreSQL",
+    "Ya hay un cambio de base de datos en curso": "A database switch is already in progress",
+    "Cambiar la base de datos solo se puede desde un navegador emparejado con el panel":
+        "The database can only be changed from a browser paired with the panel",
+    "PostgreSQL no responde en localhost:5432: comprueba que su servicio está arrancado":
+        "PostgreSQL is not responding on localhost:5432: check that its service is running",
+    "No se pudo entrar en PostgreSQL": "Could not sign in to PostgreSQL",
     "Arista no existe": "Edge does not exist",
     "Basecamp no está configurado: añade sus credenciales en Ajustes › Integraciones":
         "Basecamp is not configured: add its credentials in Settings › Integrations",
@@ -173,6 +184,8 @@ TEMPLATES = [
     ("{} solo se confirma desde un navegador emparejado con el panel (Acciones › Ejecutar); un agente no puede autoconfirmarla",
      "{0} can only be confirmed from a browser paired with the panel (Actions › Run); an agent cannot confirm it by itself"),
     ("Código incorrecto; quedan {} intentos", "Wrong code; {0} attempts left"),
+    ("PostgreSQL rechaza la contraseña de «{}»", "PostgreSQL rejected the password for “{0}”"),
+    ("El usuario «{}» no existe en PostgreSQL", "The user “{0}” does not exist in PostgreSQL"),
     ("Hay cambios locales sin guardar en el repositorio de Spec2Ship: {}",
      "There are unsaved local changes in the Spec2Ship repository: {0}"),
     ("«{}» no puede empezar por «-» (se interpretaría como una opción del comando)",

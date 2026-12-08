@@ -31,13 +31,27 @@ Si instalas WSL 2, Windows pide reiniciar: el instalador continúa solo al volve
 
 ### Pasar a PostgreSQL más tarde o reparar una instalación a medias
 
-Si Spec2Ship arranca con SQLite teniendo PostgreSQL instalado, `start.ps1` te dice el motivo (servicio parado, contraseña no guardada, falta la base…) y este comando lo arregla. Ejecútalo en PowerShell; si hace falta, pide permisos de administrador:
+Cada vez que Spec2Ship arranca (también al terminar una actualización desde el panel), comprueba PostgreSQL antes de abrir la base:
+
+- Si PostgreSQL responde y las credenciales guardadas funcionan, crea la base `spec2ship` si falta.
+- Si PostgreSQL no tiene proyectos y SQLite sí tiene datos, los copia. SQLite se conserva intacto como copia, y el panel avisa con el número de proyectos y tareas copiados.
+- Si PostgreSQL ya tiene proyectos, no copia ni borra nada.
+- Si algo falla, sigue con SQLite y el panel explica el motivo.
+
+Lo único que no puede hacer solo es averiguar la contraseña de `postgres`. En ese caso, ve a **Ajustes › Sistema › Base de datos** en el panel:
+
+- **Escribe la contraseña** y pulsa «Guardar y pasar a PostgreSQL». Spec2Ship la comprueba, la guarda en `%APPDATA%\postgresql\pgpass.conf` y se reinicia. Al arrancar copia tus datos.
+- **¿No la recuerdas?** Pulsa «Restablecer la contraseña». Windows pide permiso de administrador (UAC). Spec2Ship genera una contraseña nueva, la guarda, crea la base y se reinicia. Los programas que usen la contraseña antigua de `postgres` tendrán que usar la nueva.
+
+El navegador tiene que estar emparejado con el panel (Ajustes › General).
+
+Desde PowerShell también puedes hacerlo, con el mismo resultado:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.ai-orchestrator\app\scripts\install-windows.ps1" -ConfigurePostgres
 ```
 
-Arranca el servicio si está parado y te deja escribir o restablecer la contraseña de `postgres`. Después la guarda y crea la base `spec2ship`. Si tus proyectos y tareas estaban en SQLite y la base de PostgreSQL está vacía, te ofrece copiarlos (SQLite se conserva intacto). Luego arranca Spec2Ship (`stop.ps1` y `start.ps1`). Para copiarlos a mano, sigue el [§5 de la guía de PostgreSQL](windows-postgresql-wsl2.md#5-migrar-datos-desde-sqlite).
+Para copiar los datos a mano, sigue el [§5 de la guía de PostgreSQL](windows-postgresql-wsl2.md#5-migrar-datos-desde-sqlite).
 
 ### Si algo falla
 
@@ -52,6 +66,7 @@ Compress-Archive "$env:USERPROFILE\.ai-orchestrator\logs","$env:LOCALAPPDATA\orq
 | Archivo | Contenido |
 | :--- | :--- |
 | `logs\install-<fecha>.log` | Todo lo que mostró el instalador (`-admin.log` si se ejecutó como administrador) |
+| `logs\db_switch.log` | Paso a PostgreSQL lanzado desde el panel (Ajustes › Sistema › Base de datos) |
 | `logs\ultimo-paso-fallido.log` | Salida completa del paso que falló (`git`, `pip`, `npm`…) |
 | `logs\install-<herramienta>.log` | Salida de `winget` al instalar esa herramienta (`postgresql`, `python`…) |
 | `logs\backend.log`, `logs\backend.err.log` | Arranque del backend, si llegó a arrancar |

@@ -82,7 +82,7 @@ backend/.venv/bin/pip install -r backend/requirements.txt
 psql -d postgres -c "CREATE DATABASE spec2ship;"
 (cd backend && ORCH_DATABASE_URL="postgresql+psycopg://localhost:5432/spec2ship" .venv/bin/alembic upgrade head)
 
-# 4. Arrancar el backend (detecta automáticamente PostgreSQL 16 si existe la BD «spec2ship»)
+# 4. Arrancar el backend (usa PostgreSQL 16 si responde; si la base está vacía y SQLite tiene datos, los copia)
 ./start.sh
 # Modo desarrollo con Vite HMR en http://127.0.0.1:5173:
 # ./start.sh --dev

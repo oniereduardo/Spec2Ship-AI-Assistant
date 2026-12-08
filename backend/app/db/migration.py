@@ -579,11 +579,17 @@ def _cli(argv: list[str] | None = None) -> int:
     """
     import argparse
     ap = argparse.ArgumentParser(prog="python -m app.db.migration")
-    ap.add_argument("action", choices=["status", "migrate"])
-    ap.add_argument("--sqlite", required=True)
-    ap.add_argument("--pg", required=True)
+    ap.add_argument("action", choices=["status", "migrate", "auto"])
+    ap.add_argument("--sqlite")
+    ap.add_argument("--pg")
     ap.add_argument("--config")
+    ap.add_argument("--state-dir", help="carpeta de db_state.json (auto; por defecto ORCH_ROOT)")
+    ap.add_argument("--no-migrate", action="store_true", help="auto: solo decide, no copia datos")
     a = ap.parse_args(argv)
+    if a.action == "auto":
+        return _cli_auto(a)
+    if not a.sqlite or not a.pg:
+        ap.error("status y migrate necesitan --sqlite y --pg")
     try:
         if a.action == "status":
             src = sqlite_counts(Path(a.sqlite))
@@ -597,6 +603,26 @@ def _cli(argv: list[str] | None = None) -> int:
     except Exception as e:  # sin traza: el instalador muestra el mensaje tal cual
         print(json.dumps({"ok": False, "errors": [f"{type(e).__name__}: {e}"]}, ensure_ascii=False))
         return 1
+
+
+def _cli_auto(a: Any) -> int:
+    """S2S-117: lo ejecutan start.sh y start.ps1 con el backend parado. Escribe una línea JSON con engine y url."""
+    from app.core.config import DB_PATH, ORCH_ROOT
+    from app.db import autoselect
+    try:
+        res = autoselect.decide(
+            Path(a.sqlite) if a.sqlite else DB_PATH,
+            orch_root=Path(a.state_dir) if a.state_dir else ORCH_ROOT,
+            pg_url=a.pg,
+            config_path=Path(a.config) if a.config else ORCH_ROOT / "config.json",
+            migrate=not a.no_migrate,
+        )
+    except Exception as e:  # noqa: BLE001 — el arranque sigue con SQLite
+        res = {"engine": "sqlite", "url": "", "reason": "error", "message": "no se pudo comprobar PostgreSQL",
+               "detail": f"{type(e).__name__}: {e}"}
+    print(json.dumps({k: res.get(k) for k in ("engine", "url", "reason", "message", "detail", "needs_credentials",
+                                              "migrated")}, ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":

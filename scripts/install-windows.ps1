@@ -7,6 +7,8 @@
 #   irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/main/install.ps1 | iex
 #   .\install.ps1 [-Resume | --resume] [-WhatIf | --what-if] [-NoStart | --no-start] [-NoPause | --no-pause] [-NoPath | --no-path] [-Branch main]
 #   .\scripts\install-windows.ps1 -ConfigurePostgres   solo deja PostgreSQL listo para Spec2Ship (contraseña, base spec2ship)
+#   .\scripts\install-windows.ps1 -ConfigurePostgres -ResetPassword   igual, sin preguntas: restablece la contraseña de
+#                                                    «postgres» con una generada (lo lanza el panel, Ajustes › Sistema)
 #
 # Variables de entorno opcionales:
 #   ORCH_ROOT       carpeta de datos (por defecto %USERPROFILE%\.ai-orchestrator)
@@ -29,6 +31,8 @@ param(
   [switch]$NoPath,
   [Alias('configure-postgres')]
   [switch]$ConfigurePostgres,
+  [Alias('reset-password')]
+  [switch]$ResetPassword,
   [string]$Branch = '',
   [Parameter(ValueFromRemainingArguments = $true)]
   [string[]]$ExtraArgs
@@ -46,6 +50,7 @@ if ($ExtraArgs) {
       '^--?no-?pause$' { $NoPause = $true }
       '^--?no-?path$'  { $NoPath = $true }
       '^--?configure-?postgres$' { $ConfigurePostgres = $true }
+      '^--?reset-?password$' { $ResetPassword = $true }
       '^--?branch$'   {
         if ($i + 1 -lt $ExtraArgs.Count) {
           $Branch = $ExtraArgs[$i + 1]
@@ -442,6 +447,7 @@ function Request-UacElevation([string]$Reason = 'Instalar herramientas del siste
   if ($NoPause) { $argList += '-NoPause' }
   if ($NoPath)  { $argList += '-NoPath' }
   if ($ConfigurePostgres) { $argList += '-ConfigurePostgres' }
+  if ($ResetPassword) { $argList += '-ResetPassword' }
   if ($Branch)  { $argList += @('-Branch', $Branch) }
 
   if ($WhatIf) {
@@ -1761,11 +1767,27 @@ function Install-Orch {
 }
 
 # Solo PostgreSQL (-ConfigurePostgres): para pasar a PostgreSQL después de instalar o reparar una instalación a medias.
+# S2S-117: sin preguntas (lo lanza el panel con UAC). Restablece la contraseña de «postgres» con una generada, la
+# guarda en pgpass.conf y crea la base. Los datos de SQLite los copia el arranque siguiente (start.ps1). Lanza una
+# excepción si algo falla: el proceso sale con código 1 y el panel lo muestra.
+function Invoke-ResetPostgresUnattended {
+  $bin = Get-OrchPostgresBin
+  if (-not $bin) { throw 'No se encuentra PostgreSQL en este equipo.' }
+  Start-PostgresServiceIfStopped
+  if (-not (Wait-PostgresReady $bin $script:PgReadyWaitSeconds)) { throw 'PostgreSQL no responde en localhost:5432.' }
+  $newPwd = New-RandomPassword
+  if (-not (Reset-PostgresPassword $bin $newPwd)) { throw 'No se pudo restablecer la contraseña de «postgres».' }
+  $script:DbResult = Initialize-OrchPostgres -NewPassword $newPwd
+  if ($script:DbResult.engine -ne 'postgresql') { throw "PostgreSQL sigue sin estar listo: $($script:DbResult.reason_text)" }
+  Show-DatabaseSummary $script:DbResult
+}
+
 function Invoke-ConfigurePostgresOnly {
   Write-Host "🛰  Spec2Ship Project Assistant — Configurar PostgreSQL" -ForegroundColor Cyan
   if ((Test-IsWindowsPlatform) -and -not (Test-IsAdmin) -and -not $WhatIf) {
     if (Request-UacElevation -Reason 'arrancar el servicio de PostgreSQL o restablecer su contraseña') { return }
   }
+  if ($ResetPassword) { Invoke-ResetPostgresUnattended; return }
   $script:DbResult = Initialize-OrchPostgres
   Invoke-OrchDataMigration
   Write-Host ''
