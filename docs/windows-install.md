@@ -37,7 +37,7 @@ Si Spec2Ship arranca con SQLite teniendo PostgreSQL instalado, `start.ps1` te di
 powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.ai-orchestrator\app\scripts\install-windows.ps1" -ConfigurePostgres
 ```
 
-Arranca el servicio si está parado y te deja escribir o restablecer la contraseña de `postgres`. Después la guarda y crea la base `spec2ship`. Luego reinicia Spec2Ship (`stop.ps1` y `start.ps1`). Si ya tenías datos en SQLite, pásalos con el [§5 de la guía de PostgreSQL](windows-postgresql-wsl2.md#5-migrar-datos-desde-sqlite).
+Arranca el servicio si está parado y te deja escribir o restablecer la contraseña de `postgres`. Después la guarda y crea la base `spec2ship`. Si tus proyectos y tareas estaban en SQLite y la base de PostgreSQL está vacía, te ofrece copiarlos (SQLite se conserva intacto). Luego arranca Spec2Ship (`stop.ps1` y `start.ps1`). Para copiarlos a mano, sigue el [§5 de la guía de PostgreSQL](windows-postgresql-wsl2.md#5-migrar-datos-desde-sqlite).
 
 ### Si algo falla
 

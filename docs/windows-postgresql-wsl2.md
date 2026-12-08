@@ -47,9 +47,11 @@ cd $env:USERPROFILE\.ai-orchestrator\app
 
 ## 5. Migrar datos desde SQLite
 
+El instalador (y `install-windows.ps1 -ConfigurePostgres`) te lo ofrece solo cuando tus datos están en SQLite y la base `spec2ship` de PostgreSQL está vacía. Para hacerlo a mano:
+
 ```powershell
 cd $env:USERPROFILE\.ai-orchestrator\app\backend
-.\.venv\Scripts\python.exe -c "from pathlib import Path; from app.db.migration import migrate_sqlite_to_postgres; print(migrate_sqlite_to_postgres(Path.home()/'.ai-orchestrator/projects/orchestrator.db', 'postgresql+psycopg://localhost:5432/spec2ship', config_path=Path.home()/'.ai-orchestrator/config.json'))"
+.\.venv\Scripts\python.exe -m app.db.migration migrate --sqlite "$env:USERPROFILE\.ai-orchestrator\projects\orchestrator.db" --pg postgresql+psycopg://localhost:5432/spec2ship --config "$env:USERPROFILE\.ai-orchestrator\config.json"
 ```
 
 ## 6. Copias de seguridad y restauración
