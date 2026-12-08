@@ -298,6 +298,12 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                             </span>
                           )}
                           {t.reopened_deps?.length > 0 && <ReopenedDepsBadge deps={t.reopened_deps} L={L} />}
+                          {t.review_state === 'pending_review' && (
+                            <span role="img" aria-label={L('Plan pendiente de aprobación', 'Plan awaiting approval')} title={L('Plan pendiente de tu aprobación', 'Plan awaiting your approval')}
+                              style={{ display: 'inline-flex', color: '#F0883E', flex: 'none' }}>
+                              <Icon name="warning" size={13} stroke={2} />
+                            </span>
+                          )}
                           {/* barras y código van juntos a la derecha; si no caben, bajan a la línea siguiente (nunca se recortan) */}
                           <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
                             <PrioBars t={t} lang={lang} />
