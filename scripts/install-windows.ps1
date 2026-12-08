@@ -845,6 +845,7 @@ function Install-ToolQueue([string[]]$Tools) {
 
 $script:PgNewPassword = $null
 $script:DbResult = $null
+$script:OrchPgUrl = 'postgresql+psycopg://localhost:5432/spec2ship'  # la que detecta start.ps1
 $script:PgReadyWaitSeconds = 30  # tras instalar, el servicio tarda unos segundos en aceptar conexiones
 
 function New-RandomPassword([int]$Length = 24) {
@@ -1152,6 +1153,77 @@ function Initialize-OrchPostgres([string]$NewPassword) {
   }
   Write-Ok "Spec2Ship usará PostgreSQL (base spec2ship, usuario «$user»)."
   return (New-DbResult 'postgresql' '' $user)
+}
+
+function Get-OrchVenvPython {
+  $rel = if (Test-IsWindowsPlatform) { 'backend\.venv\Scripts\python.exe' } else { 'backend/.venv/bin/python' }
+  return (Join-Path $script:App $rel)
+}
+
+# Ejecuta `python -m app.db.migration …` del backend y devuelve su línea JSON como objeto ($null si no la hay).
+function Invoke-OrchMigrationCli([string[]]$CliArgs) {
+  $py = Get-OrchVenvPython
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  Push-Location (Join-Path $script:App 'backend')
+  try {
+    $global:LASTEXITCODE = 0
+    $lines = @(& $py -m app.db.migration @CliArgs 2>$null)
+    $json = $lines | Where-Object { "$_".TrimStart().StartsWith('{') } | Select-Object -Last 1
+    if (-not $json) { return $null }
+    return ($json | ConvertFrom-Json)
+  } catch {
+    return $null
+  } finally {
+    Pop-Location
+    $ErrorActionPreference = $prev
+  }
+}
+
+# Si Spec2Ship tenía sus datos en SQLite y la base spec2ship de PostgreSQL está vacía, ofrece copiarlos: sin esto,
+# al pasar a PostgreSQL el panel se vería vacío (S2S-113). SQLite se conserva intacto.
+function Invoke-OrchDataMigration {
+  if (-not $script:DbResult -or $script:DbResult.engine -ne 'postgresql') { return }
+  if ($WhatIf) {
+    Write-Host '  [WHATIF] Comprobaría si hay datos en SQLite y ofrecería copiarlos a PostgreSQL.' -ForegroundColor DarkGray
+    return
+  }
+  $sqlite = if ($env:ORCH_DB) { $env:ORCH_DB } else { Join-Path $script:Root 'projects\orchestrator.db' }
+  if (-not (Test-Path $sqlite) -or -not (Test-Path (Get-OrchVenvPython))) { return }
+  $url = $script:OrchPgUrl
+  $st = Invoke-OrchMigrationCli @('status', '--sqlite', $sqlite, '--pg', $url)
+  if (-not $st -or -not $st.ok) {
+    Write-Warn 'No se pudo comprobar si hay datos que copiar de SQLite a PostgreSQL.'
+    return
+  }
+  if (($st.sqlite_projects + $st.sqlite_tasks) -eq 0) { return }
+  if ($st.postgres_projects -gt 0) {
+    Write-Info '  PostgreSQL ya tiene datos de Spec2Ship: no se copia nada desde SQLite.'
+    return
+  }
+  Write-Host ''
+  Write-Warn "Tus datos están en SQLite ($($st.sqlite_projects) proyectos y $($st.sqlite_tasks) tareas) y la base de PostgreSQL está vacía."
+  Write-Info '  Si no los copias, al arrancar con PostgreSQL el panel se verá vacío (tus datos seguirán en SQLite).'
+  if (-not (Read-YesNoPrompt '¿Copiarlos ahora a PostgreSQL? SQLite se conserva como copia' -DefaultYes $true)) {
+    Write-Info "  Puedes copiarlos más tarde con el §5 de $(Join-Path $script:App 'docs\windows-postgresql-wsl2.md')."
+    return
+  }
+  if (Test-IsWindowsPlatform) {
+    $stop = Join-Path $script:App 'stop.ps1'
+    # Con Spec2Ship parado, nada se escribe en SQLite mientras se copia
+    if (Test-Path $stop) { try { & $stop *> $null } catch { } }
+  }
+  Write-Info '  → Copiando proyectos, tareas, historial y memoria a PostgreSQL (puede tardar un minuto)…'
+  $cfg = Join-Path $script:Root 'config.json'
+  $cliArgs = @('migrate', '--sqlite', $sqlite, '--pg', $url)
+  if (Test-Path $cfg) { $cliArgs += @('--config', $cfg) }
+  $r = Invoke-OrchMigrationCli $cliArgs
+  if ($r -and $r.ok) {
+    Write-Ok "Datos copiados a PostgreSQL: $($r.target_counts.projects) proyectos y $($r.target_counts.tasks) tareas."
+  } else {
+    $why = if ($r -and $r.errors) { ($r.errors | Select-Object -First 3) -join ' · ' } else { 'sin respuesta del backend' }
+    Write-Warn "No se pudieron copiar los datos: $why"
+    Write-Info "  Tus datos siguen en SQLite. Cópialos a mano con el §5 de $(Join-Path $script:App 'docs\windows-postgresql-wsl2.md')."
+  }
 }
 
 function Get-ConfigurePostgresCommand {
@@ -1635,6 +1707,9 @@ function Install-Orch {
   Invoke-Step 'npm ci'        { npm --prefix $frontDir ci --no-audit --no-fund }
   Invoke-Step 'npm run build' { npm --prefix $frontDir run build }
 
+  # Datos de una instalación anterior en SQLite → PostgreSQL recién configurado (S2S-113)
+  Invoke-OrchDataMigration
+
   # --- Paso 5: Lanzadores CLI, puerto, PATH global (CA-03) y acceso directo (CA-05) ---
   Create-CliLaunchers
 
@@ -1692,12 +1767,11 @@ function Invoke-ConfigurePostgresOnly {
     if (Request-UacElevation -Reason 'arrancar el servicio de PostgreSQL o restablecer su contraseña') { return }
   }
   $script:DbResult = Initialize-OrchPostgres
+  Invoke-OrchDataMigration
   Write-Host ''
   Show-DatabaseSummary $script:DbResult
   if ($script:DbResult.engine -eq 'postgresql') {
-    $migrate = Join-Path $script:App 'docs\windows-postgresql-wsl2.md'
-    Write-Info '  Reinicia Spec2Ship para usarla (stop.ps1 y start.ps1 en la carpeta de datos).'
-    Write-Info "  Si ya tenías datos en SQLite, pásalos a PostgreSQL con el §5 de $migrate."
+    Write-Info '  Arranca Spec2Ship para usarla: stop.ps1 y start.ps1 en la carpeta de datos, o el acceso directo del Escritorio.'
   }
 }
 
