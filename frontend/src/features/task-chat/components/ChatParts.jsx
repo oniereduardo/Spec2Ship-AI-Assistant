@@ -31,7 +31,7 @@ export function dayLabel(iso, lang = "es", now = new Date()) {
 
 export function DateSeparator({ label }) {
   return (
-    <div role="separator" aria-label={label} style={{ display: "flex", justifyContent: "center", margin: "6px 0 2px", position: "sticky", top: 0, zIndex: 2 }}>
+    <div role="separator" aria-label={label} style={{ display: "flex", justifyContent: "center", margin: "6px 0 2px" }}>
       <span style={{ fontSize: 11, padding: "3px 10px", borderRadius: 8, background: "var(--card)", border: "1px solid var(--line)", color: "var(--muted)", boxShadow: "0 1px 2px rgba(0,0,0,.12)" }}>
         {label}
       </span>
