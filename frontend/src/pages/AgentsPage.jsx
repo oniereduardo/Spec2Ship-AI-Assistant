@@ -428,6 +428,14 @@ export default function Agents({ project = "all", byId, go, arg, setCrumb }) {
                 "your messages reach it on their own when its next turn starts.",
               ),
             },
+            {
+              color: "#D29922",
+              label: L("Activo · Inactivo · Deshabilitado", "Assignable · Standby · Disabled"),
+              text: L(
+                "decide quién recibe las tareas nuevas: primero un agente activo con el rol de la tarea; los inactivos solo si no hay ninguno activo; los deshabilitados nunca, y sus tareas sin terminar pasan a otro agente.",
+                "decides who gets new tasks: first an assignable agent with the task's role; standby agents only when none is assignable; disabled agents never, and their unfinished tasks go to another agent.",
+              ),
+            },
           ]}
         />
       </div>
@@ -670,6 +678,47 @@ function AgentChatPane({
   );
 }
 
+// S2S-108: estado del agente para la asignación automática de tareas (`state` de /api/agents).
+const ASSIGN_STATE = {
+  active: {
+    c: "#2FB67C",
+    es: ["ACTIVO", "Activo en los últimos 30 min: recibe tareas primero."],
+    en: ["ASSIGNABLE", "Active in the last 30 min: gets tasks first."],
+  },
+  inactive: {
+    c: "#D29922",
+    es: ["INACTIVO", "Sin actividad en 30 min: solo recibe tareas si no hay ningún agente activo."],
+    en: ["STANDBY", "No activity in 30 min: only gets tasks when no agent is active."],
+  },
+  disabled: {
+    c: "#8B93A1",
+    es: ["DESHABILITADO", "No recibe tareas; las suyas sin terminar pasan a otro agente."],
+    en: ["DISABLED", "Gets no tasks; its unfinished ones go to another agent."],
+  },
+};
+
+function AssignStateBadge({ state }) {
+  const { en } = useT();
+  const m = ASSIGN_STATE[state];
+  if (!m) return null;
+  const [label, title] = en ? m.en : m.es;
+  return (
+    <span
+      className="mono"
+      title={title}
+      style={{
+        fontSize: 9.5,
+        padding: "1px 6px",
+        borderRadius: 4,
+        border: `1px solid ${m.c}55`,
+        color: m.c,
+      }}
+    >
+      {label}
+    </span>
+  );
+}
+
 function AgentCard({
   a,
   go,
@@ -689,14 +738,20 @@ function AgentCard({
 
   const toggle = async () => {
     try {
-      await api.patch(`/api/agents/${encodeURIComponent(a.name)}`, {
+      const r = await api.patch(`/api/agents/${encodeURIComponent(a.name)}`, {
         enabled: !a.enabled,
       });
+      const moved = r?.reassigned ?? [];
+      const movedText = moved
+        .map((t) => `${t.code || `#${t.id}`} → ${t.agent || L("sin asignar", "unassigned")}`)
+        .join(", ");
       toast(
         `${a.name} ${a.enabled ? L("deshabilitado", "disabled") : L("disponible", "available")}`,
         a.enabled
-          ? L("no recibirá relevos", "will not receive handoffs")
-          : L("puede recibir relevos", "can receive handoffs"),
+          ? moved.length
+            ? L(`sus tareas sin terminar pasan a otro agente: ${movedText}`, `its unfinished tasks go to another agent: ${movedText}`)
+            : L("no recibirá tareas ni relevos", "will not receive tasks or handoffs")
+          : L("puede recibir tareas y relevos", "can receive tasks and handoffs"),
       );
     } catch (e) {
       toast(L("No se pudo cambiar", "Could not update"), e.message, true);
@@ -786,6 +841,7 @@ function AgentCard({
                 {L("TESTIGO", "ACTIVE")}
               </span>
             )}
+            <AssignStateBadge state={a.state} />
           </div>
           {(a.roles ?? []).length > 0 ? (
             a.roles.map((rid) => {

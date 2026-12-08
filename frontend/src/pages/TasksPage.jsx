@@ -15,6 +15,7 @@ import Markdown from '@/shared/components/Markdown'
 import Chat from '@/features/task-chat/components/Chat'
 import TaskForm from '@/features/kanban/components/TaskForm'
 import TaskGantt from '@/features/kanban/components/TaskGantt'
+import { ReservedFiles, assignmentReason, useRoleLabel } from '@/features/kanban/components/TaskLocks'
 import { Btn, GlassTabs, inputStyle } from '@/shared/components/Form'
 import { CountUp, Empty, ErrorLine, ProjectIcon } from '@/shared/components/Shared'
 
@@ -624,7 +625,9 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
   const [comment, setComment] = useState('')
   const [reviewing, setReviewing] = useState(false)
   const toast = useToast()
+  const roleLabel = useRoleLabel()
   const { data: t, error } = useData(`/api/tasks/${id}`, ['task', 'log', 'test', 'message'])
+  const assignedWhy = assignmentReason(t)
   const { data: commitsData, error: commitsError } = useData(`/api/tasks/${id}/commits`, ['task', 'repo'])
   useScrollLock()
   const panel = usePanelWidth('task-drawer', { initial: 580, min: DRAWER_MIN_WIDTH, max: () => window.innerWidth - 80 })
@@ -693,7 +696,8 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           {t ? <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: '-.01em', lineHeight: 1.35 }}>{t.title}</h2> : <div className="skel" style={{ height: 24, width: '70%' }} />}
           {t && (
             <div className="mono" style={{ display: 'flex', gap: 16, fontSize: 11, color: 'var(--muted)', flexWrap: 'wrap' }}>
-              <span>{L('subtareas', 'subtasks')} {doneSubs}/{t.subtasks.length}</span><span>{L('actualizada', 'updated')} {ago(t.updated_at, Date.now(), lang)}</span><span>{L('agente', 'agent')}: {t.agent || '—'}</span>
+              <span>{L('subtareas', 'subtasks')} {doneSubs}/{t.subtasks.length}</span><span>{L('actualizada', 'updated')} {ago(t.updated_at, Date.now(), lang)}</span><span title={assignedWhy ? L(`Asignada automáticamente: ${assignedWhy}`, `Assigned automatically: ${assignedWhy}`) : undefined}>{L('agente', 'agent')}: {t.agent || '—'}{assignedWhy && <span style={{ color: '#A5A5F5' }}> · auto</span>}</span>
+              {t.required_role && <span title={L('Rol requerido: decide a qué agente se asigna', 'Required role: decides which agent gets it')}>{L('rol', 'role')}: {roleLabel(t.required_role)}</span>}
               {t.sprint && <span>sprint: {t.sprint}</span>}
               {t.estimated_hours != null && <span>{L('estimado', 'estimate')}: {t.estimated_hours} h</span>}
               {t.review_state === 'approved' && <span style={{ color: '#2FB67C' }}>✓ {L('plan aprobado', 'plan approved')}</span>}
@@ -751,6 +755,7 @@ function TaskDrawer({ id, initialTab, state = 'open', byId, allTasks, agentsList
           {t && tab === 'plan' && <Dependencies t={t} allTasks={allTasks} onOpenTask={onOpenTask} />}
           {t && tab === 'plan' && <Subtasks t={t} />}
           {t && tab === 'plan' && <Markdown source={planMarkdown(t, en)} projectId={t.project_id} onCopy={() => toast(L('Bloque copiado', 'Snippet copied'), L('portapapeles', 'clipboard'))} />}
+          {t && tab === 'files' && <ReservedFiles t={t} onOpenTask={onOpenTask} />}
           {t && tab === 'files' && (files.length ? (
             <div style={{ border: '1px solid var(--line)', borderRadius: 9, overflow: 'hidden' }}>
               {files.map((f) => (
