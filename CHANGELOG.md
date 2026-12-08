@@ -6,6 +6,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Añadido
+- **Asignación automática y trabajo en paralelo entre agentes (`S2S-108`):**
+  - Las tareas llevan **rol requerido** (`required_role`, del catálogo de Agentes) y se asignan solas al crearlas o planificarlas: agente **activo** con ese rol y menos carga; si los del rol están inactivos, el activo disponible; si no hay activos, el inactivo con el rol. Nunca a un agente deshabilitado. Ajuste «Asignar tareas automáticamente» y aviso en el buzón del agente.
+  - **Reservas de archivos:** una tarea en implementación reserva los archivos de su plan, sus commits y sus relevos. `orch files check|claim|locks`, aviso en `orch claim` y hook `pre-commit` opcional por proyecto que impide a un agente commitear archivos reservados por otro.
+  - **Agentes deshabilitados:** sus tareas sin terminar pasan al agente disponible con relevo registrado (también al arrancar).
+  - `orch next` desempata por dependencias (primero la que desbloquea a la otra) y por tarea en curso, y explica el motivo.
+  - Nueva regla `core-rules/06-multi-agent-coordination-standard.md`; la regla 05 y la skill `task-classification` incluyen el rol requerido.
 - **Complejidad de tarea y plan obligatorio (`S2S-107`):**
   - Campo `complexity` (`low` ≤ 2 h · `medium` 2–6 h · `high` 6–16 h · `critical` 16–40 h) en tareas, panel (selector, distintivo, filtro) y `orch` (`task new|set|plan --complexity`). Las bases existentes reciben la columna al arrancar, sin cambiar la necesidad de aprobación de las tareas abiertas. Horas fuera de rango: se aceptan con aviso y log.
   - La **aprobación del plan** depende ahora de la complejidad (Ajustes: alta y crítica por defecto), no de la prioridad. La **prioridad** decide el orden: `orch next` / `GET /api/tasks/next` y `orch tasks --order priority` (a igual prioridad, mayor complejidad primero).

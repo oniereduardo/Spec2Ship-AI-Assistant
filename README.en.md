@@ -86,6 +86,8 @@ Every task has two independent axes:
 
 Tasks written by an agent always come with a plan, complexity and priority (`orch task new "Title" -f plan.md --complexity high --priority medium`), and no task starts without a plan. Agents classify them with `core-rules/05-task-classification-standard.md` and the `task-classification` skill.
 
+Each task also has a **required role** (`developer`, `docs`, `devops`, `tester`…) and is assigned automatically to the **active** agent with that role; if that agent is inactive, to the available active agent, and never to a disabled one (whose tasks move to another agent). Several agents can work at once: a task in progress reserves its files and other agents check them with `orch files check` before modifying them (`core-rules/06-multi-agent-coordination-standard.md`).
+
 ---
 
 ## Dual Licensing
