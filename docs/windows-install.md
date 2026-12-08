@@ -17,12 +17,27 @@ irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/m
 
 El instalador:
 
-1. Comprueba Python 3.11+, Node.js 18+, Git, PostgreSQL 16 y WSL 2, y te ofrece instalar con `winget` lo que falte, explicando para qué sirve cada cosa.
-2. Descarga el código en `%USERPROFILE%\.ai-orchestrator\app` y separa tus datos (configuración, reglas, artefactos y copias) en `%USERPROFILE%\.ai-orchestrator`.
-3. Prepara el backend (Python) y compila el panel web.
-4. Crea el comando `org` (y `orch`), un acceso directo en el Escritorio y arranca el panel en `http://127.0.0.1:8000`.
+1. Comprueba Python 3.11+, Node.js 18+, Git, PostgreSQL 16 y WSL 2, y te ofrece instalar con `winget` lo que falte, explicando para qué sirve cada cosa. Primero te pregunta por todas y después las instala seguidas, con una barra de progreso, el tiempo que lleva cada una y lo que suele tardar (PostgreSQL, 3-6 minutos). **No cierres la ventana** aunque parezca que no avanza.
+2. Deja PostgreSQL listo para Spec2Ship: te pide una contraseña para el usuario `postgres` (o genera una segura), la guarda en `%APPDATA%\postgresql\pgpass.conf`, define `PGUSER` y crea la base `spec2ship`. Si PostgreSQL ya estaba instalado y no tiene la contraseña, te deja escribirla, restablecerla o seguir con SQLite. La contraseña nunca se muestra.
+3. Descarga el código en `%USERPROFILE%\.ai-orchestrator\app` y separa tus datos (configuración, reglas, artefactos y copias) en `%USERPROFILE%\.ai-orchestrator`.
+4. Prepara el backend (Python) y compila el panel web.
+5. Crea el comando `org` (y `orch`), un acceso directo en el Escritorio y arranca el panel en `http://127.0.0.1:8000`.
+
+Al terminar te dice qué base de datos usará Spec2Ship y, si es SQLite, por qué.
+
+Si el instalador pide permisos de administrador, abre una ventana nueva y la instalación continúa en ella: la ventana original te lo indica y ya puedes cerrarla.
 
 Si instalas WSL 2, Windows pide reiniciar: el instalador continúa solo al volver a iniciar sesión.
+
+### Pasar a PostgreSQL más tarde o reparar una instalación a medias
+
+Si Spec2Ship arranca con SQLite teniendo PostgreSQL instalado, `start.ps1` te dice el motivo (servicio parado, contraseña no guardada, falta la base…) y este comando lo arregla. Ejecútalo en PowerShell; si hace falta, pide permisos de administrador:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.ai-orchestrator\app\scripts\install-windows.ps1" -ConfigurePostgres
+```
+
+Arranca el servicio si está parado y te deja escribir o restablecer la contraseña de `postgres`. Después la guarda y crea la base `spec2ship`. Luego reinicia Spec2Ship (`stop.ps1` y `start.ps1`). Si ya tenías datos en SQLite, pásalos con el [§5 de la guía de PostgreSQL](windows-postgresql-wsl2.md#5-migrar-datos-desde-sqlite).
 
 ### Si algo falla
 
@@ -38,6 +53,7 @@ Compress-Archive "$env:USERPROFILE\.ai-orchestrator\logs","$env:LOCALAPPDATA\orq
 | :--- | :--- |
 | `logs\install-<fecha>.log` | Todo lo que mostró el instalador (`-admin.log` si se ejecutó como administrador) |
 | `logs\ultimo-paso-fallido.log` | Salida completa del paso que falló (`git`, `pip`, `npm`…) |
+| `logs\install-<herramienta>.log` | Salida de `winget` al instalar esa herramienta (`postgresql`, `python`…) |
 | `logs\backend.log`, `logs\backend.err.log` | Arranque del backend, si llegó a arrancar |
 | `%LOCALAPPDATA%\orquestador\install_state.json` | Qué herramientas eligió instalar y en qué paso se quedó |
 

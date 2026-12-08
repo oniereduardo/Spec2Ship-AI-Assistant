@@ -90,6 +90,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - La carpeta de datos sigue siendo `~/.ai-orchestrator`.
 
 ### Corregido
+- **Instalador de Windows (`S2S-113`):**
+  - Muestra una barra de progreso al instalar con `winget` (global «N de M» y por herramienta, con el tiempo que lleva, lo que suele tardar y «No cierres esta ventana») y un aviso en texto cada 30 s. Antes, PostgreSQL tardaba minutos sin mostrar nada y parecía colgado.
+  - Deja PostgreSQL listo para Spec2Ship: contraseña de `postgres` elegida o generada, guardada en `pgpass.conf` con `PGUSER`, y base `spec2ship` creada. Antes se instalaba sin credenciales y Spec2Ship pasaba a SQLite sin explicar por qué.
+  - Con PostgreSQL ya instalado o a medias: arranca el servicio si está parado y deja escribir o restablecer la contraseña, o seguir con SQLite con el motivo. Nuevo modo `install-windows.ps1 -ConfigurePostgres` para hacerlo después.
+  - `start.ps1` explica por qué usa SQLite (servicio parado, contraseña, usuario, falta la base) y cómo arreglarlo. La ventana original indica que la instalación continúa en la de administrador.
 - **Asistente (Paso 2 · Proyectos):** sustituido el `<select>` nativo de analizador por un menú desplegable `.glass` (`AnalyzerSelect`) alineado exactamente con el ancho y borde de cada tarjeta de proyecto (sin desfase ni desbordamiento, y con apertura hacia arriba si falta espacio abajo).
 - **Tablero:** con nombres de proyecto largos o ventanas estrechas, el código de la tarea bajaba a una segunda línea. Ahora la cabecera de la tarjeta ocupa una línea, la etiqueta del proyecto se recorta con «…» (nombre completo al pasar el ratón) y el código y el número quedan arriba a la derecha.
 - **Instalador:**

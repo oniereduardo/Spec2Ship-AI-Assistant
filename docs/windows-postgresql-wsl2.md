@@ -11,6 +11,8 @@ Spec2Ship guarda sus datos en PostgreSQL 16 si lo encuentra al arrancar y, si no
 
 ## 2. Credenciales
 
+**Si instalas PostgreSQL con el instalador de Spec2Ship, no tienes que hacer nada de esta sección ni de la siguiente:** el instalador guarda la contraseña y crea la base. Si PostgreSQL ya estaba instalado, ejecuta `install-windows.ps1 -ConfigurePostgres` ([cómo](windows-install.md#pasar-a-postgresql-más-tarde-o-reparar-una-instalación-a-medias)). Lo que sigue es para hacerlo a mano.
+
 Spec2Ship se conecta a `postgresql://localhost:5432/spec2ship` sin escribir usuario ni contraseña en ningún archivo. Las toma de lo que use PostgreSQL por defecto (`libpq`). Elige una de estas opciones:
 
 - **Variables de usuario de Windows** (recomendado): `PGUSER=postgres` y `PGPASSWORD=<tu contraseña>`.
@@ -20,7 +22,7 @@ Spec2Ship se conecta a `postgresql://localhost:5432/spec2ship` sin escribir usua
   ```
 - **Archivo `pgpass.conf`** en `%APPDATA%\postgresql\pgpass.conf`, con una línea `localhost:5432:*:postgres:<contraseña>`.
 
-Sin credenciales válidas, `start.ps1` **no se bloquea**: avisa en amarillo y arranca con SQLite.
+Sin credenciales válidas, `start.ps1` **no se bloquea**: arranca con SQLite y avisa en amarillo del motivo concreto (servicio parado, contraseña rechazada o sin guardar, usuario inexistente o falta la base `spec2ship`) y del comando que lo arregla.
 
 ## 3. Crear la base `spec2ship`
 
