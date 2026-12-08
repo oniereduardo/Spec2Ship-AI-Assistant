@@ -176,7 +176,8 @@ def test_ca07_disabled_agent_tasks_go_to_available_agent_with_handoff(client, te
               plan="1. Paso uno\n2. Paso dos")
     sub = client.post(f"/api/tasks/{t['id']}/subtasks", json={"title": "Paso 2", "agent": old}).json()
     r = client.patch(f"/api/agents/{old}", json={"enabled": False})
-    assert r.status_code == 200 and [m["id"] for m in r.json()["reassigned"]] == [t["id"]]
+    # también se mueven las tareas sin asignar de otros tests que Old-108 recogió al añadirse con el rol (CA-10)
+    assert r.status_code == 200 and t["id"] in [m["id"] for m in r.json()["reassigned"]]
     after = client.get(f"/api/tasks/{t['id']}").json()
     assert (after["agent"], after["status"], after["plan"], after["files"]) == (new, "in_progress", t["plan"], ["lib/x.dart"])
     assert client.get(f"/api/tasks/{sub['id']}").json()["agent"] == new
@@ -250,3 +251,40 @@ def test_ca06_startup_turns_global_on_if_hooks_were_installed_per_project(client
     assert not hook.exists() and git_guard._status(alpha)["enabled"] is False
     git_guard.refresh_on_startup()  # apagado y sin hooks: sigue apagado
     assert settings.load()["git_guard"] is False
+
+
+def test_ca10_role_change_assigns_pending_tasks_the_new_role_covers(client, team):
+    """Al dar a un agente un rol, recibe las tareas sin empezar de ese rol que estaban sin asignar o que la asignación
+    automática había dado a otro agente sin el rol; las asignadas a mano y las que están en curso no se mueven. Al quitarle
+    el rol, las suyas sin empezar pasan a otro agente que lo tenga."""
+    dev = team("DevA-108", ["developer"])
+    writer = team("Writer-108", ["developer"], active=False)
+    auto = _task(client, "Documentar la API de pagos", required_role="docs")
+    assert auto["agent"] == dev  # nadie tenía el rol docs: fue al agente activo disponible
+    manual = _task(client, "Guía de instalación", required_role="docs", agent=dev)
+    settings.update({"auto_assign": False})
+    loose = _task(client, "README del módulo de pedidos", required_role="docs")
+    settings.update({"auto_assign": True})
+    assert loose["agent"] == ""
+    busy = _task(client, "Changelog de diciembre", required_role="docs")
+    with session() as conn:
+        conn.execute("UPDATE tasks SET status='in_progress' WHERE id=?", (busy["id"],))
+    code = _task(client, "Paginar pedidos", required_role="developer")
+
+    r = client.put(f"/api/agents/config/{writer}", json={"roles": ["docs"]})
+    assert r.status_code == 200, r.text
+    moved = {t["id"] for t in r.json()["reassigned"]}  # (y las de docs sin asignar que dejaron otros tests)
+    assert {auto["id"], loose["id"]} <= moved and not moved & {manual["id"], busy["id"], code["id"]}
+    agent_of = lambda t: client.get(f"/api/tasks/{t['id']}").json()["agent"]  # noqa: E731
+    assert (agent_of(auto), agent_of(loose)) == (writer, writer)
+    assert (agent_of(manual), agent_of(busy), agent_of(code)) == (dev, dev, code["agent"])
+    assert any(f"Asignada a {writer}: {writer} ahora tiene el rol docs" in lg["message"] for lg in _logs(client, auto["id"]))
+    assert client.get("/api/inbox", params={"agent": writer, "task_id": auto["id"]}).json()
+
+    # Pierde el rol: sus tareas sin empezar pasan a otro agente con el rol; sin nadie más con él, se quedan.
+    docs2 = team("Docs2-108", ["docs"])
+    r = client.put(f"/api/agents/config/{writer}", json={"roles": ["developer"]})
+    assert {auto["id"], loose["id"]} <= {t["id"] for t in r.json()["reassigned"]}
+    assert (agent_of(auto), agent_of(loose)) == (docs2, docs2)
+    client.put(f"/api/agents/config/{docs2}", json={"roles": ["developer"]})  # nadie más con docs: se quedan con docs2
+    assert agent_of(auto) == docs2

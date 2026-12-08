@@ -267,7 +267,7 @@ def add_agent(body: AgentConfig):
     agents = agent_roles.migrate_agents(agents)
     settings.update({"agents": agents})
     publish("agent.updated", {"agent": name, "configured": True})
-    return agents[-1]
+    return {**agents[-1], "reassigned": _assign_for_roles(name, [], agents[-1].get("roles"))}
 
 
 def edit_agent(name: str, body: AgentConfigPatch):
@@ -275,10 +275,20 @@ def edit_agent(name: str, body: AgentConfigPatch):
     a = next((x for x in agents if x["name"] == name), None)
     if not a:
         raise HTTPException(404, f"El agente {name} no está configurado")
+    before = list(a.get("roles") or [])
     a.update(body.model_dump(exclude_none=True))
     agents = agent_roles.migrate_agents(agents)
     settings.update({"agents": agents})
-    return next(x for x in agents if x["name"] == name)
+    out = next(x for x in agents if x["name"] == name)
+    return {**out, "reassigned": _assign_for_roles(name, before, out.get("roles"))}
+
+
+def _assign_for_roles(name: str, before, after) -> list[dict]:
+    """S2S-108: al cambiar los roles de un agente, las tareas sin empezar que ahora cubre pasan a él (y las que deja de
+    cubrir, a otro agente con el rol)."""
+    from app.modules.agents.assignment import assign_on_role_change
+    moved = assign_on_role_change(name, before, after)
+    return [{"id": t["id"], "code": t["code"], "agent": t["agent"]} for t in moved]
 
 
 def remove_agent(name: str):

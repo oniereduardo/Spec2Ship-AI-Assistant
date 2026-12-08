@@ -189,3 +189,73 @@ def reassign_from_disabled(names: Optional[Iterable[str]] = None, actor: str = "
     for t in moved:
         publish("task.updated", t)
     return moved
+
+
+NOT_STARTED = ("pending", "planning")  # tareas que todavía no ha empezado nadie
+
+
+def _auto_assigned(conn, t: dict) -> bool:
+    """¿El agente actual de `t` lo puso la asignación automática? Una asignación hecha a mano (panel o `--agent`) no se
+    toca: solo cuenta como automática si el último log de asignación automática nombra al agente que la tiene ahora."""
+    import json
+    for (data,) in conn.execute("SELECT data FROM task_logs WHERE task_id=? ORDER BY id DESC", (t["id"],)).fetchall():
+        d = data if isinstance(data, dict) else (json.loads(data) if data else {})
+        if isinstance(d, dict) and d.get("auto_assign") and d.get("to"):
+            return d["to"] == t.get("agent")
+    return False
+
+
+def assign_on_role_change(name: str, old_roles: Iterable[str], new_roles: Iterable[str], actor: str = "") -> list[dict]:
+    """Al cambiar los roles de un agente (o al añadirlo), las tareas sin empezar que sus roles cubren pasan a él.
+
+    - Gana un rol: recibe las tareas sin empezar con ese rol que están sin asignar o que la asignación automática dio a
+      un agente que no tiene el rol (porque no había nadie con él) o que está deshabilitado.
+    - Pierde un rol: sus tareas sin empezar con ese rol, si se las dio la asignación automática, pasan a otro agente
+      que sí lo tenga (si no hay ninguno, se quedan con él).
+    Las tareas en curso, terminadas o asignadas a mano no se mueven. Devuelve las tareas que cambiaron de agente."""
+    from app.core import settings
+    from app.core.events import publish
+    from app.modules.tasks.repository import rows, session
+    from app.modules.tasks.service import add_log, get_task_or_404
+
+    old, new = set(old_roles or []), set(new_roles or [])
+    gained, lost = new - old, old - new
+    disabled = set(settings.load().get("disabled_agents", []))
+    if not auto_assign_enabled() or (not gained and not lost) or name in disabled:
+        return []
+    moved: list[dict] = []
+    with session() as conn:
+        roles_of = {a["name"]: (set(a["roles"]), a["state"]) for a in agent_states(conn)}
+        if name not in roles_of:
+            return []
+        open_tasks = rows(conn.execute(
+            f"SELECT * FROM tasks WHERE parent_id IS NULL AND deleted_at IS NULL AND status IN ({','.join('?' * len(NOT_STARTED))}) "
+            "ORDER BY id", NOT_STARTED))
+        for t in open_tasks:
+            role, holder = task_role(t), t.get("agent") or ""
+            if role in gained and holder != name:
+                h_roles, h_state = roles_of.get(holder, (set(), "disabled"))
+                if holder and not (h_state == "disabled" or (role not in h_roles and _auto_assigned(conn, t))):
+                    continue
+                to = name
+                reason = f"{name} ahora tiene el rol {role}" + (f" (lo tenía {holder}, que no lo tiene)" if holder else "")
+            elif role in lost and holder == name and _auto_assigned(conn, t):
+                to, why = choose_agent(conn, role, exclude={name})
+                if not to or role not in roles_of.get(to, (set(), ""))[0]:
+                    continue  # nadie más tiene el rol: se queda con él
+                reason = f"{name} ya no tiene el rol {role}; {why}"
+            else:
+                continue
+            conn.execute("UPDATE tasks SET agent=? WHERE id=?", (to, t["id"]))
+            conn.execute("UPDATE tasks SET agent=? WHERE parent_id=? AND agent=? AND status!='done' AND deleted_at IS NULL",
+                         (to, t["id"], holder))
+            add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="decision", agent=actor or SENDER,
+                    message=f"Asignada a {to}: {reason}",
+                    data={"auto_assign": True, "from": holder, "to": to, "role": role, "reason": reason})
+            ref = t.get("code") or f"#{t['id']}"
+            _notify(conn, to, t, f"Te he asignado {ref} · {t['title']} ({reason}). Cuando te toque según `orch next`, "
+                                 f"revisa su plan y, si está aprobado, empiézala con `orch claim {ref}`.")
+            moved.append(get_task_or_404(conn, t["id"]))
+    for t in moved:
+        publish("task.updated", t)
+    return moved
