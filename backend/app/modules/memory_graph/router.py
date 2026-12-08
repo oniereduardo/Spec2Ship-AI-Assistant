@@ -14,6 +14,7 @@ router.get("/topology")(_service.get_topology)
 topology_router.get("/topology")(_service.get_topology)
 router.get("/context")(_service.get_context)
 router.get("/task-context")(_task_context.get_task_context)
+router.get("/task-context/delivered")(_task_context.task_context_delivered)  # S2S-099
 router.get("/hybrid-search")(_service.get_hybrid_search)
 router.get("/neighbors/{project_id}")(_mcp.get_ecosystem_neighbors)
 router.get("/contracts/{canonical_key:path}")(_mcp.inspect_contract)

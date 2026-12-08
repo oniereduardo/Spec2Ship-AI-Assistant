@@ -529,7 +529,13 @@ def update_task(task_id: int, body: TaskPatch):
     publish("task.updated", t)
     if before["status"] != "done" and t["status"] == "done" and not t["parent_id"]:
         notify_if_closed("done", "Tarea completada", f"{t['code'] or '#' + str(t['id'])} · {t['title']}")
-    return {**t, "warnings": warnings} if warnings else t
+    out = {**t, "warnings": warnings} if warnings else t
+    # S2S-099 · CA-05: el agente que empieza la tarea recibe su contexto en la misma respuesta
+    if t["status"] == "in_progress" and before["status"] != "in_progress":
+        ctx = context_for_agent(t, calling_agent(), "in_progress")
+        if ctx:
+            out = {**out, "context": ctx}
+    return out
 
 
 def endpoints_classification(n_endpoints: int) -> tuple[str, float]:
@@ -554,6 +560,18 @@ def attach_generated_plan(conn, t: dict, subtasks: list[dict], *, complexity: st
             message=f"Plan generado ({hours:g} h · complejidad {COMPLEXITY_NAMES[complexity]})",
             data={"plan": plan_text, "estimated_hours": hours, "complexity": complexity})
     return auto_assign(conn, t, actor=agent) if not t.get("agent") else t  # S2S-108
+
+
+def context_for_agent(t: dict, agent: str, via: str) -> dict | None:
+    """S2S-099: contexto de la memoria para el agente que toma o empieza la tarea (o «sin cambios» si ya recibió esta
+    versión). Si la memoria falla, la operación sigue: el contexto es una ayuda, no un requisito para cambiar la tarea."""
+    if not agent:
+        return None
+    from app.modules.memory_graph.task_context import deliver_task_context
+    try:
+        return deliver_task_context(str(t["id"]), agent=agent, via=via, since_version="last")
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _require_plan(t: dict) -> None:

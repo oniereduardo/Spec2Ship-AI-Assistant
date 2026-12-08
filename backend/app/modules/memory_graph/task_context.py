@@ -5,6 +5,9 @@
 - Ordena por relevancia para la tarea (búsqueda híbrida con su texto) y cabe en `max_tokens` (1.500 por defecto).
 - Añade la memoria de las tareas anteriores que tocaron esos módulos (`task_memory`).
 - Devuelve `version`: si el agente la envía en `since_version` y nada cambió, recibe solo «sin cambios».
+- S2S-099: cada entrega a un agente queda en el log de la tarea (`kind=context`, con versión, tokens y vía) cuando su
+  versión cambia; `since_version="last"` compara con la última versión entregada a ese agente. Así Spec2Ship puede
+  entregar el contexto solo (buzón, claim, paso a in_progress, commit) y comprobar si un agente lo recibió.
 """
 from __future__ import annotations
 
@@ -15,7 +18,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.core.context import current_workspace_id
-from app.core.events import publish_agent_activity
+from app.core import events
 from app.db import rows
 
 from . import repository
@@ -96,6 +99,9 @@ def _version(payload: dict[str, Any]) -> str:
     return hashlib.sha1(json.dumps(stable, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
 
 
+VIAS = {"consulta", "buzon", "claim", "in_progress", "commit"}
+
+
 def get_task_context(
     task: str,
     project_id: str | None = None,
@@ -104,14 +110,61 @@ def get_task_context(
     known_rules: str | None = "*",
     since_version: str | None = None,
     detail: str = "compact",
+    via: str = "consulta",
 ) -> dict[str, Any]:
     """Contexto de la memoria para una tarea concreta (código como S2S-088 o id).
 
     - `known_rules`: por defecto `*` (las reglas obligatorias ya están en las instrucciones del agente: llegan como
       referencia); vacío para recibir su extracto.
     - `since_version`: la `version` de una respuesta anterior; si nada cambió, la respuesta es solo
-      `{"unchanged": true, "version": …}`.
+      `{"unchanged": true, "version": …}`. Con `last`, la última versión entregada a este agente (S2S-099).
+    - `via`: cómo llega al agente (consulta, buzon, claim, in_progress, commit); queda en el log de la tarea.
     """
+    return deliver_task_context(task, agent=events.calling_agent(), via=via, project_id=project_id, role=role,
+                                max_tokens=max_tokens, known_rules=known_rules, since_version=since_version,
+                                detail=detail)
+
+
+def _last_delivery(conn, task_id: int, agent: str) -> dict[str, Any] | None:
+    """Última entrega del contexto de la tarea a `agent` (log `kind=context`), o None."""
+    found = rows(conn.execute(
+        "SELECT data, created_at FROM task_logs WHERE task_id=? AND kind='context' AND agent=? ORDER BY id DESC LIMIT 1",
+        (task_id, agent)).fetchall())
+    if not found:
+        return None
+    data = found[0].get("data") or {}
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            data = {}
+    return {**data, "at": found[0].get("created_at")}
+
+
+def task_context_delivered(task: str, agent: str, project_id: str | None = None) -> dict[str, Any]:
+    """¿Recibió `agent` alguna vez el contexto de esta tarea? (lo consulta el hook commit-msg, S2S-099 · CA-06).
+    Una subtarea cuenta como su tarea principal, que es la que tiene el contexto."""
+    with repository.session() as conn:
+        t = _load_task(conn, task, project_id)
+        last = _last_delivery(conn, t["id"], agent) if agent else None
+    return {"task": t.get("code") or f"#{t['id']}", "agent": agent, "delivered": bool(last),
+            "version": (last or {}).get("version"), "at": (last or {}).get("at")}
+
+
+def deliver_task_context(
+    task: str,
+    *,
+    agent: str = "",
+    via: str = "consulta",
+    project_id: str | None = None,
+    role: str | None = None,
+    max_tokens: int = DEFAULT_TASK_MAX_TOKENS,
+    known_rules: str | None = "*",
+    since_version: str | None = None,
+    detail: str = "compact",
+) -> dict[str, Any]:
+    """Construye el contexto de la tarea y, si va para un agente, registra la entrega y anima la Red Neuronal."""
+    via = via if via in VIAS else "consulta"
     ws = current_workspace_id()
     with repository.session() as conn:
         t = _load_task(conn, task, project_id)
@@ -169,13 +222,37 @@ def get_task_context(
     out: dict[str, Any] = {"task": header, **data, "memory": memory}
     out["version"] = _version(out)
     out["estimated_tokens"] = count_tokens(out)
-    out["estimated_tokens"] = count_tokens(out)
+    out["estimated_tokens"] = count_tokens(out)  # segunda pasada: el número de tokens también ocupa
 
-    publish_agent_activity({
+    if not agent:
+        # S2S-089: el panel (vista previa del contexto) no es un agente: ni log ni tráfico en la Red Neuronal
+        return {"task": header["code"], "unchanged": True, "version": out["version"]} \
+            if since_version and since_version == out["version"] else out
+
+    # Solo hay tráfico si un agente usa esas conexiones (S2S-089); aquí con el agente explícito, porque claim o un
+    # cambio de estado pueden entregar el contexto a un agente distinto del que hace la petición.
+    events.publish("graph.activity", {
         "action": "task_context",
+        "via": via,
         "project_id": pid,
         "node_ids": [f"project:{pid}", *seeds[:6], *[it["node"]["id"] for it in data.get("items", [])[:8]]],
+        "agent": agent,
     })
+    from app.modules.tasks.service import add_log
+
+    with repository.session() as conn:
+        last = _last_delivery(conn, t["id"], agent)
+        if since_version == "last":
+            since_version = (last or {}).get("version")
+        if (last or {}).get("version") != out["version"]:
+            add_log(conn, project_id=pid, task_id=t["id"], kind="context", agent=agent, source="memory",
+                    message=f"Contexto de la memoria entregado a {agent} ({_VIA_LABEL[via]}) · versión {out['version']}"
+                            f" · ~{out['estimated_tokens']} tokens",
+                    data={"agent": agent, "version": out["version"], "tokens": out["estimated_tokens"], "via": via})
     if since_version and since_version == out["version"]:
         return {"task": header["code"], "unchanged": True, "version": out["version"]}
     return out
+
+
+_VIA_LABEL = {"consulta": "lo pidió", "buzon": "con un mensaje del buzón", "claim": "al tomar la tarea",
+              "in_progress": "al pasarla a en curso", "commit": "en un commit sin contexto"}

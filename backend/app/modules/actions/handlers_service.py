@@ -120,7 +120,13 @@ def claim(body: ClaimIn):
             add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="note", level="warn", agent=body.agent,
                     message=f"Archivo en uso por otro agente: {w}. No lo modifiques hasta coordinarlo (orch ask / relevo).")
     publish("task.updated", t)
-    return {**t, "warnings": warnings} if warnings else t
+    out = {**t, "warnings": warnings} if warnings else t
+    # S2S-099 · CA-03: quien toma la tarea recibe su contexto de la memoria en la misma respuesta
+    # (si la petición la hace el panel en nombre de un agente, ese agente no recibe nada: no cuenta como entregado)
+    from app.core.events import calling_agent
+    from app.modules.tasks.service import context_for_agent
+    ctx = context_for_agent(t, body.agent if calling_agent() else "", "claim")
+    return {**out, "context": ctx} if ctx else out
 
 
 def handoff(body: HandoffIn):
