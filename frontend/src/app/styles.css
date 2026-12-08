@@ -56,6 +56,10 @@ body button { font: inherit; color: inherit; cursor: pointer; background: none; 
 .sr-only { position: absolute; left: -9999px; }
 
 .hv:hover { background: var(--hov) !important; }
+/* S2S-112: chat estilo WhatsApp/Telegram: el menú del mensaje aparece al pasar por el globo */
+.chat-msg .chat-msg-menu { opacity: 0; transition: opacity .15s; }
+.chat-msg:hover .chat-msg-menu, .chat-msg .chat-msg-menu[aria-expanded="true"], .chat-msg .chat-msg-menu:focus-visible { opacity: 1; }
+@media (hover: none) { .chat-msg .chat-msg-menu { opacity: .8; } }
 .nav.on { background: var(--elev) !important; color: var(--fg) !important; box-shadow: inset 0 0 0 1px var(--line); }
 .seg.on { background: var(--card) !important; color: var(--fg) !important; box-shadow: 0 0 0 1px var(--line); }
 

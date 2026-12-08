@@ -473,6 +473,7 @@ export default function Agents({ project = "all", byId, go, arg, setCrumb }) {
               label={L("Cambiar el ancho del chat", "Resize chat panel")}
             />
             <AgentChatPane
+              key={paneAgent.name}
               agent={paneAgent}
               project={project}
               go={go}
