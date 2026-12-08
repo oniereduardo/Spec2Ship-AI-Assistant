@@ -63,6 +63,53 @@ export function tint(hex, a) {
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`
 }
 
+// S2S-112: hora de la máquina donde corre Spec2Ship. El backend envía su desfase (utc_offset_min) con los ajustes; con él
+// el panel agrupa por día y muestra horas con el reloj del sistema aunque la tabla de zonas del navegador no coincida.
+let machineOffsetMin = null
+export function setMachineOffset(min) { machineOffsetMin = Number.isFinite(min) ? min : null }
+
+/** Fecha «de pared» de la máquina: un Date cuyos campos UTC (getUTCDate, getUTCHours…) son la hora local del sistema. */
+export function wallClock(iso = Date.now()) {
+  const d = new Date(iso)
+  const off = machineOffsetMin ?? -d.getTimezoneOffset()
+  return new Date(d.getTime() + off * 60000)
+}
+
+/** Fecha y hora completas con el reloj de la máquina (para los títulos de las horas). */
+export function fmtDateTime(iso, lang = 'es') {
+  return wallClock(iso).toLocaleString(lang === 'en' ? 'en' : 'es', { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' })
+}
+
+// Los días se cuentan con el reloj de la máquina (wallClock: sus campos UTC son la hora local del sistema), no con la
+// zona horaria del navegador, que puede estar desfasada (S2S-112).
+const startOfDay = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
+
+/** Clave del día local de un mensaje, para agruparlos. */
+export function dayKey(iso) {
+  const d = wallClock(iso)
+  return `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`
+}
+
+/** «Hoy», «Ayer», el día de la semana si es de esta semana, o la fecha («8 de diciembre», con año si no es este). */
+export function dayLabel(iso, lang = 'es', nowIso = Date.now()) {
+  const en = lang === 'en'
+  const d = wallClock(iso)
+  const now = wallClock(nowIso)
+  const days = Math.round((startOfDay(now) - startOfDay(d)) / 86400000)
+  if (days === 0) return en ? 'Today' : 'Hoy'
+  if (days === 1) return en ? 'Yesterday' : 'Ayer'
+  const loc = en ? 'en' : 'es'
+  const txt = days > 1 && days < 7
+    ? d.toLocaleDateString(loc, { weekday: 'long', timeZone: 'UTC' })
+    : d.toLocaleDateString(loc, {
+        day: 'numeric',
+        month: 'long',
+        timeZone: 'UTC',
+        ...(d.getUTCFullYear() !== now.getUTCFullYear() ? { year: 'numeric' } : {}),
+      })
+  return txt.charAt(0).toUpperCase() + txt.slice(1)
+}
+
 export function ago(iso, now = Date.now(), lang = 'es') {
   if (!iso) return ''
   const en = lang === 'en'

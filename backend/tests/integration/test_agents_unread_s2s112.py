@@ -26,3 +26,12 @@ def test_unread_for_user_counts_agent_messages_to_the_user(client):
         assert (a["unread_for_user"], a["unread"]) == (1, 3)
     finally:
         client.delete("/api/agents/config/Chatty-112")
+
+
+def test_settings_expose_the_machine_utc_offset(client):
+    """El panel agrupa el chat por días con el reloj de la máquina: el navegador puede tener otra zona horaria."""
+    from datetime import datetime
+
+    off = datetime.now().astimezone().utcoffset()
+    body = client.get("/api/settings").json()
+    assert body["utc_offset_min"] == int(off.total_seconds() // 60)

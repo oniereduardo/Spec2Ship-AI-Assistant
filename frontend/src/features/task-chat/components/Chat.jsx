@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, tint } from "@/shared/utils/util";
+import { ago, fmtDateTime, tint } from "@/shared/utils/util";
 import { useData, useToast } from "@/core/live";
 import { useT } from "@/core/i18n";
 import { Btn } from "@/shared/components/Form";
@@ -695,10 +695,10 @@ export default function Chat({
       ...(mine && onEdit ? [{ label: L("Editar", "Edit"), icon: "edit", onClick: () => beginEdit(m), disabled: !!messageBusy || busy || editingId !== null }] : []),
       ...(onDelete ? [{ label: L("Eliminar", "Delete"), icon: "trash", danger: true, onClick: () => removeMessage(m), disabled: !!messageBusy }] : []),
     ];
-    const when = new Date(m.created_at).toLocaleString(lang);
+    const when = fmtDateTime(m.created_at, lang);
     const ticks = mine
       ? m.read_at
-        ? L(`Leído por ${m.read_by || m.recipient} · ${new Date(m.read_at).toLocaleString(lang)}`, `Read by ${m.read_by || m.recipient} · ${new Date(m.read_at).toLocaleString(lang)}`)
+        ? L(`Leído por ${m.read_by || m.recipient} · ${fmtDateTime(m.read_at, lang)}`, `Read by ${m.read_by || m.recipient} · ${fmtDateTime(m.read_at, lang)}`)
         : L(`Enviado · aún sin leer por ${m.recipient === "*" ? "ningún agente" : m.recipient}`, `Sent · not read by ${m.recipient === "*" ? "any agent" : m.recipient} yet`)
       : "";
     return (

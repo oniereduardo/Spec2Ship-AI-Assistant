@@ -2,32 +2,7 @@
 // enviado/leído y menú del mensaje (editar, eliminar).
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/shared/components/Icons";
-
-const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-
-/** Clave del día local de un mensaje, para agruparlos. */
-export function dayKey(iso) {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
-
-/** «Hoy», «Ayer», el día de la semana si es de esta semana, o la fecha («8 de diciembre», con año si no es este). */
-export function dayLabel(iso, lang = "es", now = new Date()) {
-  const en = lang === "en";
-  const d = new Date(iso);
-  const days = Math.round((startOfDay(now) - startOfDay(d)) / 86400000);
-  if (days === 0) return en ? "Today" : "Hoy";
-  if (days === 1) return en ? "Yesterday" : "Ayer";
-  const loc = en ? "en" : "es";
-  const txt = days > 1 && days < 7
-    ? d.toLocaleDateString(loc, { weekday: "long" })
-    : d.toLocaleDateString(loc, {
-        day: "numeric",
-        month: "long",
-        ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
-      });
-  return txt.charAt(0).toUpperCase() + txt.slice(1);
-}
+export { dayKey, dayLabel } from "@/shared/utils/util";
 
 export function DateSeparator({ label }) {
   return (

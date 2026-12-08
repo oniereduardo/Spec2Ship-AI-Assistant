@@ -75,11 +75,20 @@ def _public(cfg: dict) -> dict:
     }
 
 
+def machine_utc_offset_min() -> int:
+    """Desfase horario de esta máquina en minutos (S2S-112). El panel lo usa para agrupar por día con la hora del
+    sistema: la tabla de zonas horarias del navegador puede no coincidir con la del sistema (p. ej., Cuba en 2026)."""
+    from datetime import datetime
+    off = datetime.now().astimezone().utcoffset()
+    return int(off.total_seconds() // 60) if off is not None else 0
+
+
 def _for(request: Request, cfg: dict) -> dict:
     """La clave Bearer solo se entrega mientras no haya navegadores emparejados, o a uno emparejado: así un proceso
     cualquiera no la obtiene con un GET abierto (los agentes la leen de config.json, como siempre)."""
     from app.core import panel_session
     out = _public(cfg)
+    out["utc_offset_min"] = machine_utc_offset_min()
     if panel_session.active_count() and not panel_session.valid(request.cookies.get(panel_session.COOKIE)):
         out.pop("token", None)
     return out
