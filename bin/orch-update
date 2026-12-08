@@ -17,6 +17,13 @@ if [[ "$origin_url" =~ ^(.*[/:]oniereduardo/)(AI-Orquestor|Spec2Ship-AI-Assistan
   git remote set-url origin "${BASH_REMATCH[1]}Spec2Ship-Project-Assistant${BASH_REMATCH[3]}"
   echo "→ Remoto actualizado: $(git remote get-url origin)"
 fi
+# La actualización desde el panel deja la instalación anclada al tag publicado (sin rama): se vuelve a la rama
+# recordada (por defecto main) para que git pull pueda seguir.
+if ! git symbolic-ref --quiet HEAD >/dev/null; then
+  branch="$(git config --get spec2ship.branch || echo main)"
+  echo "→ La instalación está en la versión publicada $(git describe --tags --always); vuelve a la rama ${branch}…"
+  git checkout --quiet "$branch"
+fi
 echo "→ Descargando cambios ($(git rev-parse --abbrev-ref HEAD))…"
 git pull --ff-only --quiet
 echo "→ Dependencias del backend…"

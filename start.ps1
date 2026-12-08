@@ -457,7 +457,8 @@ if (Test-OrchHealth) {
 
 if ($Dev) {
   Push-Location (Join-Path $App 'frontend')
-  if (-not (Test-Path 'node_modules')) { npm install --no-audit --no-fund | Out-Null }
+  # npm ci no reescribe package-lock.json: un lock modificado bloquearía la siguiente actualización desde el panel.
+  if (-not (Test-Path 'node_modules')) { npm ci --no-audit --no-fund | Out-Null }
   $fe = Start-Process -WindowStyle Hidden -PassThru -FilePath 'cmd.exe' -ArgumentList '/c', 'npm run dev' `
     -RedirectStandardOutput (Join-Path $Logs 'frontend.log') -RedirectStandardError (Join-Path $Logs 'frontend.err.log')
   Set-Content -Path (Join-Path $Logs 'frontend.pid') -Value $fe.Id

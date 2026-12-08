@@ -90,6 +90,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - La carpeta de datos sigue siendo `~/.ai-orchestrator`.
 
 ### Corregido
+- **Actualizar desde el panel (`S2S-116`):**
+  - `orch-update` vuelve a la rama de la instalación (la recuerda `git config spec2ship.branch`, por defecto `main`) cuando el panel la dejó en el tag publicado. Antes, `git pull` fallaba.
+  - Si hay cambios locales que bloquean «Aplicar actualización», el panel nombra los archivos.
+  - En Windows, una actualización cuyo `git checkout`, `pip` o `npm` falla queda en error con el paso que falló. Antes se daba por completada.
+  - La actualización ejecuta siempre `npm ci`: una versión con dependencias nuevas del panel compila. El arranque sin `node_modules` también usa `npm ci` y no reescribe `package-lock.json`, que bloqueaba la siguiente actualización.
+  - `apply_update.sh` ya no aborta sin locale UTF-8 (`$TAG…` leía el byte de «…» como parte del nombre de la variable).
 - **Desinstalación (`S2S-114`):** `orch uninstall` fallaba siempre (importaba `app.services.uninstall`, que ya no existe). Ahora también retira el MCP de Spec2Ship de los agentes, los hooks de git de la protección de commits (nunca uno ajeno), la entrada del `PATH`, los accesos directos y la tarea programada en Windows, y los lanzadores, enlaces de `/usr/local/bin` y la línea del perfil de shell en macOS/Linux. Nuevos `uninstall.ps1` y `uninstall.sh` (paran Spec2Ship, piden confirmación y, en Windows, borran la carpeta al terminar), opción `--drop-database` y sección «Desinstalar» en el README.
 - **Instalador de Windows (`S2S-113`):**
   - Muestra una barra de progreso al instalar con `winget` (global «N de M» y por herramienta, con el tiempo que lleva, lo que suele tardar y «No cierres esta ventana») y un aviso en texto cada 30 s. Antes, PostgreSQL tardaba minutos sin mostrar nada y parecía colgado.

@@ -58,14 +58,25 @@ def _git(*args: str, timeout: int = 15) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _is_dirty() -> bool:
+DIRTY_FILES_LIMIT = 10
+
+
+def _dirty_files(limit: int = DIRTY_FILES_LIMIT) -> list[str]:
+    """Archivos con cambios locales (los primeros «limit»): el panel los nombra para que el usuario sepa qué bloquea."""
     if not is_git_repo():
-        return False
+        return []
     try:
-        r = _git("status", "--porcelain", timeout=5)
-        return r.returncode == 0 and bool(r.stdout.strip())
+        r = _git("status", "--porcelain", "--untracked-files=normal", timeout=5)
     except Exception:
-        return False
+        return []
+    if r.returncode != 0:
+        return []
+    files = [line[3:].strip().strip('"') for line in r.stdout.splitlines() if len(line) > 3]
+    return files[:limit]
+
+
+def _is_dirty() -> bool:
+    return bool(_dirty_files(limit=1))
 
 
 # Nombres anteriores del repositorio oficial (AI-Orquestor → Spec2Ship-AI-Assistant → Spec2Ship-Project-Assistant).
@@ -126,6 +137,7 @@ def _enrich(state: dict[str, Any]) -> dict[str, Any]:
     cur = app_version()
     git_ok = is_git_repo()
     slug = _repo_slug()
+    dirty_files = _dirty_files()
     out: dict[str, Any] = {
         "status": "idle",
         "current_version": cur,
@@ -146,7 +158,8 @@ def _enrich(state: dict[str, Any]) -> dict[str, Any]:
         "current_version": cur,
         "is_git_repo": git_ok,
         "can_auto_update": git_ok,
-        "dirty": _is_dirty(),
+        "dirty": bool(dirty_files),
+        "dirty_files": dirty_files,
         "repo_slug": slug,
         "repo_url": f"https://github.com/{slug}",
         "pid": os.getpid(),
@@ -395,8 +408,9 @@ def start_apply() -> dict[str, Any]:
             return _enrich(st)
         if st.get("status") != "ready_to_apply":
             raise ValueError("No hay una actualización descargada lista para aplicar")
-        if _is_dirty():
-            raise ValueError("Hay cambios locales sin guardar en el repositorio de Spec2Ship")
+        dirty_files = _dirty_files()
+        if dirty_files:
+            raise ValueError(f"Hay cambios locales sin guardar en el repositorio de Spec2Ship: {', '.join(dirty_files)}")
         tag = str(st.get("tag") or "").strip()
         if not tag:
             raise ValueError("Falta la etiqueta de la actualización a aplicar")

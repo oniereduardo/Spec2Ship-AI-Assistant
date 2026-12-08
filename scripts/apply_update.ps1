@@ -26,23 +26,39 @@ function Set-UpdateState([string]$Status, [int]$Progress, [string]$Step, [string
   [System.IO.File]::WriteAllText($StateFile, ($data | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
 }
 
+# En Windows PowerShell 5.1 un comando nativo que falla no lanza excepción: se comprueba su código de salida
+# para que una actualización a medias no acabe como «Actualización completada».
+function Assert-Step([string]$What) {
+  if ($LASTEXITCODE -ne 0) { throw "$What falló (código $LASTEXITCODE). Revisa logs\update.log" }
+}
+
 try {
   Set-Location $AppRoot
+  # Se recuerda la rama antes de anclar la instalación al tag: orch-update vuelve a ella para seguir con git pull.
+  $branch = (& git symbolic-ref --quiet --short HEAD 2>$null)
+  if ($LASTEXITCODE -eq 0 -and $branch) { git config spec2ship.branch $branch }
+  $global:LASTEXITCODE = 0
+
   Set-UpdateState "applying" 25 "Aplicando archivos de la versión $Tag…"
   git checkout --detach --force "refs/tags/$Tag"
+  Assert-Step "git checkout $Tag"
 
   Set-UpdateState "applying" 50 "Actualizando dependencias del backend…"
   $pip = Join-Path $AppRoot "backend\.venv\Scripts\pip.exe"
   if (Test-Path $pip) {
     & $pip install -q -r (Join-Path $AppRoot "backend\requirements.txt")
+    Assert-Step "pip install"
   }
 
   $fe = Join-Path $AppRoot "frontend"
   if ((Test-Path $fe) -and (Get-Command npm -ErrorAction SilentlyContinue)) {
     Set-UpdateState "applying" 75 "Compilando interfaz web…"
     Set-Location $fe
-    if (-not (Test-Path "node_modules")) { npm install --no-audit --no-fund | Out-Null }
+    # npm ci siempre: la versión nueva puede traer dependencias nuevas y npm ci no reescribe package-lock.json.
+    npm ci --no-audit --no-fund | Out-Null
+    Assert-Step "npm ci"
     npm run build | Out-Null
+    Assert-Step "npm run build"
     Set-Location $AppRoot
   }
 

@@ -83,7 +83,6 @@ EXACT = {
     "Instalación sin Git: actualiza manualmente descargando el ZIP": "Non-Git installation: update manually by downloading the ZIP",
     "No hay una actualización disponible para descargar": "No update available to download",
     "No hay una actualización descargada lista para aplicar": "No downloaded update ready to apply",
-    "Hay cambios locales sin guardar en el repositorio de Spec2Ship": "There are unsaved local changes in the Spec2Ship repository",
     "Falta la etiqueta de la actualización a aplicar": "Missing tag for the update to apply",
     "Indica qué cambio aplicar": "Say which change to apply",
     "La URL de este servidor viene de su configuración con credenciales; edítala allí":
@@ -174,6 +173,8 @@ TEMPLATES = [
     ("{} solo se confirma desde un navegador emparejado con el panel (Acciones › Ejecutar); un agente no puede autoconfirmarla",
      "{0} can only be confirmed from a browser paired with the panel (Actions › Run); an agent cannot confirm it by itself"),
     ("Código incorrecto; quedan {} intentos", "Wrong code; {0} attempts left"),
+    ("Hay cambios locales sin guardar en el repositorio de Spec2Ship: {}",
+     "There are unsaved local changes in the Spec2Ship repository: {0}"),
     ("«{}» no puede empezar por «-» (se interpretaría como una opción del comando)",
      "“{0}” cannot start with “-” (it would be read as a command option)"),
     ("No existe la conexión «{}»: créala en Ajustes › Integraciones",

@@ -433,7 +433,7 @@ fi
 
 if [[ $DEV == 1 ]]; then
   cd "$APP/frontend"
-  [[ -d node_modules ]] || { echo "→ Instalando dependencias del frontend…"; npm install --no-audit --no-fund >/dev/null; }
+  [[ -d node_modules ]] || { echo "→ Instalando dependencias del frontend…"; npm ci --no-audit --no-fund >/dev/null; }
   if port_in_use 5173; then
     echo "• Frontend ya escuchando en :5173"
   else
