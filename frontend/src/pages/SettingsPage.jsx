@@ -1352,23 +1352,7 @@ function GeneralSection({ allProjects, openOnboarding, theme, setTheme }) {
         </Card>
       </div>
 
-      {openOnboarding && (
-        <Card>
-          <CardRow
-            last
-            title={L("Asistente de configuración inicial", "Initial setup wizard")}
-            sub={L(
-              "Revisa idioma, tema, carpeta de proyectos, agentes e instrucciones en un único flujo guiado.",
-              "Review language, theme, projects folder, agents, and instructions in a single guided flow.",
-            )}
-          >
-            <Btn onClick={openOnboarding}>
-              <Icon name="sliders" size={12} />{" "}
-              {L("Abrir asistente", "Open wizard")}
-            </Btn>
-          </CardRow>
-        </Card>
-      )}
+      
     </>
   );
 }
