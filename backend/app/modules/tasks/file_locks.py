@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import subprocess
+import time
+from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from pydantic import BaseModel, Field
@@ -69,8 +72,57 @@ def task_paths(conn, t: dict, root: str = "", with_commits: bool = True) -> list
             found += [f for f in (data.get("files") or []) if isinstance(f, str)]
     if with_commits and t.get("code"):
         found += _commit_files(t["id"])
-    out = [normalize(p, root) for p in found if p]
-    return list(dict.fromkeys(p for p in out if p and _path_like(p)))
+    out = list(dict.fromkeys(p for p in (normalize(p, root) for p in found if p) if p and _path_like(p)))
+    return _resolve_bare_names(out, root)
+
+
+_REPO_FILES: dict[str, tuple[float, dict[str, list[str]]]] = {}
+
+
+def _repo_files_by_name(root: str) -> dict[str, list[str]]:
+    """Archivos versionados del repositorio por nombre (`git ls-files`), en caché 30 s. Vacío si no es un repo git."""
+    hit = _REPO_FILES.get(root)
+    if hit and time.monotonic() - hit[0] < 30:
+        return hit[1]
+    by_name: dict[str, list[str]] = {}
+    try:
+        res = subprocess.run(["git", "-C", root, "ls-files", "--full-name"], capture_output=True, text=True, timeout=10)
+        top = subprocess.run(["git", "-C", root, "rev-parse", "--show-prefix"], capture_output=True, text=True, timeout=10)
+        prefix = top.stdout.strip() if top.returncode == 0 else ""
+        if res.returncode == 0:
+            for f in res.stdout.splitlines():
+                if prefix and not f.startswith(prefix):
+                    continue  # el proyecto es una subcarpeta del repositorio: solo sus archivos
+                rel = f[len(prefix):]
+                by_name.setdefault(rel.rsplit("/", 1)[-1], []).append(rel)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _REPO_FILES[root] = (time.monotonic(), by_name)
+    return by_name
+
+
+def _resolve_bare_names(paths: list[str], root: str) -> list[str]:
+    """Un nombre suelto sin carpeta (`router.py`) no es una ruta: se descarta si ya hay una ruta reservada que acaba en
+    él, se queda si existe en la raíz del proyecto (`README.md`) y, si en el repositorio hay un único archivo con ese
+    nombre, se cambia por su ruta. Si hay varios o ninguno, se descarta: no se sabe a cuál se refiere (S2S-111)."""
+    full = [p for p in paths if "/" in p]
+    out: list[str] = []
+    for p in paths:
+        if "/" in p or any(ch in p for ch in "*?["):
+            out.append(p)
+            continue
+        if any(f.endswith("/" + p) for f in full):
+            continue
+        if not root:
+            out.append(p)
+            continue
+        if (Path(root) / p).is_file():
+            out.append(p)
+            continue
+        matches = _repo_files_by_name(root).get(p, [])
+        if len(matches) == 1:
+            out.append(matches[0])
+    return list(dict.fromkeys(out))
 
 
 def _commit_files(task_id: int) -> list[str]:

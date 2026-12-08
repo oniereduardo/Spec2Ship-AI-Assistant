@@ -48,3 +48,22 @@ def test_probe_identity_is_never_an_agent_nor_gets_tasks(client):
     finally:
         client.delete("/api/agents/config/Arch-111")
         settings.update({k: prev.get(k) for k in ("auto_assign", "agents", "disabled_agents")})
+
+
+def test_bare_file_names_in_a_plan_are_resolved_or_dropped(tmp_path):
+    """Un nombre suelto del plan (`router.py`) no reserva nada por sí mismo: se resuelve a su ruta si es único en el
+    repositorio, se queda si existe en la raíz y se descarta si ya está reservado con su ruta, es ambiguo o no existe."""
+    import subprocess
+
+    from app.modules.tasks.file_locks import _resolve_bare_names
+
+    for f in ("README.md", "a/router.py", "b/router.py", "c/unico.py", "app/sub/solo.dart"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("x")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    got = _resolve_bare_names(["a/router.py", "router.py", "README.md", "unico.py", "otro.py", "lib/*.dart"], str(tmp_path))
+    assert got == ["a/router.py", "README.md", "c/unico.py", "lib/*.dart"]
+    assert _resolve_bare_names(["router.py"], str(tmp_path)) == []  # ambiguo: a/ y b/
+    # proyecto en una subcarpeta del repositorio: rutas relativas a la subcarpeta
+    assert _resolve_bare_names(["solo.dart"], str(tmp_path / "app")) == ["sub/solo.dart"]

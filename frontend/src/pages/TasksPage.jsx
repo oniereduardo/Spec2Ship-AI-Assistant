@@ -285,7 +285,7 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                         onClick={() => open(t)}
                         style={{ '--i': idx, textAlign: 'left', width: '100%', background: 'var(--bg)', border: `1px solid ${isChecked ? 'var(--acc)' : 'var(--line)'}`, borderRadius: 8, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}
                       >
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, rowGap: 5, minWidth: 0 }}>
                           {selecting && <input type="checkbox" checked={isChecked} onChange={() => {}} aria-label={L(`Seleccionar ${t.ref}`, `Select ${t.ref}`)} style={{ accentColor: 'var(--acc)', pointerEvents: 'none' }} />}
                           <ProjectIcon project={t.p} size={18} />
                           {t.sprint && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.sprint}</span>}
@@ -293,13 +293,16 @@ export default function Tasks({ project, projects, byId, configuredAgents = [], 
                           {t.estimated_hours != null && <span className="mono" style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, background: 'var(--elev)', color: 'var(--muted)', flex: 'none', whiteSpace: 'nowrap' }}>{t.estimated_hours} h</span>}
                           {(t.blocked_by?.length > 0 || t.tags?.includes('blocked')) && (
                             <span className="mono" title={t.blocked_by?.length ? `${L('Bloqueada por', 'Blocked by')}: ${t.blocked_by.map((d) => `${d.code || '#' + d.id} ${d.title}`).join(', ')}` : L('Bloqueada', 'Blocked')}
-                              style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, color: '#F05252', border: '1px solid rgba(240,82,82,.35)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+                              style={{ fontSize: 10, padding: '1px 6px', borderRadius: 4, color: '#F05252', border: '1px solid rgba(240,82,82,.35)', whiteSpace: 'nowrap', flex: 'none' }}>
                               {t.blocked_by?.length ? `${L('bloqueada por', 'blocked by')} ${t.blocked_by.slice(0, 2).map((d) => d.code || `#${d.id}`).join(', ')}${t.blocked_by.length > 2 ? ` +${t.blocked_by.length - 2}` : ''}` : L('bloqueada', 'blocked')}
                             </span>
                           )}
                           {t.reopened_deps?.length > 0 && <ReopenedDepsBadge deps={t.reopened_deps} L={L} />}
-                          <PrioBars t={t} lang={lang} />
-                          <span className="mono" title={t.code ? `${t.code} · #${t.id}` : `#${t.id}`} style={{ fontSize: 10.5, color: 'var(--muted)', flex: '0 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.code ? <>{t.code} <span style={{ opacity: 0.65 }}>· #{t.id}</span></> : `#${t.id}`}</span>
+                          {/* barras y código van juntos a la derecha; si no caben, bajan a la línea siguiente (nunca se recortan) */}
+                          <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
+                            <PrioBars t={t} lang={lang} />
+                            <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{t.code ? <>{t.code} <span style={{ opacity: 0.65 }}>· #{t.id}</span></> : `#${t.id}`}</span>
+                          </span>
                         </span>
                         <span style={{ fontSize: 13, fontWeight: 500, lineHeight: 1.4 }}>{t.title}</span>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
