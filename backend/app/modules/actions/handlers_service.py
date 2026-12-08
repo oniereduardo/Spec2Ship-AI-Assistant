@@ -15,7 +15,7 @@ from app.core.events import publish
 from app.shared.schemas import ClaimIn, HandoffIn, MonthlyReportIn, NotifyIn, ProjectMapIn
 from app.modules.projects import project_map
 from app.modules.projects.service import get_project_or_404
-from app.modules.tasks.service import _patch, add_log, get_task_or_404, insert_task
+from app.modules.tasks.service import _patch, _require_plan, add_log, get_task_or_404, insert_task
 
 
 CATALOG = [
@@ -102,6 +102,7 @@ def workflow_status():
 def claim(body: ClaimIn):
     with session() as conn:
         t = get_task_or_404(conn, body.task_id)
+        _require_plan(t)  # S2S-107: sin plan no se empieza, sea cual sea su prioridad o complejidad
         if t.get("review_state") == "pending_review":
             raise HTTPException(409, "El plan espera la aprobación del usuario. Revisa `orch inbox` y espera el visto bueno.")
         if t.get("review_state") == "changes_requested":

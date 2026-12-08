@@ -8,7 +8,8 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from .repository import session, now, row, rows
-from app.core.events import publish
+from app.core.events import calling_agent, publish
+from app.db.upgrade import COMPLEXITY_HOURS, complexity_for
 from app.shared.schemas import LogIn, PlanIn, QaReportIn, SubtaskIn, TaskIn, TaskPatch, TestRunIn
 from app.modules.tasks import qa_standards as standards
 from app.modules.projects.service import get_project_or_404
@@ -44,12 +45,13 @@ def insert_task(conn, body: dict) -> dict:
     if not plan_txt and (scope or body.get("acceptance_criteria") or body.get("validation_strategy")):
         plan_txt = standards.render_task_plan_markdown({**body, "files": files})
     cur = conn.execute(
-        "INSERT INTO tasks(project_id,parent_id,code,title,description,status,priority,task_type,agent,plan,"
+        "INSERT INTO tasks(project_id,parent_id,code,title,description,status,priority,complexity,task_type,agent,plan,"
         "prerequisites,technical_scope,out_of_scope,acceptance_criteria,validation_strategy,validation,"
         "tags,files,sprint,estimated_hours,position,created_at,updated_at,completed_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (body["project_id"], body.get("parent_id"), body.get("code") or None, body["title"],
-         body.get("description", ""), body.get("status", "pending"), body.get("priority", "medium"),
+         body.get("description", ""), body.get("status", "pending"), body.get("priority") or "medium",
+         body.get("complexity") or complexity_for(body.get("estimated_hours")),
          standards.normalize_task_type(body.get("task_type")), body.get("agent", ""), plan_txt,
          body.get("prerequisites", ""), json.dumps(scope, ensure_ascii=False),
          body.get("out_of_scope", ""), json.dumps(body.get("acceptance_criteria") or [], ensure_ascii=False),
@@ -152,6 +154,17 @@ def list_tasks(project_id: Optional[str] = None, status: Optional[str] = None, a
 
 
 def create_task(body: TaskIn):
+    caller = calling_agent()
+    # S2S-107: lo que redacta un agente llega con plan, complejidad y prioridad (las subtareas son pasos del plan)
+    if caller and not body.parent_id:
+        missing = [name for name, ok in (("plan", bool(body.plan.strip())), ("complejidad", bool(body.complexity)),
+                                         ("prioridad", "priority" in body.model_fields_set)) if not ok]
+        if missing:
+            raise HTTPException(422, "Las tareas que redacta un agente llegan con plan de implementación, complejidad y "
+                                     f"prioridad ({CLASSIFICATION_RULE}). Falta: {', '.join(missing)}")
+    data = body.model_dump()
+    plan_text = data.pop("plan", "") if caller and not body.parent_id else None
+    warnings: list[str] = []
     with session() as conn:
         get_project_or_404(conn, body.project_id)
         if body.parent_id:
@@ -159,11 +172,17 @@ def create_task(body: TaskIn):
         if body.code and conn.execute("SELECT 1 FROM tasks WHERE project_id=? AND code=? AND deleted_at IS NULL",
                                       (body.project_id, body.code)).fetchone():
             raise HTTPException(409, f"Ya existe la tarea {body.code} en {body.project_id}")
-        t = insert_task(conn, body.model_dump())
+        t = insert_task(conn, data)
         add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="status", agent=body.agent,
                 message=f"Tarea creada en estado {t['status']}")
+        if not plan_text:
+            warnings = _warn(conn, t, body.agent or caller, hours_warning(t.get("complexity"), t.get("estimated_hours")))
     publish("task.created", t)
-    return t
+    if plan_text:
+        # El plan pasa por set_plan: ficha, revisión según complejidad, artefacto y estado planning
+        return set_plan(t["id"], PlanIn(plan=plan_text, agent=body.agent or caller, estimated_hours=body.estimated_hours,
+                                        complexity=body.complexity, priority=body.priority))
+    return {**t, "warnings": warnings} if warnings else t
 
 
 def list_sprints(project_id: Optional[str] = None):
@@ -253,6 +272,29 @@ def remove_task_dep(task_id: int, depends_on_id: int):
         out = _deps_for(conn, task_id)
     publish("task.updated", {"id": task_id, "project_id": t["project_id"]})
     return out
+
+
+COMPLEXITY_NAMES = {"low": "baja", "medium": "media", "high": "alta", "critical": "crítica"}
+CLASSIFICATION_RULE = "core-rules/05-task-classification-standard.md"
+
+
+def hours_warning(complexity: str | None, hours: float | None) -> str | None:
+    """Aviso si las horas estimadas no caben en el rango de la complejidad (S2S-107 · CA-06). Se acepta igualmente."""
+    if hours is None or complexity not in COMPLEXITY_HOURS:
+        return None
+    low, high = COMPLEXITY_HOURS[complexity]
+    if low <= hours <= high:
+        return None
+    tip = "divide la tarea" if hours > COMPLEXITY_HOURS["critical"][1] else "revisa la complejidad o la estimación"
+    return (f"Estimación de {hours:g} h fuera del rango de complejidad {COMPLEXITY_NAMES[complexity]} "
+            f"({low:g}–{high:g} h): {tip}")
+
+
+def _warn(conn, t: dict, agent: str, text: str | None) -> list[str]:
+    if not text:
+        return []
+    add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="note", level="warn", agent=agent, message=text)
+    return [text]
 
 
 def _patch(conn, task_id: int, changes: dict, note: Optional[str] = None, agent: str = "", commits: Optional[list[str]] = None,
@@ -406,13 +448,26 @@ def update_task(task_id: int, body: TaskPatch):
     note = changes.pop("note", None)
     commits = changes.pop("commits", None)
     force_reason = changes.pop("force_reason", None)
+    warnings: list[str] = []
     with session() as conn:
         before = get_task_or_404(conn, task_id)
+        if changes.get("status") == "in_progress" and before["status"] != "in_progress" and calling_agent():
+            _require_plan(before)
         t = _patch(conn, task_id, changes, note=note, agent=body.agent or "", commits=commits, force_reason=force_reason)
+        if "complexity" in changes or "estimated_hours" in changes:
+            warnings = _warn(conn, t, body.agent or "", hours_warning(t.get("complexity"), t.get("estimated_hours")))
     publish("task.updated", t)
     if before["status"] != "done" and t["status"] == "done" and not t["parent_id"]:
         notify_if_closed("done", "Tarea completada", f"{t['code'] or '#' + str(t['id'])} · {t['title']}")
-    return t
+    return {**t, "warnings": warnings} if warnings else t
+
+
+def _require_plan(t: dict) -> None:
+    """S2S-107 · CA-04: ninguna tarea se empieza sin plan (sea cual sea su prioridad o complejidad)."""
+    if not t.get("parent_id") and not (t.get("plan") or "").strip():
+        ref = t.get("code") or f"#{t['id']}"
+        raise HTTPException(409, f"{ref} no tiene plan de implementación: regístralo con `orch plan {ref} -f plan.md` "
+                                 "(y espera la aprobación si su complejidad lo pide) antes de empezar.")
 
 
 def delete_task(task_id: int):
@@ -445,7 +500,21 @@ def set_plan(task_id: int, body: PlanIn):
     with session() as conn:
         t = get_task_or_404(conn, task_id)
         parsed = standards.parse_plan_markdown(body.plan) if body.plan else {}
-        changes: dict[str, Any] = {"review_state": "pending_review" if needs_review(t) else ""}
+        caller = calling_agent()
+        # S2S-107: complejidad, prioridad y horas del cuerpo o, si no, de la ficha del plan. Un agente clasifica siempre.
+        complexity = body.complexity or parsed.get("complexity")
+        if caller and not t.get("parent_id") and not complexity:
+            raise HTTPException(422, "El plan debe indicar la complejidad en la ficha («**Estimación, Complejidad y "
+                                     f"Prioridad:** 6 h · Complejidad **Alta** · Prioridad **Media**») ({CLASSIFICATION_RULE})")
+        changes: dict[str, Any] = {}
+        if complexity:
+            changes["complexity"] = complexity
+        if body.priority or parsed.get("priority"):
+            changes["priority"] = body.priority or parsed["priority"]
+        hours = body.estimated_hours if body.estimated_hours is not None else parsed.get("estimated_hours")
+        if hours is not None:
+            changes["estimated_hours"] = hours
+        changes["review_state"] = "pending_review" if needs_review({**t, **changes}) else ""
         for field_name in ("task_type", "prerequisites", "technical_scope", "out_of_scope", "acceptance_criteria", "validation_strategy"):
             explicit = getattr(body, field_name)
             if explicit is not None:
@@ -464,8 +533,8 @@ def set_plan(task_id: int, body: PlanIn):
         changes["plan"] = plan_text
         if changes.get("technical_scope") and not t.get("files"):
             changes["files"] = [s["path"] for s in changes["technical_scope"] if isinstance(s, dict) and s.get("path")]
-        if body.estimated_hours is not None:
-            changes["estimated_hours"] = body.estimated_hours
+        if "estimated_hours" in changes:
+            pass
         elif t.get("estimated_hours") is None:
             m = re.search(r"(?:estimad[oa]|duraci[oó]n|tiempo|effort|estimate)[^0-9]{0,20}(\d+(?:[.,]\d+)?)\s*h\b", plan_text, re.I)
             if m:
@@ -477,11 +546,12 @@ def set_plan(task_id: int, body: PlanIn):
                 message="Plan de implementación actualizado" + (f" ({t['estimated_hours']:g} h)" if t.get("estimated_hours") else ""),
                 data={"plan": plan_text, "estimated_hours": t.get("estimated_hours")})
         _plan_artifact(conn, t, body.agent)
+        warnings = _warn(conn, t, body.agent, hours_warning(t.get("complexity"), t.get("estimated_hours")))
     publish("task.updated", t)
     if t.get("review_state") == "pending_review":
         who = f" — {body.agent}" if body.agent else ""
         notify_if_closed("reviews", "Plan listo para aprobar", f"{t['code'] or '#' + str(t['id'])} · {t['title']}{who}")
-    return t
+    return {**t, "warnings": warnings} if warnings else t
 
 
 # ---------- artefactos automáticos (diseño: «aparecen en cuanto una tarea cierra una fase») ----------
@@ -771,7 +841,8 @@ def upsert_qa_report(task_id: int, body: QaReportIn):
 def needs_review(t: dict) -> bool:
     from app.core import settings
     policy = settings.load().get("plan_review", "high")
-    return policy == "always" or (policy == "high" and t["priority"] in ("high", "critical"))
+    # S2S-107: lo decide la complejidad (cuánto cuesta), no la prioridad (cuándo se hace)
+    return policy == "always" or (policy == "high" and (t.get("complexity") or "medium") in ("high", "critical"))
 
 
 class ReviewIn(BaseModel):

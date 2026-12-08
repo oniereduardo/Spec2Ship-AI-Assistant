@@ -131,6 +131,7 @@ def test_fresh_user_full_onboarding_and_plan_approval(client, root, tmp_path, mo
             "title": "Add pagination to /orders",
             "agent": "Claude Code",
             "priority": "high",
+            "complexity": "high",
         }).json()
         p = client.post(f"/api/tasks/{t['id']}/plan", json={
             "plan": "## Plan\n1. Add Pageable parameter\n2. Add unit test",

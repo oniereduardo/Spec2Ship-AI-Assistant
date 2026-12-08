@@ -94,6 +94,20 @@ PRIORITY_ES = {
     "medium": "Media",
     "low": "Baja",
 }
+COMPLEXITY_ES = {
+    "critical": "Crítica",
+    "high": "Alta",
+    "medium": "Media",
+    "low": "Baja",
+}
+# Niveles de prioridad y complejidad escritos en español o inglés (ficha del plan, CLI, API)
+_LEVEL_ALIASES = {
+    "low": "low", "baja": "low", "bajo": "low",
+    "medium": "medium", "media": "medium", "medio": "medium", "normal": "medium",
+    "high": "high", "alta": "high", "alto": "high",
+    "critical": "critical", "critica": "critical", "crítica": "critical", "critico": "critical", "crítico": "critical",
+    "urgente": "critical", "urgent": "critical",
+}
 QA_VERDICTS = ("APROBADO", "APROBADO CON OBSERVACIONES", "BLOQUEADO")
 QA_INTERVENTIONS = ("Nueva Funcionalidad", "Modificación", "Ciclo QA / Regresión")
 
@@ -124,6 +138,13 @@ def normalize_task_type(value: Any) -> str:
     raise ValueError(
         "Tipo de tarea no válido (usa: feature/Nueva Funcionalidad, modification/Modificación, bugfix/Bugfix, refactor/Refactor)"
     )
+
+
+def normalize_level(value: Any) -> str | None:
+    """`low` | `medium` | `high` | `critical` a partir del nivel en español o inglés; None si no se reconoce."""
+    if value is None:
+        return None
+    return _LEVEL_ALIASES.get(str(value).strip().strip("*`").lower())
 
 
 def _cell(value: Any) -> str:
@@ -183,6 +204,7 @@ def render_task_plan_markdown(
     title = str(task.get("title") or "").strip()
     t_type = TASK_TYPE_ES.get(str(task.get("task_type") or "feature"), "Nueva Funcionalidad")
     prio = PRIORITY_ES.get(str(task.get("priority") or "medium"), str(task.get("priority") or "Media"))
+    cx = COMPLEXITY_ES.get(str(task.get("complexity") or "medium"), "Media")
     hours = task.get("estimated_hours")
     est_txt = f"{hours:g} h" if hours is not None else "No registrada"
     obj_lines = [ln.strip() for ln in str(task.get("description") or "").splitlines() if ln.strip()]
@@ -247,7 +269,7 @@ def render_task_plan_markdown(
         "",
         f"- **Código y Título:** `{code}` — {title}",
         f"- **Tipo:** `{t_type}`",
-        f"- **Estimación y Prioridad:** {est_txt} · Prioridad **{prio}**",
+        f"- **Estimación, Complejidad y Prioridad:** {est_txt} · Complejidad **{cx}** · Prioridad **{prio}**",
         f"- **Objetivo / Valor:** {objective}",
         f"- **Dependencias / Prerrequisitos:** {deps_txt}",
         "",
@@ -286,6 +308,18 @@ def parse_plan_markdown(md: str) -> dict[str, Any]:
             out["task_type"] = normalize_task_type(m_type.group(1).strip())
         except ValueError:
             pass
+    # Ficha: «**Estimación, Complejidad y Prioridad:** 12 h · Complejidad **Alta** · Prioridad **Media**»
+    for m_cx in re.finditer(r"Complejidad[:*\s]*\*{0,2}\s*([A-Za-zÁÉÍÓÚáéíóú]+)", md):
+        if normalize_level(m_cx.group(1)):
+            out["complexity"] = normalize_level(m_cx.group(1))
+            break
+    m_pr = re.search(r"·\s*Prioridad[:*\s]*\*{0,2}\s*([A-Za-zÁÉÍÓÚáéíóú]+)", md) or re.search(
+        r"\*\*Prioridad:\*\*\s*\*{0,2}([A-Za-zÁÉÍÓÚáéíóú]+)", md)
+    if m_pr and normalize_level(m_pr.group(1)):
+        out["priority"] = normalize_level(m_pr.group(1))
+    m_est = re.search(r"\*\*Estimaci[oó]n[^:\n]*:\*\*\s*(\d+(?:[.,]\d+)?)\s*h\b", md, re.I)
+    if m_est:
+        out["estimated_hours"] = float(m_est.group(1).replace(",", "."))
     m_pre = re.search(r"\*\*Dependencias\s*/\s*Prerrequisitos:\*\*\s*(.+)", md, re.I)
     if m_pre:
         out["prerequisites"] = m_pre.group(1).strip()
