@@ -138,7 +138,10 @@ def test_ca06_git_guard_is_global_respects_foreign_hooks_and_never_blocks_withou
     hook_text = alpha_hook.read_text()
     assert "spec2ship-git-guard" in hook_text and os.access(alpha_hook, os.X_OK)
     # Llama al CLI real (no al lanzador), sin -p (detecta el proyecto por la carpeta) y solo bloquea con la salida 3
-    assert "app/bin/orch" in hook_text.replace("\\", "/") and " -p " not in hook_text and "-eq 3 ] && exit 1" in hook_text
+    from app.modules.tasks import git_guard
+    assert f'"{git_guard.ORCH_CLI.as_posix()}" files check --staged' in hook_text
+    assert git_guard.ORCH_CLI.read_text(encoding="utf-8").startswith("#!/usr/bin/env python3")  # el CLI, no un lanzador bash
+    assert " -p " not in hook_text and "-eq 3 ] && exit 1" in hook_text
     alpha = root / "repos" / "alpha"
     env_down = {**os.environ, "ORCH_API": "http://127.0.0.1:9", "ORCH_AGENT": "LockB-108", "ORCH_ROOT": str(root)}
     res = subprocess.run(["sh", str(alpha_hook)], cwd=alpha, env=env_down, capture_output=True, text=True, timeout=60)
