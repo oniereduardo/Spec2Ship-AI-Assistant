@@ -113,8 +113,14 @@ def claim(body: ClaimIn):
         t = _patch(conn, body.task_id, changes, agent=body.agent)
         add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="handoff", agent=body.agent,
                 message=f"{body.agent} toma la tarea", data={"to": body.agent, "action": "claim"})
+        # S2S-108: avisa si el plan toca archivos que reserva la tarea en implementación de otro agente
+        from app.modules.tasks.file_locks import claim_warnings
+        warnings = claim_warnings(conn, t, body.agent)
+        for w in warnings:
+            add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="note", level="warn", agent=body.agent,
+                    message=f"Archivo en uso por otro agente: {w}. No lo modifiques hasta coordinarlo (orch ask / relevo).")
     publish("task.updated", t)
-    return t
+    return {**t, "warnings": warnings} if warnings else t
 
 
 def handoff(body: HandoffIn):

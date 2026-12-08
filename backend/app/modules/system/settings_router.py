@@ -37,6 +37,7 @@ class SettingsPatch(BaseModel):
     onboarded: Optional[bool] = None
     plan_review: Optional[Literal["never", "high", "always"]] = None
     disabled_agents: Optional[list[str]] = None
+    auto_assign: Optional[bool] = None
     gitlab_url: Optional[str] = None
     gitlab_token: Optional[str] = Field(None, description="'' lo borra; nunca se devuelve")
     notifications: Optional[dict[str, bool]] = None
@@ -100,8 +101,12 @@ def patch_settings(body: SettingsPatch, request: Request):
         patch["notifications"] = {**settings.load().get("notifications", {}), **patch["notifications"]}
     if "workspace" in patch and not Path(patch["workspace"]).expanduser().is_dir():
         raise HTTPException(400, f"No existe la carpeta {patch['workspace']}")
+    newly_disabled = set(patch.get("disabled_agents", [])) - set(settings.load().get("disabled_agents", []))
     cfg = settings.update(patch)
     publish("settings.updated", {k: ("***" if settings.is_secret(k) else v) for k, v in patch.items()})
+    if newly_disabled:  # S2S-108 · CA-07: sus tareas sin terminar pasan a otro agente
+        from app.modules.agents.assignment import reassign_from_disabled
+        reassign_from_disabled(newly_disabled)
     return _for(request, cfg)
 
 

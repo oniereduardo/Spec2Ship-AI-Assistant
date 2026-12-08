@@ -13,6 +13,7 @@ from .repository import session, now, row, rows
 from app.core.events import publish
 from app.modules.agents import profiles as agent_profiles
 from app.modules.agents import roles as agent_roles
+from app.modules.agents.assignment import ACTIVE_WINDOW_S
 
 USER = "Usuario"
 
@@ -129,6 +130,8 @@ def list_agents():
                 "LEFT JOIN tasks t ON t.id=l.task_id WHERE l.agent=? ORDER BY l.created_at DESC, l.id DESC LIMIT 6", (name,)))
             out.append({
                 "name": name, "enabled": name not in disabled, "presence": _presence(age), "last_seen": s["last_seen"] if s else None,
+                # S2S-108: estado para la asignación automática (activo · inactivo · deshabilitado)
+                "state": "disabled" if name in disabled else ("active" if age is not None and age < ACTIVE_WINDOW_S else "inactive"),
                 "last_seen_age_s": age, "last_project": s["last_project"] if s else None, "requests": s["requests"] if s else 0,
                 "holder": holder == name, "current": current, "assigned": assigned, "open_subtasks": open_subs,
                 "pending_handoffs": pending, "unread": unread, "recent": recent, "auto_delivery": _auto_delivery(name), "instructions": _instructions(name),
@@ -389,7 +392,11 @@ def patch_agent(name: str, body: AgentPatch):
     (disabled.discard if body.enabled else disabled.add)(name)
     settings.update({"disabled_agents": sorted(disabled)})
     publish("agent.updated", {"agent": name, "enabled": body.enabled})
-    return {"name": name, "enabled": body.enabled}
+    moved = []
+    if not body.enabled:  # S2S-108 · CA-07: sus tareas sin terminar pasan al agente disponible
+        from app.modules.agents.assignment import reassign_from_disabled
+        moved = [{"id": t["id"], "code": t["code"], "agent": t["agent"]} for t in reassign_from_disabled([name])]
+    return {"name": name, "enabled": body.enabled, "reassigned": moved}
 
 
 # ---------------------------------------------------------------- mensajes

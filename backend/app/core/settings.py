@@ -22,8 +22,9 @@ DEFAULTS: dict[str, Any] = {
     "workspace": str(ORCH_ROOT.parent),
     "language": "es",               # es | en
     "onboarded": False,
-    "plan_review": "high",          # never | high (prioridad alta y crítica) | always
-    "disabled_agents": [],          # agentes a los que no se puede hacer relevo
+    "plan_review": "high",          # never | high (complejidad alta y crítica, S2S-107) | always
+    "disabled_agents": [],          # agentes deshabilitados: sin relevos ni tareas; las suyas se reasignan (S2S-108)
+    "auto_assign": True,            # S2S-108: asignar las tareas sin agente por rol y estado del agente
     "gitlab_url": "",
     "github_url": "https://api.github.com",
     "gitlab_token": "",             # secreto: nunca sale por la API ni por los eventos

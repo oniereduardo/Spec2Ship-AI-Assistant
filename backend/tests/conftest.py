@@ -108,6 +108,8 @@ def app_client():
         for name, delivery in (("Claude Code", "claude-hook"), ("Antigravity", "antigravity-hook"), ("OpenCode", "opencode-plugin")):
             r = c.post("/api/agents/config", json={"name": name, "role": "pruebas", "color": "#7C7CF0", "delivery": delivery})
             assert r.status_code == 201, r.text
+        # S2S-108: la asignación automática se prueba en test_assignment_s2s108.py; el resto de tests crea tareas sin agente
+        assert c.patch("/api/settings", json={"auto_assign": False}).status_code == 200
         yield c
 
 

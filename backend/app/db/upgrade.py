@@ -2,7 +2,7 @@
 
 `Base.metadata.create_all` crea las tablas que faltan, pero no añade columnas nuevas a tablas que ya existen. Aquí se
 añaden (siempre de forma aditiva e idempotente, en SQLite y PostgreSQL) y se rellenan los datos de las que lo necesitan.
-Lo usan `init_db` al arrancar y la migración de Alembic `0002_task_complexity`.
+Lo usan `init_db` al arrancar y las migraciones de Alembic `0002_task_complexity` y `0003_task_required_role`.
 """
 from __future__ import annotations
 
@@ -42,7 +42,31 @@ def initial_complexity(status: str | None, priority: str | None, hours: float | 
     return _LEVELS[idx]
 
 
-_BACKFILL = {("tasks", "complexity"): _backfill_complexity}
+def _backfill_required_role(conn: Connection) -> None:
+    """S2S-108: rol requerido de las tareas existentes, según su tipo, título y archivos (sin cambiar su agente)."""
+    import json
+
+    from app.modules.agents.assignment import infer_role
+    found = conn.execute(text("SELECT id, task_type, title, files, technical_scope FROM tasks")).mappings().all()
+    for t in found:
+        role = infer_role(t["task_type"], t["title"], _paths(t["files"], t["technical_scope"]))
+        if role != "developer":
+            conn.execute(text("UPDATE tasks SET required_role=:r WHERE id=:id"), {"r": role, "id": t["id"]})
+
+
+def _paths(files, scope) -> list[str]:
+    import json
+    out: list[str] = []
+    for raw in (files, scope):
+        try:
+            items = json.loads(raw) if isinstance(raw, str) else (raw or [])
+        except ValueError:
+            items = []
+        out += [i if isinstance(i, str) else (i or {}).get("path", "") for i in items]
+    return [p for p in out if p]
+
+
+_BACKFILL = {("tasks", "complexity"): _backfill_complexity, ("tasks", "required_role"): _backfill_required_role}
 
 
 def complexity_for(hours: float | None, priority: str | None = None) -> str:

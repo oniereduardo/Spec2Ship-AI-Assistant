@@ -327,6 +327,11 @@ def parse_plan_markdown(md: str) -> dict[str, Any]:
     if m_oos:
         out["out_of_scope"] = m_oos.group(1).strip()
 
+    # S2S-108: «- **Rol requerido:** `developer`» (rol del catálogo de Agentes que necesita la tarea)
+    m_role = re.search(r"\*\*Rol(?: requerido)?:\*\*\s*`?([A-Za-z0-9_-]+)`?", md)
+    if m_role:
+        out["required_role"] = m_role.group(1).strip().lower()
+
     # Criterios CA-XX
     cas: list[dict[str, str]] = []
     for m in re.finditer(r"^\s*[-*]\s*`?(CA-\d+)\s*\[([^\]]+)\]\s*:\s*([^`\n]+)`?\s*$", md, re.M):

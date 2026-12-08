@@ -1,0 +1,216 @@
+"""S2S-108: asignación automática por rol y estado, reservas de archivos, relevo de agentes deshabilitados y orden."""
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from app.core import settings
+from app.modules.agents.assignment import infer_role
+from app.modules.tasks.repository import session
+
+PANEL = {"X-Orchestrator-Client": "mission-control"}
+ORCH = Path(__file__).resolve().parents[3] / "bin" / "orch"
+
+
+def _seen(name: str, minutes_ago: float) -> None:
+    ts = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat()
+    with session() as conn:
+        conn.execute("INSERT INTO agents(name,last_seen,requests) VALUES(?,?,1) ON CONFLICT(name) DO UPDATE SET "
+                     "last_seen=excluded.last_seen", (name, ts))
+
+
+@pytest.fixture()
+def team(client):
+    """Equipo controlado: los agentes de la sesión quedan deshabilitados (sin reasignar sus tareas) y se restauran."""
+    prev = settings.load()
+    settings.update({"auto_assign": True, "disabled_agents": ["Claude Code", "Antigravity", "OpenCode"]})
+    made: list[str] = []
+
+    def add(name, roles, *, active=True, disabled=False):
+        r = client.post("/api/agents/config", json={"name": name, "roles": roles, "delivery": "manual"})
+        assert r.status_code == 201, r.text
+        made.append(name)
+        _seen(name, 1 if active else 240)
+        if disabled:
+            settings.update({"disabled_agents": [*settings.load()["disabled_agents"], name]})
+        return name
+
+    yield add
+    for n in made:
+        client.delete(f"/api/agents/config/{n}")
+    settings.update({"auto_assign": prev.get("auto_assign", False), "disabled_agents": prev.get("disabled_agents", [])})
+
+
+def _task(client, title, **extra):
+    r = client.post("/api/tasks", json={"project_id": "alpha", "title": title, **extra}, headers=PANEL)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _logs(client, tid):
+    return client.get(f"/api/tasks/{tid}").json()["logs"]
+
+
+def test_infer_role_from_files_and_title():
+    assert infer_role("feature", "x", ["README.md", "docs/guia.md"]) == "docs"
+    assert infer_role("feature", "x", [".github/workflows/ci.yml", "start.sh"]) == "devops"
+    assert infer_role("bugfix", "x", ["backend/tests/test_a.py"]) == "tester"
+    assert infer_role("feature", "x", ["backend/app/a.py", "README.md"]) == "developer"
+    assert infer_role("feature", "Alinear README y documentación", []) == "docs"
+    assert infer_role("bugfix", "Arreglar el login", []) == "developer"
+
+
+def test_ca01_assigns_to_active_agent_with_role_and_least_load(client, team):
+    dev1, dev2 = team("Dev1-108", ["developer"]), team("Dev2-108", ["developer"])
+    for i in range(2):
+        _task(client, f"carga {i}", agent=dev1)
+    t = _task(client, "Paginar pedidos")
+    assert (t["agent"], t["required_role"]) == (dev2, "developer")
+    assert any(lg["kind"] == "decision" and f"Asignada a {dev2}" in lg["message"] for lg in _logs(client, t["id"]))
+    inbox = client.get("/api/inbox", params={"agent": dev2, "task_id": t["id"]}).json()
+    assert inbox and "Te he asignado" in inbox[0]["body"] and inbox[0]["sender"] == "Spec2Ship"
+
+
+def test_ca02_role_inactive_goes_to_available_active_agent(client, team):
+    team("Docs1-108", ["docs"], active=False)
+    busy, free = team("Busy-108", ["developer"]), team("Free-108", ["developer"])
+    _task(client, "en curso", agent=busy, status="in_progress")
+    t = _task(client, "Guía de instalación", required_role="docs")
+    assert t["agent"] == free
+    assert "inactivos" in next(lg["message"] for lg in _logs(client, t["id"]) if lg["kind"] == "decision")
+
+
+def test_ca03_no_active_agents_goes_to_inactive_with_role_never_disabled(client, team):
+    team("DisabledDev-108", ["developer"], active=True, disabled=True)
+    sleepy = team("Sleepy-108", ["developer"], active=False)
+    assert _task(client, "Arreglar el login")["agent"] == sleepy
+    nobody = _task(client, "Pipeline nuevo", required_role="devops")
+    assert nobody["agent"] == ""
+    assert any(lg["level"] == "warn" and "Sin asignar" in lg["message"] for lg in _logs(client, nobody["id"]))
+
+
+def test_ca04_explicit_agent_and_auto_assign_off_are_respected(client, team):
+    team("Dev5-108", ["developer"])
+    assert _task(client, "Explícita", agent="Antigravity")["agent"] == "Antigravity"
+    settings.update({"auto_assign": False})
+    assert _task(client, "Sin asignación")["agent"] == ""
+    r = client.post("/api/tasks", json={"project_id": "alpha", "title": "Rol raro", "required_role": "astronauta"}, headers=PANEL)
+    assert r.status_code == 422 and "Rol" in r.json()["detail"]
+
+
+def test_ca05_file_locks_conflict_for_other_agents_only_and_release(client, root):
+    plan = "## 2. Alcance Técnico e Impacto\n\n- **Archivos a crear / modificar:**\n  - `lib/feature/` y `lib/main.dart`\n"
+    t1 = _task(client, "Reserva", agent="LockA-108", status="in_progress", plan=plan)
+    repo = root / "repos" / "alpha"
+    check = lambda agent, files: client.post("/api/tasks/file-locks/check", json={  # noqa: E731
+        "project_id": "alpha", "agent": agent, "files": files}).json()
+    r = check("LockB-108", ["lib/main.dart", str(repo / "lib" / "feature" / "x.dart"), "lib/otro.dart"])
+    assert not r["ok"] and {c["path"] for c in r["conflicts"]} == {"lib/main.dart", "lib/feature/x.dart"}
+    assert all(c["agent"] == "LockA-108" and c["task_id"] == t1["id"] for c in r["conflicts"])
+    assert check("LockA-108", ["lib/main.dart"])["ok"]  # sus propios archivos no son conflicto
+    claimed = client.post(f"/api/tasks/{t1['id']}/files", json={"files": ["lib/extra.dart"]}).json()
+    assert "lib/extra.dart" in claimed["files"]
+    locks = client.get("/api/tasks/file-locks", params={"project_id": "alpha", "exclude_agent": "LockB-108"}).json()["locks"]
+    assert {"lib/feature/", "lib/main.dart", "lib/extra.dart"} <= {lk["path"] for lk in locks if lk["task_id"] == t1["id"]}
+    # Al empezar otra tarea cuyo plan toca esos archivos, claim avisa
+    t2 = _task(client, "Otra", complexity="low")
+    client.post(f"/api/tasks/{t2['id']}/plan", json={"plan": plan.replace("lib/feature/", "lib/b.dart")})
+    r = client.post("/api/actions/claim", json={"task_id": t2["id"], "agent": "LockB-108"})
+    assert r.status_code == 200 and any("lib/main.dart" in w for w in r.json()["warnings"])
+    client.patch(f"/api/tasks/{t2['id']}", json={"status": "done"}, headers=PANEL)
+    client.patch(f"/api/tasks/{t1['id']}", json={"status": "done"}, headers=PANEL)
+    assert check("LockB-108", ["lib/main.dart"])["ok"]  # la reserva se libera al salir de implementación
+
+
+def test_ca06_git_guard_installs_refuses_foreign_hook_and_never_blocks_without_backend(client, root, tmp_path):
+    r = client.put("/api/projects/beta/git-guard", json={"enabled": True})
+    assert r.status_code == 200 and r.json()["enabled"], r.text
+    hook = Path(r.json()["hook"])
+    text = hook.read_text()
+    assert "spec2ship-git-guard" in text and "files check --staged" in text and os.access(hook, os.X_OK)
+    assert client.put("/api/projects/beta/git-guard", json={"enabled": False}).json()["enabled"] is False
+    assert not hook.exists()
+    hook.write_text("#!/bin/sh\necho mio\n")
+    r = client.put("/api/projects/beta/git-guard", json={"enabled": True})
+    assert r.status_code == 409 and "files check --staged" in r.json()["detail"]
+    assert hook.read_text() == "#!/bin/sh\necho mio\n"
+    hook.unlink()
+    # Con el backend parado, el hook no bloquea el commit
+    repo = root / "repos" / "beta"
+    (repo / "lib" / "main.dart").write_text("void main() { print(1); }\n")
+    subprocess.run(["git", "-C", str(repo), "add", "lib/main.dart"], check=True)
+    env = {**os.environ, "ORCH_API": "http://127.0.0.1:9", "ORCH_AGENT": "LockB-108", "ORCH_ROOT": str(root)}
+    res = subprocess.run([sys.executable, str(ORCH), "-p", "beta", "files", "check", "--staged"], cwd=repo, env=env,
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0 and "el commit sigue" in res.stdout, res.stdout + res.stderr
+    subprocess.run(["git", "-C", str(repo), "reset", "-q", "lib/main.dart"], check=True)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "lib/main.dart"], check=True)
+
+
+def test_ca07_disabled_agent_tasks_go_to_available_agent_with_handoff(client, team):
+    old, new = team("Old-108", ["developer"]), team("New-108", ["developer"])
+    t = _task(client, "Implementación a medias", agent=old, status="in_progress", files=["lib/x.dart"],
+              plan="1. Paso uno\n2. Paso dos")
+    sub = client.post(f"/api/tasks/{t['id']}/subtasks", json={"title": "Paso 2", "agent": old}).json()
+    r = client.patch(f"/api/agents/{old}", json={"enabled": False})
+    assert r.status_code == 200 and [m["id"] for m in r.json()["reassigned"]] == [t["id"]]
+    after = client.get(f"/api/tasks/{t['id']}").json()
+    assert (after["agent"], after["status"], after["plan"], after["files"]) == (new, "in_progress", t["plan"], ["lib/x.dart"])
+    assert client.get(f"/api/tasks/{sub['id']}").json()["agent"] == new
+    h = next(lg for lg in after["logs"] if lg["kind"] == "handoff")
+    assert h["data"]["from"] == old and h["data"]["to"] == new and h["data"]["reason"] == "agente deshabilitado"
+    inbox = client.get("/api/inbox", params={"agent": new, "task_id": t["id"]}).json()
+    assert inbox and "Heredas" in inbox[0]["body"]
+    assert client.get("/api/agents").json()["agents"] and next(
+        a for a in client.get("/api/agents").json()["agents"] if a["name"] == old)["state"] == "disabled"
+
+
+def test_ca08_next_prefers_blocker_then_task_in_progress(client):
+    client.post("/api/projects", json={"id": "nx-108", "name": "nx108", "path": "/tmp/nx-108-s2s108"})
+
+    def mk(title, **extra):
+        t = client.post("/api/tasks", json={"project_id": "nx-108", "title": title, "priority": "medium",
+                                            "complexity": "medium", "agent": "NB-108", "plan": "1. Hacer", **extra}).json()
+        return t
+
+    inherited = mk("heredada", status="in_progress")
+    blocker = mk("bloqueante")
+    other = client.post("/api/tasks", json={"project_id": "nx-108", "title": "bloqueada", "agent": "Otro-108"}).json()
+    client.post(f"/api/tasks/{other['id']}/deps", json={"depends_on_id": blocker["id"]})
+    r = client.get("/api/tasks/next", params={"project_id": "nx-108", "agent": "NB-108"}).json()
+    assert r["task"]["id"] == blocker["id"] and "desbloquea" in r["reason"]
+    client.delete(f"/api/tasks/{other['id']}/deps/{blocker['id']}")
+    r = client.get("/api/tasks/next", params={"project_id": "nx-108", "agent": "NB-108"}).json()
+    assert r["task"]["id"] == inherited["id"] and "ya estaba en curso" in r["reason"]
+
+
+def test_ca09_missing_required_role_is_added_and_backfilled(tmp_path):
+    import sqlite3
+
+    from sqlalchemy import MetaData, create_engine
+
+    from app.db.models import Base
+    from app.db.upgrade import add_missing_columns
+
+    md = MetaData()
+    for table in Base.metadata.sorted_tables:
+        table.to_metadata(md)
+    md.tables["tasks"]._columns.remove(md.tables["tasks"].c.required_role)
+    db = tmp_path / "old.db"
+    eng = create_engine(f"sqlite:///{db}")
+    md.create_all(eng)
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO projects(id,name,path,created_at,updated_at) VALUES('p','p','/tmp/p','x','x')")
+    for title, files, agent in (("Revisar la documentación", "[]", "OpenCode"), ("API", '["README.md"]', ""),
+                                ("Login", '["app/login.py"]', "Claude Code")):
+        con.execute("INSERT INTO tasks(project_id,title,files,agent,created_at,updated_at) VALUES('p',?,?,?,'x','x')",
+                    (title, files, agent))
+    con.commit()
+    con.close()
+    with eng.begin() as conn:
+        assert add_missing_columns(conn) == ["tasks.required_role"]
+    got = list(sqlite3.connect(db).execute("SELECT required_role, agent FROM tasks ORDER BY id"))
+    assert got == [("docs", "OpenCode"), ("docs", ""), ("developer", "Claude Code")]

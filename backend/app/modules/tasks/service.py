@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from .repository import session, now, row, rows
 from app.core.events import calling_agent, publish
 from app.db.upgrade import COMPLEXITY_HOURS, complexity_for
+from app.modules.agents.assignment import auto_assign, task_role
 from app.shared.schemas import LogIn, PlanIn, QaReportIn, SubtaskIn, TaskIn, TaskPatch, TestRunIn
 from app.modules.tasks import qa_standards as standards
 from app.modules.projects.service import get_project_or_404
@@ -45,13 +46,14 @@ def insert_task(conn, body: dict) -> dict:
     if not plan_txt and (scope or body.get("acceptance_criteria") or body.get("validation_strategy")):
         plan_txt = standards.render_task_plan_markdown({**body, "files": files})
     cur = conn.execute(
-        "INSERT INTO tasks(project_id,parent_id,code,title,description,status,priority,complexity,task_type,agent,plan,"
+        "INSERT INTO tasks(project_id,parent_id,code,title,description,status,priority,complexity,required_role,task_type,agent,plan,"
         "prerequisites,technical_scope,out_of_scope,acceptance_criteria,validation_strategy,validation,"
         "tags,files,sprint,estimated_hours,position,created_at,updated_at,completed_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (body["project_id"], body.get("parent_id"), body.get("code") or None, body["title"],
          body.get("description", ""), body.get("status", "pending"), body.get("priority") or "medium",
          body.get("complexity") or complexity_for(body.get("estimated_hours")),
+         body.get("required_role") or task_role({**body, "files": files}),
          standards.normalize_task_type(body.get("task_type")), body.get("agent", ""), plan_txt,
          body.get("prerequisites", ""), json.dumps(scope, ensure_ascii=False),
          body.get("out_of_scope", ""), json.dumps(body.get("acceptance_criteria") or [], ensure_ascii=False),
@@ -109,10 +111,15 @@ _LEVEL_RANK = "CASE {col} WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium
 _PRIORITY_ORDER = f"{_LEVEL_RANK.format(col='priority')}, {_LEVEL_RANK.format(col='complexity')}"
 
 
+_LEVEL_ES = {"critical": "crítica", "high": "alta", "medium": "media", "low": "baja"}
+
+
 def next_task(project_id: Optional[str] = None, agent: Optional[str] = None):
-    """Siguiente tarea a implementar (S2S-107 · CA-05): la de mayor prioridad y, a igual prioridad, la de mayor
-    complejidad. Salta las que dependen de tareas abiertas y las que esperan tu aprobación o tienen cambios pedidos.
-    Con `agent`, solo las suyas o sin asignar."""
+    """Siguiente tarea a implementar. Manda la prioridad y, a igual prioridad, la complejidad (S2S-107 · CA-05). Si
+    coinciden las dos (S2S-108 · CA-08): primero la que desbloquea otras tareas abiertas (de ella depende otra), después
+    la que ya estaba en curso (p. ej. heredada de un agente deshabilitado) y por último la más antigua. Salta las que
+    dependen de tareas abiertas y las que esperan tu aprobación o tienen cambios pedidos. Con `agent`, solo las suyas o
+    sin asignar. `reason` explica la elección."""
     where = ["deleted_at IS NULL", "parent_id IS NULL", "status IN ('pending','planning','in_progress')"]
     args: list[Any] = []
     if project_id:
@@ -121,9 +128,12 @@ def next_task(project_id: Optional[str] = None, agent: Optional[str] = None):
         where.append("(agent='' OR agent=?)"); args.append(agent)
     skipped: dict[str, list[str]] = {"blocked": [], "awaiting_review": [], "changes_requested": []}
     with session() as conn:
+        ready: list[dict] = []
         for t in rows(conn.execute("SELECT * FROM tasks WHERE " + " AND ".join(where) +
                                    f" ORDER BY {_PRIORITY_ORDER}, created_at ASC, id ASC", args)):
             ref = t["code"] or f"#{t['id']}"
+            if ready and (t["priority"], t["complexity"]) != (ready[0]["priority"], ready[0]["complexity"]):
+                break  # ya está el grupo de mayor prioridad y complejidad
             if _open_blockers(conn, t["id"]):
                 skipped["blocked"].append(ref)
             elif t.get("review_state") == "pending_review":
@@ -131,8 +141,22 @@ def next_task(project_id: Optional[str] = None, agent: Optional[str] = None):
             elif t.get("review_state") == "changes_requested":
                 skipped["changes_requested"].append(ref)
             else:
-                return {"task": t, "skipped": skipped}
-    return {"task": None, "skipped": skipped}
+                ready.append(t)
+        if not ready:
+            return {"task": None, "skipped": skipped, "reason": ""}
+        unblocks = {t["id"]: [d["code"] or f"#{d['id']}" for d in _deps_for(conn, t["id"])["blocks"] if d["status"] != "done"]
+                    for t in ready}
+    ready.sort(key=lambda t: (-len(unblocks[t["id"]]), t["status"] != "in_progress", t["created_at"], t["id"]))
+    best = ready[0]
+    reason = f"prioridad {_LEVEL_ES.get(best['priority'], best['priority'])} · complejidad {_LEVEL_ES.get(best['complexity'], best['complexity'])}"
+    if len(ready) > 1:
+        if unblocks[best["id"]] and len(unblocks[best["id"]]) > len(unblocks[ready[1]["id"]]):
+            reason += f"; desbloquea {', '.join(unblocks[best['id']])}"
+        elif best["status"] == "in_progress" and ready[1]["status"] != "in_progress":
+            reason += "; ya estaba en curso"
+        else:
+            reason += "; la más antigua"
+    return {"task": best, "skipped": skipped, "reason": reason}
 
 
 def list_tasks(project_id: Optional[str] = None, status: Optional[str] = None, agent: Optional[str] = None,
@@ -187,8 +211,16 @@ def list_tasks(project_id: Optional[str] = None, status: Optional[str] = None, a
         return result
 
 
+def _check_role(role: Optional[str]) -> None:
+    """S2S-108: el rol requerido es uno del catálogo de Agentes."""
+    from app.modules.agents import roles as agent_roles
+    if role and not agent_roles.get_role(role):
+        raise HTTPException(422, f"Rol «{role}» desconocido. Roles válidos: {', '.join(agent_roles.valid_role_ids())}")
+
+
 def create_task(body: TaskIn):
     caller = calling_agent()
+    _check_role(body.required_role)
     # S2S-107: lo que redacta un agente llega con plan, complejidad y prioridad (las subtareas son pasos del plan)
     if caller and not body.parent_id:
         missing = [name for name, ok in (("plan", bool(body.plan.strip())), ("complejidad", bool(body.complexity)),
@@ -207,15 +239,18 @@ def create_task(body: TaskIn):
                                       (body.project_id, body.code)).fetchone():
             raise HTTPException(409, f"Ya existe la tarea {body.code} en {body.project_id}")
         t = insert_task(conn, data)
-        add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="status", agent=body.agent,
+        add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="status", agent=body.agent or caller,
                 message=f"Tarea creada en estado {t['status']}")
+        if not body.agent and not body.parent_id:
+            t = auto_assign(conn, t, actor=caller)  # S2S-108
         if not plan_text:
             warnings = _warn(conn, t, body.agent or caller, hours_warning(t.get("complexity"), t.get("estimated_hours")))
     publish("task.created", t)
     if plan_text:
         # El plan pasa por set_plan: ficha, revisión según complejidad, artefacto y estado planning
         return set_plan(t["id"], PlanIn(plan=plan_text, agent=body.agent or caller, estimated_hours=body.estimated_hours,
-                                        complexity=body.complexity, priority=body.priority))
+                                        complexity=body.complexity, priority=body.priority,
+                                        required_role=body.required_role))
     return {**t, "warnings": warnings} if warnings else t
 
 
@@ -482,6 +517,7 @@ def update_task(task_id: int, body: TaskPatch):
     note = changes.pop("note", None)
     commits = changes.pop("commits", None)
     force_reason = changes.pop("force_reason", None)
+    _check_role(changes.get("required_role"))
     warnings: list[str] = []
     with session() as conn:
         before = get_task_or_404(conn, task_id)
@@ -517,7 +553,7 @@ def attach_generated_plan(conn, t: dict, subtasks: list[dict], *, complexity: st
     add_log(conn, project_id=t["project_id"], task_id=t["id"], kind="plan", agent=agent,
             message=f"Plan generado ({hours:g} h · complejidad {COMPLEXITY_NAMES[complexity]})",
             data={"plan": plan_text, "estimated_hours": hours, "complexity": complexity})
-    return t
+    return auto_assign(conn, t, actor=agent) if not t.get("agent") else t  # S2S-108
 
 
 def _require_plan(t: dict) -> None:
@@ -572,6 +608,10 @@ def set_plan(task_id: int, body: PlanIn):
         hours = body.estimated_hours if body.estimated_hours is not None else parsed.get("estimated_hours")
         if hours is not None:
             changes["estimated_hours"] = hours
+        role = body.required_role or parsed.get("required_role")
+        _check_role(role)
+        if role:
+            changes["required_role"] = role
         changes["review_state"] = "pending_review" if needs_review({**t, **changes}) else ""
         for field_name in ("task_type", "prerequisites", "technical_scope", "out_of_scope", "acceptance_criteria", "validation_strategy"):
             explicit = getattr(body, field_name)
@@ -605,6 +645,8 @@ def set_plan(task_id: int, body: PlanIn):
                 data={"plan": plan_text, "estimated_hours": t.get("estimated_hours")})
         _plan_artifact(conn, t, body.agent)
         warnings = _warn(conn, t, body.agent, hours_warning(t.get("complexity"), t.get("estimated_hours")))
+        if not t.get("agent"):
+            t = auto_assign(conn, t, actor=body.agent or caller)  # S2S-108
     publish("task.updated", t)
     if t.get("review_state") == "pending_review":
         who = f" — {body.agent}" if body.agent else ""

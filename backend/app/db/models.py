@@ -165,6 +165,8 @@ class Task(Base):
     priority: Mapped[str] = mapped_column(String(32), nullable=False, default="medium", server_default="medium")
     # S2S-107: cuánto cuesta (rango de horas y si el plan necesita aprobación); la prioridad decide el orden
     complexity: Mapped[str] = mapped_column(String(32), nullable=False, default="medium", server_default="medium")
+    # S2S-108: rol del catálogo de Agentes que necesita la tarea (decide a quién se asigna)
+    required_role: Mapped[str] = mapped_column(String(64), nullable=False, default="developer", server_default="developer")
     task_type: Mapped[str] = mapped_column(String(32), nullable=False, default="feature", server_default="feature")
     agent: Mapped[str] = mapped_column(String(128), nullable=False, default="", server_default="")
     plan: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")

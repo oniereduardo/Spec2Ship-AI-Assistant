@@ -1,5 +1,6 @@
 """Spec2Ship Project Assistant — API local (solo 127.0.0.1; escrituras con token Bearer y X-Orchestrator-Client)."""
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -82,6 +83,15 @@ def _refresh_agent_mcp_tokens() -> None:
         pass
 
 
+def _reassign_from_disabled_agents() -> None:
+    """S2S-108: si se deshabilitó un agente con el backend parado, sus tareas sin terminar pasan a otro al arrancar."""
+    try:
+        from .modules.agents.assignment import reassign_from_disabled
+        reassign_from_disabled()
+    except Exception:  # noqa: BLE001 — nunca impide arrancar
+        logging.getLogger(__name__).exception("No se pudieron reasignar las tareas de agentes deshabilitados")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     events.bind_loop(asyncio.get_running_loop())
@@ -97,6 +107,7 @@ async def lifespan(_: FastAPI):
     updater.schedule_startup_check()
     _refresh_agent_instructions()
     _refresh_agent_mcp_tokens()
+    _reassign_from_disabled_agents()
     from .modules.memory_graph import watcher as git_watcher
     git_watcher.start()
     try:

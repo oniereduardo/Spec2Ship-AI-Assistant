@@ -319,6 +319,11 @@ TEMPLATES = [
      "complejidad lo pide) antes de empezar.",
      "{0} has no implementation plan: register it with `orch plan {1} -f plan.md` (and wait for approval if its "
      "complexity requires it) before starting."),
+    # S2S-108: rol requerido y hook pre-commit
+    ("Rol «{}» desconocido. Roles válidos: {}", "Unknown role «{0}». Valid roles: {1}"),
+    ("Ya hay un hook pre-commit propio en {}: no lo sobrescribo. Para activar la protección, añade esta línea a tu hook: {}",
+     "There is already a custom pre-commit hook at {0}: it will not be overwritten. To enable the protection, add this "
+     "line to your hook: {1}"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]

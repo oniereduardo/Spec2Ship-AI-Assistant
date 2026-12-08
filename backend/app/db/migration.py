@@ -20,7 +20,8 @@ from typing import Any
 
 from sqlalchemy import text
 
-from app.db.upgrade import initial_complexity
+from app.db.upgrade import _paths, initial_complexity
+from app.modules.agents.assignment import infer_role
 from app.core.config import DEFAULT_METHODOLOGY_KEY, DEFAULT_USER_ID, DEFAULT_VISIBILITY, DEFAULT_WORKSPACE_ID
 from app.db.helpers import JSON_COLUMNS, JSON_LIST_COLUMNS, now
 from app.db.models import Base, normalize_canonical_key
@@ -231,11 +232,11 @@ def migrate_sqlite_to_postgres(
             conn.execute(
                 text(
                     "INSERT INTO tasks(id, workspace_id, visibility, project_id, parent_id, code, title, description, "
-                    "status, priority, complexity, task_type, agent, plan, prerequisites, technical_scope, out_of_scope, "
+                    "status, priority, complexity, required_role, task_type, agent, plan, prerequisites, technical_scope, out_of_scope, "
                     "acceptance_criteria, validation_strategy, validation, tags, files, position, review_state, "
                     "reviewed_at, deleted_at, sprint, estimated_hours, created_at, updated_at, completed_at) "
                     "VALUES (:id, :workspace_id, :visibility, :project_id, :parent_id, :code, :title, :description, "
-                    ":status, :priority, :complexity, :task_type, :agent, :plan, :prerequisites, CAST(:technical_scope AS JSONB), :out_of_scope, "
+                    ":status, :priority, :complexity, :required_role, :task_type, :agent, :plan, :prerequisites, CAST(:technical_scope AS JSONB), :out_of_scope, "
                     "CAST(:acceptance_criteria AS JSONB), :validation_strategy, :validation, CAST(:tags AS JSONB), CAST(:files AS JSONB), "
                     ":position, :review_state, :reviewed_at, :deleted_at, :sprint, :estimated_hours, :created_at, :updated_at, :completed_at) "
                     "ON CONFLICT (id) DO NOTHING"
@@ -252,6 +253,8 @@ def migrate_sqlite_to_postgres(
                     "status": t.get("status") or "pending",
                     "priority": t.get("priority") or "medium",
                     "complexity": t.get("complexity") or initial_complexity(t.get("status"), t.get("priority"), t.get("estimated_hours")),
+                    "required_role": t.get("required_role") or infer_role(
+                        t.get("task_type"), t.get("title") or "", _paths(t.get("files"), t.get("technical_scope"))),
                     "task_type": t.get("task_type") or "feature",
                     "agent": t.get("agent") or "",
                     "plan": t.get("plan") or "",

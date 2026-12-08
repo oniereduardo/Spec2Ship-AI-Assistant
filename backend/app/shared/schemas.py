@@ -111,6 +111,7 @@ class TaskIn(BaseModel):
     priority: Priority = "medium"
     complexity: Optional[Complexity] = None  # sin indicar: según las horas estimadas o `medium`
     task_type: TaskType = "feature"
+    required_role: Optional[str] = Field(None, max_length=64, description="rol del catálogo de Agentes; sin indicar, se deduce")
     agent: str = ""
     plan: str = ""
     prerequisites: str = ""
@@ -155,6 +156,7 @@ class TaskPatch(BaseModel):
     priority: Optional[Priority] = None
     complexity: Optional[Complexity] = None
     task_type: Optional[TaskType] = None
+    required_role: Optional[str] = Field(None, max_length=64)
     agent: Optional[str] = None
     plan: Optional[str] = None
     prerequisites: Optional[str] = None
@@ -200,6 +202,7 @@ class PlanIn(BaseModel):
     complexity: Optional[Complexity] = None
     priority: Optional[Priority] = None
     task_type: Optional[TaskType] = None
+    required_role: Optional[str] = Field(None, max_length=64)
     prerequisites: Optional[str] = None
     technical_scope: Optional[list[ScopeItem]] = None
     out_of_scope: Optional[str] = None
