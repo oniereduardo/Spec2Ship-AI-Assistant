@@ -88,5 +88,9 @@ def test_mandatory_rules_are_listed_once_and_only_as_reference_when_known():
     assert len(unknown.mandatory_rules[0].excerpt) == 600
     assert known.mandatory_rules[0].excerpt == by_id.mandatory_rules[0].excerpt == ""
     rule = known.model_dump(mode="json", context={"project_id": PID})["mandatory_rules"][0]
-    assert rule == {"id": "rule:protocol", "label": "Protocolo", "path": "core-rules/00.md", "scope": "global", "summary": "Cómo trabajar"}
+    assert rule == {"id": "rule:protocol", "path": "core-rules/00.md"}  # ya la tiene: id y ruta bastan
+    unknown_rule = unknown.model_dump(mode="json", context={"project_id": PID})["mandatory_rules"][0]
+    assert unknown_rule["label"] == "Protocolo" and unknown_rule["summary"] == "Cómo trabajar" and unknown_rule["excerpt"]
+    full = known.model_dump(mode="json", context={"full": True})["mandatory_rules"][0]
+    assert full["label"] == "Protocolo" and "known" not in full
     assert known.estimated_tokens < unknown.estimated_tokens - 100

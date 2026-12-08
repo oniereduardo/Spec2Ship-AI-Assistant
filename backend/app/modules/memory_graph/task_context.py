@@ -61,6 +61,29 @@ def _task_paths(conn, t: dict[str, Any]) -> tuple[set[str], set[int]]:
     return {p for p in paths if p}, ids
 
 
+_GENERIC_STEMS = {"index", "main", "app", "router", "routers", "service", "services", "schemas", "models", "utils",
+                  "views", "pages", "components", "src", "backend", "frontend", "tests", "test", "api", "__init__"}
+
+
+def _by_name(paths: set[str], by_path: dict[str, dict[str, Any]]) -> list[str]:
+    """Rutas antiguas que ya no existen (backend/app/routers/tasks.py, frontend/src/views/Actions.jsx): el módulo cuyo
+    nombre coincide con el del archivo o su carpeta (tasks, actions). Ignora nombres genéricos (router, index…)."""
+    names: dict[str, list[str]] = {}
+    for mp in by_path:
+        names.setdefault(mp.rsplit("/", 1)[-1].lower().replace("-", "_"), []).append(mp)
+    hit: list[str] = []
+    for p in sorted(paths):
+        parts = p.split("/")
+        stem = parts[-1].split(".")[0].lower().replace("-", "_")
+        for cand in (stem, *(x.lower().replace("-", "_") for x in reversed(parts[:-1]))):
+            if cand in _GENERIC_STEMS:
+                continue
+            if cand in names:
+                hit.extend(m for m in names[cand] if m not in hit)
+                break
+    return hit
+
+
 def _task_query(t: dict[str, Any]) -> str:
     scope = " ".join(str(s.get("responsibility") or "") for s in t.get("technical_scope") or [] if isinstance(s, dict))
     sub = t.get("_subtask") or {}
@@ -101,6 +124,8 @@ def get_task_context(
         by_path = {_norm((m.get("meta") or {}).get("path") or ""): m for m in modules}
         by_path.pop("", None)
         hit = _touches(paths, sorted(by_path)) if paths else []
+        if paths and not hit:
+            hit = _by_name(paths, by_path)
         # Los módulos más específicos (rutas más largas) primero; un alcance amplio (backend/**) no arrastra todos
         hit = sorted(hit, key=lambda p: -len(p.split("/")))[:6]
         memory = module_history(conn, pid, hit, repo_path=proj.get("path"), exclude_task_ids=task_ids, max_lines=6)

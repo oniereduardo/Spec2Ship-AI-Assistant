@@ -120,12 +120,15 @@ class MandatoryRuleDTO(BaseModel):
     scope: str = "global"
     summary: str = ""
     excerpt: str = ""
+    known: bool = Field(default=False, exclude=True)
 
     @model_serializer(mode="wrap")
     def _compact(self, handler: SerializerFunctionWrapHandler, info: SerializationInfo) -> dict[str, Any]:
         data = handler(self)
         if _full(info):
             return data
+        if self.known:  # el agente ya la tiene: basta con saber cuál es y dónde está
+            data = {"id": data["id"], "path": data["path"], "scope": data["scope"] if data["scope"] != "global" else ""}
         return {k: v for k, v in data.items() if v not in ("", None)}
 
 
@@ -161,6 +164,9 @@ _DESC_MAX = 160
 _EXCERPT_MAX = 600
 # Parte del presupuesto que se reserva siempre a los nodos, aunque las reglas obligatorias ocupen mucho
 _MIN_ITEMS_SHARE = 0.25
+_SEEDED_BOOST = 0.25
+# Menor que la distancia entre un grado y el siguiente (10/2 − 10/3 ≈ 1,67): la búsqueda no salta de nivel
+_SEEDED_BOOST_MAX = 1.5
 
 
 def _full(info: SerializationInfo) -> bool:
@@ -274,9 +280,12 @@ def build_context(
                 nxt_node = ws_nodes[nxt]
                 if nxt_node.project_id != req.project_id:
                     continue
-            nxt_cross = via_cross or (edge.type in _CROSS_EDGE_TYPES) or (
-                ws_nodes[nxt].project_id not in (None, req.project_id)
-            )
+            # Cruza de proyecto si el vecino es de otro proyecto o la arista lo es por definición; un depends_on o un
+            # EXPOSES dentro del mismo proyecto no lo es (antes sumaba como cross-project y desordenaba el ranking)
+            nxt_project = ws_nodes[nxt].project_id
+            nxt_cross = via_cross or nxt_project not in (None, req.project_id) or (
+                edge.type in _CROSS_EDGE_TYPES and cur_node.project_id not in (None, req.project_id)
+            ) or edge.type == "cross_project_link"
             if nxt not in visited or visited[nxt][0] > depth + 1:
                 visited[nxt] = (depth + 1, nxt_cross)
                 queue.append((nxt, depth + 1, nxt_cross))
@@ -315,7 +324,9 @@ def build_context(
             project_id=req.project_id,
         )
         if nid in hybrid_boost:
-            score = round(score + hybrid_boost[nid], 3)
+            # En modo tarea la cercanía a sus módulos manda; la búsqueda solo ordena dentro de cada nivel
+            boost = min(hybrid_boost[nid] * _SEEDED_BOOST, _SEEDED_BOOST_MAX) if seeded else hybrid_boost[nid]
+            score = round(score + boost, 3)
         light_node = _strip_heavy_meta(raw_node)
         item = ContextItemDTO(node=light_node, depth=depth, score=score, via_cross_project=via_cross)
         if _is_mandatory_rule(raw_node, req.project_id):
@@ -329,6 +340,7 @@ def build_context(
                     summary=raw_node.description,
                     # Si el agente ya tiene la regla (known_rules), basta la referencia; si no, un extracto acotado
                     excerpt="" if _knows(req, raw_node.id) else raw_content[:_EXCERPT_MAX],
+                    known=_knows(req, raw_node.id),
                 )
             )
         else:

@@ -116,3 +116,26 @@ def test_mcp_get_task_context(client, tmp_path):
     d = json.loads(text)
     assert d["task"]["code"] == "TM-2" and d["estimated_tokens"] <= 900
     assert all("excerpt" not in mr for mr in d["mandatory_rules"])  # known_rules=* por defecto
+
+
+def test_own_module_contracts_rank_above_dependency_contracts(client, tmp_path):
+    """El módulo de la tarea depende de otro: sus contratos (1.er grado) van antes que los del otro (2.º grado)."""
+    root = _project(client, tmp_path, "tc-r")
+    dep = root / "app" / "modules" / "billing" / "service.py"
+    _w(dep, "from app.modules.users import router\n")  # billing → users
+    assert client.post("/api/graph/sync", json={"project_id": "tc-r"}).status_code == 200
+    _tasks("tc-r", "TR")
+    d = client.get("/api/graph/task-context", params={"task": "TR-2", "role": "backend_dev", "max_tokens": 3000}).json()
+    files = [(it["node"].get("meta") or {}).get("file") for it in d["items"] if it["node"]["node_kind"] == "contract"]
+    own = [i for i, f in enumerate(files) if f and "billing" in f]
+    other = [i for i, f in enumerate(files) if f and "users" in f]
+    assert own and (not other or max(own) < min(other)), [(it["depth"], it["score"], it["node"]["label"]) for it in d["items"] if "users" in str(it["node"].get("meta")) or "sessions" in it["node"]["label"]]
+
+
+def test_legacy_paths_match_modules_by_name(client, tmp_path):
+    _project(client, tmp_path, "tc-l")
+    with repository.session() as conn:
+        insert_task(conn, {"project_id": "tc-l", "code": "TL-1", "title": "Arreglo antiguo",
+                           "files": ["backend/app/routers/orders.py", "frontend/src/views/Catalog.jsx", "backend/app/schemas.py"]})
+    d = client.get("/api/graph/task-context", params={"task": "TL-1"}).json()
+    assert sorted(d["task"]["modules"]) == ["app/modules/catalog", "app/modules/orders"]

@@ -19,6 +19,7 @@ from app.db import rows
 
 _TEXT_MAX = 140
 _GIT_LOG_COMMITS = 400
+_BROAD_TASK_PATHS = 50
 _CODE_RE = re.compile(r"\[([A-Z][A-Z0-9]*-\d+)\]")
 _TRIVIAL_DECISIONS = {"plan aprobado"}
 _OPEN = {"pending", "planning", "in_progress"}
@@ -176,7 +177,10 @@ def module_history(
     for t in tasks:
         if t["id"] in exclude:
             continue
-        hit = _touches(_task_paths(t, git), modules)
+        paths = _task_paths(t, git)
+        if len(paths) > _BROAD_TASK_PATHS:
+            continue  # refactor o renombrado que tocó medio repo: no dice nada concreto de este módulo
+        hit = _touches(paths, modules)
         if hit:
             related.append((t, hit))
         if len(related) >= max_tasks:
