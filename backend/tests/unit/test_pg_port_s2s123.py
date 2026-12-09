@@ -300,3 +300,21 @@ def test_ps1_major_from_path_and_flow_wiring() -> None:
     init = src[src.index("function Initialize-OrchPostgres"):]
     assert init.index("Sync-OrchPgPort") < init.index("Get-OrchPostgresBin")
     assert "Where-Object { $_.port -eq $script:PgPort }" in src  # restablecer: el servicio de Spec2Ship, no el ajeno
+
+
+def test_sync_port_never_assumes_5432_when_the_port_is_unknown(tmp_path: Path) -> None:
+    # CI de Windows: el puerto del servicio recién instalado no se pudo leer y se suponía 5432, pisando el elegido
+    r = _ps(tmp_path, r"""
+      $script:PgPort = 5433
+      function Get-PostgresServices { @([pscustomobject]@{ name = 'postgresql-x64-16'; status = 'Running'; major = 16; data = ''; port = $null }) }
+      $unknown = Get-InstalledPostgresPort
+      Sync-OrchPgPort
+      $kept = Get-SavedPgPort
+      function Get-PostgresServices { @([pscustomobject]@{ name = 'postgresql-x64-16'; status = 'Running'; major = 16; data = ''; port = 5434 }) }
+      Sync-OrchPgPort
+      Write-Output ('JSON:' + (@{ unknown = $unknown; kept = $kept; detected = (Get-SavedPgPort) } | ConvertTo-Json -Compress))
+    """)
+    assert r["unknown"] is None and r["kept"] == 5433 and r["detected"] == 5434
+    src = INSTALL_PS1.read_text(encoding="utf-8-sig")
+    services = src[src.index("function Get-PostgresServices"):src.index("function Get-InstalledPostgresPort")]
+    assert "$port = 5432" not in services and "Get-ServiceListenPort $svc.Name" in services

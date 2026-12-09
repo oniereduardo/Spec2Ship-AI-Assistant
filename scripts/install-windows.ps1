@@ -962,7 +962,21 @@ function Select-PostgresPort {
   return [int]$free
 }
 
-# Servicios de PostgreSQL de Windows con su versión, carpeta de datos y puerto (postgresql.conf).
+# Puerto en el que escucha de verdad un servicio en marcha: el de su proceso (pg_ctl) o el de sus hijos (postgres.exe).
+function Get-ServiceListenPort([string]$Name) {
+  if (-not (Test-IsWindowsPlatform)) { return $null }
+  $svcPid = (Get-CimInstance Win32_Service -Filter "Name='$Name'" -ErrorAction SilentlyContinue).ProcessId
+  if (-not $svcPid) { return $null }
+  $pids = @([int]$svcPid) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$svcPid" -ErrorAction SilentlyContinue |
+    ForEach-Object { [int]$_.ProcessId })
+  $c = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $pids -contains $_.OwningProcess } |
+    Sort-Object LocalPort | Select-Object -First 1
+  if ($c) { return [int]$c.LocalPort }
+  return $null
+}
+
+# Servicios de PostgreSQL de Windows con su versión, carpeta de datos y puerto: el que escucha si está en marcha, si no
+# el de postgresql.conf. «port» queda vacío si no se sabe (nunca se supone 5432: pisaría el puerto elegido, S2S-123).
 function Get-PostgresServices {
   if (-not (Test-IsWindowsPlatform)) { return @() }
   $list = @()
@@ -971,9 +985,9 @@ function Get-PostgresServices {
     $data = [regex]::Match($image, '-D\s+"([^"]+)"').Groups[1].Value
     $ver = Get-PostgresMajorFromPath $image
     if (-not $ver) { $ver = ($svc.Name -replace '^postgresql-(x64-)?', '') -replace '[^0-9.].*$', '' }
-    $port = 5432
+    $port = if ("$($svc.Status)" -eq 'Running') { Get-ServiceListenPort $svc.Name } else { $null }
     $conf = if ($data) { Join-Path $data 'postgresql.conf' } else { '' }
-    if ($conf -and (Test-Path $conf)) {
+    if (-not $port -and $conf -and (Test-Path $conf)) {
       $line = Get-Content $conf -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*port\s*=\s*(\d+)' } | Select-Object -Last 1
       if ($line -and $line -match '^\s*port\s*=\s*(\d+)') { $port = [int]$Matches[1] }
     }
@@ -986,7 +1000,7 @@ function Get-PostgresServices {
 # Puerto del PostgreSQL 16 o posterior ya instalado (el más nuevo); $null si no hay ninguno.
 function Get-InstalledPostgresPort {
   $pg = Get-PostgresServices | Where-Object { $_.major -ge 16 } | Sort-Object major -Descending | Select-Object -First 1
-  if ($pg) { return [int]$pg.port }
+  if ($pg -and $pg.port) { return [int]$pg.port }
   return $null
 }
 

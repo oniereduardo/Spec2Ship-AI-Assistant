@@ -235,7 +235,21 @@ jobs:
           }
           Refresh-SessionPath
           $res = Initialize-OrchPostgres -NewPassword $pw
-          if ($res.engine -ne 'postgresql') { Stop-CiStep "Spec2Ship no quedó en PostgreSQL: $($res.reason_text)" }
+          if ($res.engine -ne 'postgresql') {
+            # Diagnóstico: servicios, su ImagePath, puertos de escucha de postgres y el registro de la instalación
+            $diag = @()
+            foreach ($svc in Get-PostgresServices) { $diag += "svc $($svc.name) $($svc.status) v$($svc.major) port=$($svc.port) data=$($svc.data)" }
+            foreach ($n in @(Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue).Name) {
+              $diag += "ImagePath $($n): " + (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$n").ImagePath
+            }
+            $pgPids = @(Get-Process -Name postgres, pg_ctl -ErrorAction SilentlyContinue | ForEach-Object Id)
+            $diag += 'escucha: ' + ((Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+              Where-Object { $pgPids -contains $_.OwningProcess } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }) -join ', ')
+            $diag += 'conf: ' + ((Get-ChildItem 'C:\Program Files\PostgreSQL\*\data\postgresql.conf' -ErrorAction SilentlyContinue |
+              ForEach-Object { "$($_.FullName) => " + ((Select-String -Path $_.FullName -Pattern '^\s*port\s*=' -ErrorAction SilentlyContinue).Line -join ';') }) -join ' | ')
+            $diag += 'install: ' + ((Get-Content (Join-Path $env:ORCH_ROOT 'logs\install-postgresql.log') -Tail 8 -ErrorAction SilentlyContinue) -join ' / ')
+            Stop-CiStep ("Spec2Ship no quedó en PostgreSQL (puerto elegido $port): $($res.reason_text)`n" + ($diag -join "`n"))
+          }
           $cfg = Get-Content -Raw (Join-Path $env:ORCH_ROOT 'config.json') | ConvertFrom-Json
           if ([int]$cfg.pg_port -ne $port) { Stop-CiStep "config.json tiene pg_port=$($cfg.pg_port), se esperaba $port" }
           $pgpass = Get-Content -Raw (Join-Path $env:APPDATA 'postgresql\pgpass.conf')
