@@ -46,7 +46,8 @@ def _fakes(tmp_path: Path, *, candidate: str = "14+238", codename: str = "jammy"
     env = {**os.environ, "S2S_INSTALL_LIB": "1", "ORCH_ROOT": str(tmp_path / "orch"), "CI": "1",
            "PATH": f"{fb}{os.pathsep}{os.environ['PATH']}", "FAKE_LOG": str(log), "FAKE_CANDIDATE": candidate,
            "FAKE_CURL_OK": "1" if curl_ok else "0", "FAKE_GIT": git, "S2S_OS_RELEASE": str(osr),
-           "S2S_PGDG_APT_SCRIPT": str(tmp_path / "no-existe.sh")}
+           # La clave del PGDG: nunca la del sistema (en un runner con PostgreSQL ya existe)
+           "S2S_PGDG_APT_KEY": str(tmp_path / "pgdg" / "apt.postgresql.org.asc")}
     return log, env
 
 
@@ -72,21 +73,40 @@ def test_apt_old_repo_adds_pgdg_and_installs_postgresql_16(tmp_path: Path) -> No
     assert "SUDO apt-get install -y ca-certificates curl postgresql-common" in sudo
     # Antes de añadirlo se comprueba que postgresql.org publica para esta versión del sistema
     assert "CURL -fsSI https://apt.postgresql.org/pub/repos/apt/dists/jammy-pgdg/Release" in calls
-    assert ("SUDO curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc "
-            "https://www.postgresql.org/media/keys/ACCC4CF8.asc") in sudo
+    key = env["S2S_PGDG_APT_KEY"]
+    assert f"SUDO curl -fsSL -o {key} https://www.postgresql.org/media/keys/ACCC4CF8.asc" in sudo
     assert "SUDO tee /etc/apt/sources.list.d/pgdg.list" in sudo
     assert sudo[-1] == "SUDO apt-get install -y postgresql-16 postgresql-client-16"
-    assert not any("apt-key" in c for c in calls)
+    assert not any("apt-key" in c or "apt.postgresql.org.sh" in c for c in calls)
 
 
-def test_apt_uses_the_official_pgdg_script_when_present(tmp_path: Path) -> None:
+def test_apt_reuses_the_pgdg_key_of_postgresql_common(tmp_path: Path) -> None:
+    """Nunca el apt.postgresql.org.sh del sistema (el de Ubuntu 22.04 usa apt-key y necesita gnupg): si
+    postgresql-common trae la clave, se usa sin descargarla."""
     log, env = _fakes(tmp_path)
-    script = _exe(tmp_path / "apt.postgresql.org.sh", "#!/bin/sh\nexit 0\n")
-    env["S2S_PGDG_APT_SCRIPT"] = str(script)
+    key = Path(env["S2S_PGDG_APT_KEY"])
+    key.parent.mkdir(parents=True)
+    key.write_text("-----BEGIN PGP PUBLIC KEY BLOCK-----\n", encoding="utf-8")
     r = _run(env, "apt_install_pg16 && echo rc=0 || echo rc=$?")
-    assert "rc=0" in r.stdout, r.stderr
+    assert "rc=0" in r.stdout, r.stdout + r.stderr
     sudo = [c for c in _calls(log) if c.startswith("SUDO ")]
-    assert f"SUDO {script} -y" in sudo and "SUDO tee /etc/apt/sources.list.d/pgdg.list" not in sudo
+    assert not any(c.startswith("SUDO curl") or "apt.postgresql.org.sh" in c for c in sudo)
+    assert "SUDO tee /etc/apt/sources.list.d/pgdg.list" in sudo
+
+
+def test_apt_removes_the_pgdg_source_if_apt_update_fails(tmp_path: Path) -> None:
+    """Una fuente que hace fallar apt-get update (clave, red) se quita: los apt-get siguientes deben funcionar."""
+    log, env = _fakes(tmp_path)
+    _exe(tmp_path / "fakebin" / "sudo", '#!/usr/bin/env bash\n[[ "$1" == "-n" ]] && shift\necho "SUDO $*" >> "$FAKE_LOG"\n'
+                                        '[[ "$1" == "tee" ]] && { cat > /dev/null; touch "$FAKE_ADDED"; }\n'
+                                        '[[ "$*" == "apt-get update -qq" && -f "$FAKE_ADDED" ]] && exit 100\nexit 0\n')
+    env["FAKE_ADDED"] = str(tmp_path / "added")
+    r = _run(env, "apt_install_pg16 && echo rc=0 || echo rc=$?")
+    assert "rc=1" in r.stdout, r.stdout + r.stderr
+    assert "se quita (/etc/apt/sources.list.d/pgdg.list)" in r.stdout + r.stderr
+    sudo = [c for c in _calls(log) if c.startswith("SUDO ")]
+    assert "SUDO rm -f /etc/apt/sources.list.d/pgdg.list" in sudo
+    assert not any("postgresql-16" in c for c in sudo)
 
 
 def test_apt_repo_with_16_adds_no_repository(tmp_path: Path) -> None:
@@ -232,6 +252,41 @@ def test_admin_peer_mode_uses_the_spec2ship_port(tmp_path: Path) -> None:
     peer = [ln for ln in (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
             if ln.startswith("ARGS") and "-h localhost" not in ln and ln != "ARGS --version"]
     assert peer and all("-p 5433" in ln for ln in peer)
+
+
+def test_admin_debian_with_systemctl_but_no_systemd_uses_the_init_script(tmp_path: Path) -> None:
+    """Contenedor o WSL: el postgresql-common del PGDG instala systemd, pero no está en marcha. systemctl falla y
+    se sigue con «service postgresql start» (antes, set -e cortaba el script ahí)."""
+    env, pwfile = s119._admin_env(tmp_path, FAKE_TCP_OK="1")
+    fb = tmp_path / "fakebin"
+    _exe(fb / "systemctl", '#!/usr/bin/env bash\necho "SYSTEMCTL $*" >> "$FAKE_LOG"\n'
+                           '[[ "$1" == "list-unit-files" ]] && exit 0\n'
+                           'echo "System has not been booted with systemd as init system (PID 1)." >&2\nexit 1\n')
+    _exe(fb / "service", '#!/usr/bin/env bash\necho "SERVICE $*" >> "$FAKE_LOG"\n')
+    r = s119._run_admin(env, pwfile)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+    assert "SYSTEMCTL start postgresql" in calls and "SERVICE postgresql start" in calls
+    assert "PostgreSQL listo" in r.stdout
+
+
+def test_admin_with_systemd_does_not_call_the_init_script(tmp_path: Path) -> None:
+    env, pwfile = s119._admin_env(tmp_path, FAKE_TCP_OK="1")
+    _exe(tmp_path / "fakebin" / "service", '#!/usr/bin/env bash\necho "SERVICE $*" >> "$FAKE_LOG"\n')
+    r = s119._run_admin(env, pwfile)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+    assert "SYSTEMCTL enable --now postgresql" in calls and "SERVICE" not in calls
+
+
+def test_ci_script_reports_failures_as_annotations() -> None:
+    """install.sh define su propio fail() (sin anotación): el script de CI no debe depender de un fail() suyo, y
+    todo fallo, también el de set -e, tiene que dejar una anotación ::error legible sin iniciar sesión."""
+    ci = (APP / ".github" / "ci" / "linux-pg16.sh").read_text(encoding="utf-8")
+    body = ci[ci.index("source ./install.sh"):]
+    assert not any(ln.strip().startswith("fail ") or " fail " in ln for ln in body.splitlines())
+    assert "trap 'on_err $? $LINENO \"$BASH_COMMAND\"' ERR" in ci
+    assert '"$LOGS_DIR/install-postgresql-setup.log"' in ci
 
 
 def test_admin_starts_pgdg_cluster_without_systemd(tmp_path: Path) -> None:

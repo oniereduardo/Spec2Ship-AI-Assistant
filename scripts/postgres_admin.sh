@@ -137,9 +137,13 @@ start_server() {
     say "Inicializando el clúster de PostgreSQL (initdb)…"
     as_postgres initdb -D /var/lib/postgres/data --auth-local=peer --auth-host=scram-sha-256
   fi
+  # systemctl puede estar instalado sin systemd en marcha (contenedores, WSL: el postgresql-common del PGDG instala
+  # systemd como dependencia); entonces falla y sigue el script de init (service) o pg_ctlcluster, más abajo
+  local started=0
   if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files postgresql.service >/dev/null 2>&1; then
-    systemctl enable --now postgresql >/dev/null 2>&1 || systemctl start postgresql
-  elif command -v service >/dev/null 2>&1; then
+    { systemctl enable --now postgresql >/dev/null 2>&1 || systemctl start postgresql >/dev/null 2>&1; } && started=1
+  fi
+  if [[ "$started" == "0" ]] && command -v service >/dev/null 2>&1; then
     service postgresql start || true
   fi
   # Debian/Ubuntu sin systemd (contenedores): solo el clúster del puerto de Spec2Ship, si sigue parado (S2S-125)

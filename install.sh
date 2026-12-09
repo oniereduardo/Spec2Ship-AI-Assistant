@@ -636,7 +636,8 @@ PG_ROOT="${S2S_PG_ROOT:-}"          # raíz alternativa para /usr/pgsql-* y /var
 PGDG_APT_URL="https://apt.postgresql.org/pub/repos/apt"
 PGDG_APT_KEY_URL="https://www.postgresql.org/media/keys/ACCC4CF8.asc"
 PGDG_YUM_URL="https://download.postgresql.org/pub/repos/yum/reporpms"
-PGDG_APT_SCRIPT="${S2S_PGDG_APT_SCRIPT:-/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh}"
+PGDG_APT_KEY="${S2S_PGDG_APT_KEY:-/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc}"
+APT_SOURCES_DIR="${S2S_APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 
 os_release_field() { ( . "$OS_RELEASE" 2>/dev/null && eval "printf '%s' \"\${$1:-}\"" ) || true; }
 
@@ -658,9 +659,11 @@ pg_needs_pgdg() {
   [[ -z "$major" ]] || (( major < 16 ))
 }
 
-# Debian/Ubuntu: repositorio PGDG (si postgresql.org da soporte a esta versión del sistema) y postgresql-16
+# Debian/Ubuntu: repositorio PGDG (si postgresql.org da soporte a esta versión del sistema) y postgresql-16.
+# No se usa el apt.postgresql.org.sh de postgresql-common: el de Ubuntu 22.04 importa la clave con apt-key, que
+# necesita gnupg (fallaba en el CI y dejaba una fuente sin clave que rompía todo apt-get update). Fuente con signed-by.
 apt_add_pgdg() {
-  local codename key="/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc"
+  local codename list="$APT_SOURCES_DIR/pgdg.list"
   codename="$(os_release_field VERSION_CODENAME)"
   [[ -n "$codename" ]] || { warn "No se sabe la versión del sistema (VERSION_CODENAME): no se añade el repositorio de PostgreSQL."; return 1; }
   $SUDO apt-get install -y ca-certificates curl postgresql-common || return 1
@@ -670,14 +673,21 @@ apt_add_pgdg() {
     return 1
   fi
   say "→ Añadiendo el repositorio oficial de PostgreSQL (apt.postgresql.org, ${codename}-pgdg)…"
-  if [[ -x "$PGDG_APT_SCRIPT" ]]; then
-    $SUDO "$PGDG_APT_SCRIPT" -y
-  else
-    $SUDO install -d /usr/share/postgresql-common/pgdg &&
-      $SUDO curl -fsSL -o "$key" "$PGDG_APT_KEY_URL" &&
-      printf 'deb [signed-by=%s] %s %s-pgdg main\n' "$key" "$PGDG_APT_URL" "$codename" |
-        $SUDO tee /etc/apt/sources.list.d/pgdg.list >/dev/null &&
-      $SUDO apt-get update -qq
+  # La clave: la que trae postgresql-common (versiones recientes) o la de postgresql.org
+  if [[ ! -s "$PGDG_APT_KEY" ]]; then
+    $SUDO install -d "$(dirname "$PGDG_APT_KEY")" && $SUDO curl -fsSL -o "$PGDG_APT_KEY" "$PGDG_APT_KEY_URL" || {
+      warn "No se pudo descargar la clave del repositorio de PostgreSQL ($PGDG_APT_KEY_URL)."
+      return 1
+    }
+  fi
+  printf 'deb [signed-by=%s] %s %s-pgdg main\n' "$PGDG_APT_KEY" "$PGDG_APT_URL" "$codename" |
+    $SUDO tee "$list" >/dev/null || return 1
+  if ! $SUDO apt-get update -qq; then
+    # Nunca dejar una fuente que haga fallar los apt-get update siguientes
+    warn "apt-get update falla con el repositorio de PostgreSQL: se quita ($list)."
+    $SUDO rm -f "$list"
+    $SUDO apt-get update -qq || true
+    return 1
   fi
 }
 

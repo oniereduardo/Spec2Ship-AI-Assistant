@@ -42,6 +42,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - Ahora añade el repositorio oficial de postgresql.org e instala PostgreSQL 16 junto al que ya hubiera. El antiguo no se toca. Antes de instalar dice qué repositorio va a añadir, y solo lo añade si aceptas.
   - En Ubuntu 20.04, Git 2.25 no podía descargar Spec2Ship. Ahora se actualiza desde el PPA oficial `git-core`.
   - Si postgresql.org ya no publica para tu versión del sistema, avisa y no deja una fuente rota en apt.
+  - El repositorio se añade siempre con su clave (`signed-by`). Ya no se usa el script de `postgresql-common`: el de Ubuntu 22.04 necesitaba `gnupg` y, si faltaba, dejaba una fuente sin clave que hacía fallar todos los `apt-get update`. Si `apt-get update` falla con la fuente nueva, se quita.
+  - Con `systemctl` instalado pero sin systemd en marcha (contenedores, WSL), PostgreSQL arranca con su script de inicio. Antes la preparación se cortaba ahí.
   - El instalador usa el `psql` del PostgreSQL 16 aunque el del `PATH` sea más antiguo.
   - Con dos PostgreSQL en el mismo equipo, el usuario y la base `spec2ship` se crean en el de Spec2Ship. Antes podían acabar en el que ocupaba el 5432.
   - En macOS y Linux la pregunta de PostgreSQL viene marcada en «Sí», como en Windows.
