@@ -55,3 +55,6 @@ def test_egress_route_messages_are_translated():
                           "the proxy rejected the username or password")
     assert to_en("Conexión «A», salida por la red utun4: esa red está desactivada · Remoto «b»: git fetch falló") == \
         "Connection “A”, route network utun4: that network is down · Remote “b”: git fetch failed"
+
+    assert to_en("Conectado como ana") == "Connected as ana"
+    assert to_en("La clave no tiene permiso suficiente") == "The token does not have enough permissions"

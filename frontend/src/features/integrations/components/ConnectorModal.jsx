@@ -466,7 +466,10 @@ export default function ConnectorModal({
             {isGit && (
               <EgressFields
                 value={route}
-                onChange={setRoute}
+                onChange={(r) => {
+                  setRoute(r);
+                  setRouteTest(null); // el resultado era de la ruta anterior
+                }}
                 errors={err}
                 password={proxyPassword}
                 onPassword={setProxyPassword}

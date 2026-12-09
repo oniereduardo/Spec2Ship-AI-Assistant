@@ -57,6 +57,9 @@ EXACT = {
     "el cliente SSH configurado no admite ProxyCommand (usa OpenSSH, no plink ni GIT_SSH)":
         "the configured SSH client does not support ProxyCommand (use OpenSSH, not plink or GIT_SSH)",
     "el servidor git no respondió en 45 s": "the git server did not respond within 45 s",
+    "La clave no es válida o caducó": "The token is invalid or has expired",
+    "La clave no tiene permiso suficiente": "The token does not have enough permissions",
+    "No se encontró la cuenta o la dirección": "The account or the address was not found",
     "git fetch falló": "git fetch failed",
     "Ruta de salida no válida": "Invalid route",
     "Elige una red del equipo": "Choose a network on this computer",
@@ -366,6 +369,10 @@ TEMPLATES = [
     ("Nombre de base no válido: {}", "Invalid database name: {0}"),  # S2S-114
     # S2S-126: ruta de salida por conexión (los valores se traducen a su vez: ruta y motivo)
     ("Remoto «{}»: {}", "Remote “{0}”: {1}"),
+    ("Conectado como {}", "Connected as {0}"),
+    ("El servicio respondió {}", "The service responded {0}"),
+    ("No se pudo conectar con {}. Revisa la dirección o tu conexión.",
+     "Could not connect to {0}. Check the address or your connection."),
     ("Conexión «{}», salida por {}: {}", "Connection “{0}”, route {1}: {2}"),
     ("el proxy {} (por la red {})", "proxy {0} (through network {1})"),
     ("el proxy {}", "proxy {0}"),

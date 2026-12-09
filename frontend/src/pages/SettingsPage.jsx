@@ -3858,7 +3858,10 @@ function GitConnectionConfigCard({
 
         <EgressFields
           value={route}
-          onChange={setRoute}
+          onChange={(r) => {
+            setRoute(r);
+            setRouteTest(null); // el resultado era de la ruta anterior
+          }}
           errors={routeErr}
           password={proxyPassword}
           onPassword={setProxyPassword}

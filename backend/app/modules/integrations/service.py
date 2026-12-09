@@ -367,13 +367,12 @@ def test_egress(iid: str, request: Request):
     try:
         sock, info = gw.dial_info(iid, host, port)
         sock.close()
-    except ni.EgressError as e:
-        err = egress.EgressRouteError(iid, e.code, e.detail)
-        return {**out, "ok": False, "stage": "route", "code": e.code, "error": localize(err.message, request.headers)}
-    except OSError:
-        err = egress.EgressRouteError(iid, "connect")
-        return {**out, "ok": False, "stage": "route", "code": "connect",
-                "error": localize(err.message, request.headers)}
+    except (ni.EgressError, OSError) as e:
+        code = e.code if isinstance(e, ni.EgressError) else "connect"
+        err = egress.EgressRouteError(iid, code, getattr(e, "detail", ""))
+        _last_test[iid] = {"ok": False, "detail": err.message, "at": out["at"]}  # la tarjeta pasa a «Con error»
+        publish("integration.tested", {"id": iid, "ok": False})
+        return {**out, "ok": False, "stage": "route", "code": code, "error": localize(err.message, request.headers)}
     out.update(latency_ms=round((time.monotonic() - t0) * 1000), local_ip=info.get("local_ip", ""),
                remote_ip=info.get("remote_ip", ""), interface=info.get("interface", ""),
                interface_label=info.get("label", ""))
@@ -384,7 +383,7 @@ def test_egress(iid: str, request: Request):
     ok, detail = _test(iid)
     _last_test[iid] = {"ok": ok, "detail": detail, "at": out["at"]}
     publish("integration.tested", {"id": iid, "ok": ok})
-    return {**out, "ok": ok, "stage": "api", "api": {"ok": ok, "detail": detail}}
+    return {**out, "ok": ok, "stage": "api", "api": {"ok": ok, "detail": localize(detail, request.headers)}}
 
 
 def list_provider_items(iid: str, query: str = "", limit: int = 20):

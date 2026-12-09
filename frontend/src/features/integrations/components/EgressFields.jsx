@@ -63,16 +63,23 @@ export default function EgressFields({
   };
   const optionText = (i) => {
     const ip = i.ipv4?.[0] || i.ipv6?.[0] || L("sin IP", "no IP");
-    const state = i.up ? ip : L("desactivada", "down");
-    return `${i.label} · ${kindLabel(i.kind)} · ${state}${i.label === i.id ? "" : ` (${i.id})`}`;
+    const kind = kindLabel(i.kind);
+    const parts = [i.label.includes(i.id) ? i.label : `${i.label} (${i.id})`];
+    if (!i.label.toLowerCase().includes(kind.toLowerCase())) parts.push(kind);
+    parts.push(i.up ? ip : L("desactivada", "down"));
+    return parts.join(" · ");
   };
 
-  const ifaceOptions = (selected) => {
+  const ifaceOptions = (selected, optional = false) => {
     const list = interfaces || [];
     const missing = selected && !list.some((i) => i.id === selected);
     return (
       <>
-        <option value="">{L("— Elige una red —", "— Choose a network —")}</option>
+        <option value="">
+          {optional
+            ? L("— Ninguna: la que elija el sistema —", "— None: the one the system picks —")
+            : L("— Elige una red —", "— Choose a network —")}
+        </option>
         {missing && (
           <option value={selected}>
             {L(`${selected} (no está en este equipo ahora)`, `${selected} (not on this computer now)`)}
@@ -252,7 +259,7 @@ export default function EgressFields({
               onChange={(e) => set({ viaInterface: e.target.value })}
               style={inputStyle}
             >
-              {ifaceOptions(value.viaInterface)}
+              {ifaceOptions(value.viaInterface, true)}
             </select>
           </Field>
           {statusNote(value.viaInterface)}
@@ -288,12 +295,14 @@ export default function EgressFields({
 
       {testResult && (
         <div role={testResult.ok ? "status" : "alert"} data-testid="egress-test-result" style={box(testResult.ok)}>
-          {testResult.ok ? "✓ " : "✕ "}
-          {testResult.error ||
-            L(
-              `Ruta correcta hacia ${testResult.host}:${testResult.port}`,
-              `Route OK to ${testResult.host}:${testResult.port}`,
-            )}
+          <div style={{ color: testResult.error ? "#F05252" : "#2FB67C" }}>
+            {testResult.error ? "✕ " : "✓ "}
+            {testResult.error ||
+              L(
+                `Ruta correcta hacia ${testResult.host}:${testResult.port}`,
+                `Route OK to ${testResult.host}:${testResult.port}`,
+              )}
+          </div>
           {testResult.latency_ms != null && (
             <div className="mono" style={{ fontSize: 11.5, marginTop: 4, color: "var(--muted)" }}>
               {[
@@ -314,12 +323,13 @@ export default function EgressFields({
             </div>
           )}
           {testResult.api && (
-            <div style={{ marginTop: 4 }}>
-              {L("API: ", "API: ")}
+            <div data-testid="egress-test-api" style={{ marginTop: 4, color: testResult.api.ok ? "#2FB67C" : "#F05252" }}>
+              {testResult.api.ok ? "✓ " : "✕ "}
+              {L("API por la misma ruta: ", "API through the same route: ")}
               {testResult.api.detail}
             </div>
           )}
-          {testResult.ok && !testResult.api && testResult.stage === "route" && (
+          {!testResult.error && !testResult.api && testResult.stage === "route" && (
             <div style={{ marginTop: 4, color: "var(--muted)" }}>
               {L("Añade la clave para probar también la API.", "Add the token to also test the API.")}
             </div>
