@@ -5,6 +5,13 @@ $App = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot '_env.ps1')
 Set-Location $App
 $before = (Get-Content (Join-Path $App 'VERSION') -ErrorAction SilentlyContinue)
+# S2S-122: el repositorio usa SHA-256; un Git anterior a 2.29 no puede descargarlo (mismo mínimo que el instalador)
+$MinGit = '2.29.0'
+$gitVer = [regex]::Match([string](& git --version 2>$null), '\d+\.\d+(\.\d+)?').Value
+if (-not $gitVer -or ([version]($gitVer + $(if ($gitVer.Split('.').Count -lt 3) { '.0' } else { '' })) -lt [version]$MinGit)) {
+  Write-Host "✗ Git $(if ($gitVer) { $gitVer } else { '?' }) es anterior a $MinGit y no puede descargar las actualizaciones de Spec2Ship (su repositorio usa SHA-256). Actualízalo (winget upgrade --id Git.Git -e) y vuelve a intentarlo."
+  exit 1
+}
 if (git status --porcelain) { Write-Host "✗ Hay cambios sin confirmar en $App; guárdalos o descártalos antes de actualizar."; exit 1 }
 # El repositorio se renombró (AI-Orquestor → Spec2Ship-AI-Assistant → Spec2Ship-Project-Assistant): el remoto del
 # repositorio oficial se actualiza para no depender de la redirección de GitHub. Conserva el protocolo (https o ssh)

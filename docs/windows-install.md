@@ -17,7 +17,7 @@ irm https://raw.githubusercontent.com/oniereduardo/Spec2Ship-Project-Assistant/m
 
 El instalador:
 
-1. Comprueba Python 3.11+, Node.js 18+, Git, PostgreSQL 16 y WSL 2, y te ofrece instalar con `winget` lo que falte, explicando para qué sirve cada cosa. Primero te pregunta por todas y después las instala seguidas, con una barra de progreso, el tiempo que lleva cada una y lo que suele tardar (PostgreSQL, 3-6 minutos). **No cierres la ventana** aunque parezca que no avanza.
+1. Comprueba Python 3.11+, Node.js 18+, Git 2.29+, PostgreSQL 16 y WSL 2, y te ofrece instalar con `winget` lo que falte, explicando para qué sirve cada cosa. Primero te pregunta por todas y después las instala seguidas, con una barra de progreso, el tiempo que lleva cada una y lo que suele tardar (PostgreSQL, 3-6 minutos). **No cierres la ventana** aunque parezca que no avanza.
 2. Deja PostgreSQL listo para Spec2Ship: te pide una contraseña para el usuario `postgres` (o genera una segura), la guarda en `%APPDATA%\postgresql\pgpass.conf`, define `PGUSER` y crea la base `spec2ship`. Si PostgreSQL ya estaba instalado y no tiene la contraseña, te deja escribirla, restablecerla o seguir con SQLite. La contraseña nunca se muestra.
 3. Descarga el código en `%USERPROFILE%\.ai-orchestrator\app` y separa tus datos (configuración, reglas, artefactos y copias) en `%USERPROFILE%\.ai-orchestrator`.
 4. Prepara el backend (Python) y compila el panel web.
@@ -101,7 +101,7 @@ winget install --id Git.Git --exact
 ```powershell
 py -3 --version     # 3.11 o superior
 node --version      # 18 o superior
-git --version
+git --version   # 2.29 o superior: el repositorio usa SHA-256 y un Git anterior no puede clonarlo
 ```
 
 > Si `py` no existe, usa `python`. Si `python` abre la Microsoft Store, desactiva su alias en *Configuración › Aplicaciones › Configuración avanzada de aplicaciones › Alias de ejecución de aplicaciones*.

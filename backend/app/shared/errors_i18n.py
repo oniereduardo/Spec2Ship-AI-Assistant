@@ -186,6 +186,8 @@ TEMPLATES = [
     ("El usuario «{}» no existe en PostgreSQL", "The user “{0}” does not exist in PostgreSQL"),
     ("Hay cambios locales sin guardar en el repositorio de Spec2Ship: {}",
      "There are unsaved local changes in the Spec2Ship repository: {0}"),
+    ("Git {} es anterior a {} y no puede descargar las actualizaciones de Spec2Ship: actualiza Git",
+     "Git {0} is older than {1} and cannot download Spec2Ship updates: update Git"),
     ("«{}» no puede empezar por «-» (se interpretaría como una opción del comando)",
      "“{0}” cannot start with “-” (it would be read as a command option)"),
     ("No existe la conexión «{}»: créala en Ajustes › Integraciones",

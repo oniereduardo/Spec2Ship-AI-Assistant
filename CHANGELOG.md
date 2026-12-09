@@ -20,6 +20,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - Con `curl … | bash` ahora sí pregunta: lee las respuestas desde la terminal. Antes nunca ofrecía instalar lo que faltaba.
   - Deja PostgreSQL listo para Spec2Ship: arranca el servicio (en Fedora y Arch también inicializa el clúster), crea en Linux tu usuario con una contraseña generada en `~/.pgpass`, permite su acceso por contraseña en `pg_hba.conf` cuando hace falta (Fedora usa `ident`) y crea la base `spec2ship`. Antes quedaba instalado pero inaccesible y Spec2Ship se quedaba en SQLite.
   - Nuevo `install.sh --configure-postgres` para repararlo sin reinstalar, y `ORCH_ASSUME_YES=1` para instalaciones desatendidas.
+- **Git mínimo 2.29 (`S2S-122`):**
+  - El repositorio de Spec2Ship usa SHA-256, y un Git anterior a 2.29 no lo entiende: con Git 2.22, `git clone` fallaba con «protocol error: unexpected '…' HEAD». Los instaladores lo daban por bueno porque pedían Git 2.0.
+  - Los instaladores de Windows, macOS y Linux piden ahora Git 2.29 o superior y ofrecen actualizarlo antes de descargar el código. En Windows usan `winget upgrade` (o instalan la versión actual si ese Git no lo instaló winget). Si el PATH usa antes un Git antiguo, dicen cuál es y cómo quitarlo.
+  - `orch update` y la actualización desde el panel avisan de un Git antiguo en lugar de fallar al descargar.
+  - El CI comprueba con Git real que el mínimo clona, trae los tags, se ancla a uno y hace `pull`, y que la 2.28 no lo consigue.
 
 ## [0.3.0] - 2026-12-08
 

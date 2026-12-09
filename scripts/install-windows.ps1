@@ -98,7 +98,9 @@ $script:TaskResumeName = 'OrchestratorInstallResume'
 $script:MinVersions = @{
   python     = '3.11.0'
   node       = '18.0.0'
-  git        = '2.0.0'
+  # S2S-122: el repositorio usa SHA-256; un Git anterior a 2.29 no lo entiende y «git clone» falla con
+  # «protocol error: unexpected '<64 caracteres> HEAD'». Comprobado en CI (job «Git mínimo» de ci.yml).
+  git        = '2.29.0'
   postgresql = '16.0.0'
 }
 
@@ -551,6 +553,7 @@ function Find-GitInfo {
     return @{
       installed = $true
       version   = $ver
+      path      = (Get-Command 'git' -ErrorAction SilentlyContinue | Select-Object -First 1).Source
       ok        = $meets
       outdated  = (-not $meets)
     }
@@ -559,6 +562,23 @@ function Find-GitInfo {
   } finally {
     $ErrorActionPreference = $prev
   }
+}
+
+# S2S-122: por qué el Git encontrado no sirve y cómo arreglarlo (antes de llegar a un «git clone» que falla)
+function Get-GitRequirementMessage($Info) {
+  $min = $script:MinVersions.git
+  if (-not $Info.installed) { return "Falta Git $min o superior. Instálalo desde https://git-scm.com/download/win y vuelve a ejecutar el instalador." }
+  $msg = "Git $($Info.version) es anterior a $min y no puede descargar Spec2Ship (su repositorio usa SHA-256)."
+  $bundled = 'C:\Program Files\Git\cmd\git.exe'
+  if ($Info.path -and (Test-Path $bundled) -and ($Info.path -ne $bundled)) {
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $other = [regex]::Match([string](& $bundled --version 2>$null), '\d+\.\d+(\.\d+)?').Value
+    $ErrorActionPreference = $prev
+    if ($other -and (Test-VersionGte $other $min)) {
+      return "$msg Tienes Git $other en $bundled, pero el PATH usa antes $($Info.path). Quita esa carpeta del PATH (o desinstala ese Git) y vuelve a ejecutar el instalador."
+    }
+  }
+  return "$msg Actualízalo (winget upgrade --id Git.Git -e, o https://git-scm.com/download/win) y vuelve a ejecutar el instalador."
 }
 
 function Find-PostgresInfo {
@@ -725,6 +745,10 @@ $script:ToolSeconds = @{ git = 90; node = 90; python = 120; postgresql = 300 }
 $script:ToolTimeText = @{ git = '1-2 min'; node = '1-2 min'; python = '1-3 min'; postgresql = '3-6 min' }
 # winget: «ya instalado» o «sin actualización aplicable» no son fallos
 $script:WingetOkCodes = @(0, -1978335189, -1978335135)
+# S2S-122: herramientas instaladas pero antiguas: «winget install» respondería «ya instalado» sin actualizar
+$script:UpgradeTools = @()
+# winget upgrade sin nada que hacer: el paquete no lo instaló winget (-1978335212) o no ve actualización (-1978335189)
+$script:WingetUpgradeFallbackCodes = @(-1978335212, -1978335189)
 
 function Format-Elapsed([int]$Seconds) {
   if ($Seconds -lt 60) { return "$Seconds s" }
@@ -759,20 +783,22 @@ function Install-ToolWithWinget {
     [int]$Index = 1,
     [int]$Total = 1,
     [int]$HeartbeatSeconds = 30,
-    [int]$PollMilliseconds = 1000
+    [int]$PollMilliseconds = 1000,
+    [switch]$NoUpgrade
   )
   $edu = Get-ToolEducation $Tool
+  $verb = if (-not $NoUpgrade -and $script:UpgradeTools -contains $Tool) { 'upgrade' } else { 'install' }
   if (-not $edu.winget_id) { return $false }
   $timeText = $script:ToolTimeText[$Tool]
   if ($WhatIf) {
-    Write-Host "  [WHATIF] Ejecutaría: winget install --id $($edu.winget_id) --exact --accept-source-agreements --accept-package-agreements ($timeText)" -ForegroundColor DarkGray
+    Write-Host "  [WHATIF] Ejecutaría: winget $verb --id $($edu.winget_id) --exact --accept-source-agreements --accept-package-agreements ($timeText)" -ForegroundColor DarkGray
     return $true
   }
   if (-not (Get-Command 'winget' -ErrorAction SilentlyContinue)) {
     Write-Warn "winget no está disponible en este equipo. Instala $($edu.title) manualmente desde: $($edu.url)"
     return $false
   }
-  $wingetArgs = @('install', '--id', $edu.winget_id, '--exact', '--source', 'winget',
+  $wingetArgs = @($verb, '--id', $edu.winget_id, '--exact', '--source', 'winget',
     '--accept-source-agreements', '--accept-package-agreements')
   $optionFile = $null
   if ($Tool -eq 'postgresql' -and $script:PgNewPassword) {
@@ -788,7 +814,8 @@ function Install-ToolWithWinget {
   $titleShort = ($edu.title -split ' \(')[0]
 
   Write-Host ''
-  Write-Host "  → Instalando $titleShort ($Index de $Total) con winget · suele tardar $timeText." -ForegroundColor Cyan
+  $doing = if ($verb -eq 'upgrade') { 'Actualizando' } else { 'Instalando' }
+  Write-Host "  → $doing $titleShort ($Index de $Total) con winget · suele tardar $timeText." -ForegroundColor Cyan
   Write-Host '    No cierres esta ventana: aunque no veas cambios, la instalación sigue en marcha.' -ForegroundColor Yellow
   $started = Get-Date
   $code = 1
@@ -822,6 +849,12 @@ function Install-ToolWithWinget {
   if ($Index -ge $Total) { Write-Progress -Id 1 -Activity 'Instalando herramientas' -Completed }
   Refresh-SessionPath
   $took = Format-Elapsed ([int]((Get-Date) - $started).TotalSeconds)
+  if ($verb -eq 'upgrade' -and $script:WingetUpgradeFallbackCodes -contains [int]$code) {
+    # No lo instaló winget o no ve actualización: se instala la versión actual de Git for Windows
+    Write-Info "    winget no puede actualizar esa instalación ($code); se instala la versión actual."
+    return (Install-ToolWithWinget -Tool $Tool -Index $Index -Total $Total -HeartbeatSeconds $HeartbeatSeconds `
+      -PollMilliseconds $PollMilliseconds -NoUpgrade)
+  }
   $ok = $script:WingetOkCodes -contains [int]$code
   if ($ok) {
     Write-Ok "$titleShort instalado · 100 % · $took."
@@ -1606,7 +1639,11 @@ function Install-Orch {
     }
     $reason = if ($info.outdated) { "versión $($info.version) desactualizada" } elseif ($info.installed) { 'instalación incompleta' } else { 'no instalado' }
     Show-ToolEducation -Tool $tool -Reason $reason
+    if ($tool -eq 'git' -and $info.outdated) {
+      Write-Host "  Git $($info.version) no puede descargar Spec2Ship: hace falta $($script:MinVersions.git) o superior (repositorio SHA-256)." -ForegroundColor Yellow
+    }
     if (Read-YesNoPrompt "¿Deseas instalar/actualizar $tool automáticamente ahora?" -DefaultYes $true) {
+      if ($info.outdated) { $script:UpgradeTools += $tool }
       $queue += $tool
     } else {
       $edu = Get-ToolEducation $tool
@@ -1642,7 +1679,7 @@ function Install-Orch {
   # Re-validar requisitos obligatorios reales (fuera de -WhatIf)
   if (-not $WhatIf) {
     $scan = Scan-Requirements
-    if (-not $scan.git.ok)    { Fail 'Falta git. Instálalo desde https://git-scm.com y vuelve a ejecutar el instalador.' }
+    if (-not $scan.git.ok)    { Fail (Get-GitRequirementMessage $scan.git) }
     if (-not $scan.node.ok)   { Fail 'Hace falta Node.js 18 o superior y npm (https://nodejs.org).' }
     if (-not $scan.python.ok) { Fail 'Hace falta Python 3.11 o superior con módulo venv (https://www.python.org/downloads/).' }
     $state.installed_tools.git = $true

@@ -38,7 +38,7 @@ Spec2Ship separa estrictamente el núcleo individual (**Community**) de la front
 ### Prerrequisitos verificados
 - **Sistema operativo:** **macOS** o **Linux** (soporte principal).
   - **Windows 10 22H2 / 11 (en pruebas):** instalación automática o manual, a elegir (ver abajo y [docs/windows-install.md](docs/windows-install.md)). PostgreSQL 16 nativo o en WSL2: [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md).
-- **Git**, **Python 3.11 o superior** (con módulo `venv`) y **Node.js 18 o superior** (`npm`).
+- **Git 2.29 o superior** (el repositorio usa SHA-256: un Git anterior no puede descargarlo), **Python 3.11 o superior** (con módulo `venv`) y **Node.js 18 o superior** (`npm`).
 - **PostgreSQL 16** en ejecución en `localhost:5432` (recomendado; si no está disponible o si defines `ORCH_USE_SQLITE=1`, el backend usa SQLite local en `$ORCH_ROOT/projects/orchestrator.db`).
 
 ### Opción A — Instalador automático

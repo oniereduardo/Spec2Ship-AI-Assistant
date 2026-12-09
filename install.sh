@@ -70,7 +70,9 @@ done
 APP="$ORCH_ROOT/app"
 MIN_PYTHON="3.11.0"
 MIN_NODE="18.0.0"
-MIN_GIT="2.0.0"
+# S2S-122: el repositorio usa SHA-256; un Git anterior a 2.29 no lo entiende y «git clone» falla con
+# «protocol error: unexpected '<64 caracteres> HEAD'». Comprobado en CI (job «Git mínimo» de ci.yml).
+MIN_GIT="2.29.0"
 MIN_POSTGRES="16.0.0"
 
 # Colores ANSI (solo si stdout es una terminal)
@@ -451,6 +453,20 @@ GIT_STATUS="missing";    GIT_VER=""
 NODE_STATUS="missing";   NODE_VER="";   NPM_OK=0
 PY_STATUS="missing";     PY_VER="";     PY_HAS_VENV=0
 PG_STATUS="missing";     PG_VER="";     PG_BIN=""
+
+# S2S-122: Git demasiado antiguo para el repositorio SHA-256: qué hay, qué hace falta y cómo actualizarlo
+git_requirement_message() {
+  local how
+  case "$(detect_pkg_manager)" in
+    brew)   how="brew upgrade git" ;;
+    apt)    how="sudo apt install git (si tu sistema no trae ${MIN_GIT} o superior, en Ubuntu: sudo add-apt-repository ppa:git-core/ppa)" ;;
+    dnf)    how="sudo dnf upgrade git" ;;
+    pacman) how="sudo pacman -Syu git" ;;
+    *)      how="https://git-scm.com/downloads" ;;
+  esac
+  printf 'Git %s (%s) es anterior a %s y no puede descargar Spec2Ship (su repositorio usa SHA-256). Actualízalo: %s.' \
+    "${GIT_VER}" "$(command -v git)" "${MIN_GIT}" "${how}"
+}
 
 scan_git() {
   GIT_STATUS="missing"; GIT_VER=""
@@ -1095,6 +1111,9 @@ QUEUE=()
 SEL_GIT=true
 if [[ "$GIT_STATUS" != "ok" ]]; then
   show_tool_education git "$([[ "$GIT_STATUS" == "outdated" ]] && printf 'versión %s desactualizada' "$GIT_VER" || printf 'no instalado')"
+  if [[ "$GIT_STATUS" == "outdated" ]]; then
+    printf '  %sGit %s no puede descargar Spec2Ship: hace falta %s o superior (repositorio SHA-256).%s\n' "$C_YELLOW" "${GIT_VER}" "${MIN_GIT}" "$C_NC"
+  fi
   if can_ask && [[ "$WHAT_IF" == "0" ]] && prompt_yes_no "¿Deseas instalar/actualizar Git ahora?" "S"; then
     QUEUE+=(git)
   fi
@@ -1135,7 +1154,9 @@ fi
 install_queue ${QUEUE[@]+"${QUEUE[@]}"}
 scan_requirements
 
-if [[ "$GIT_STATUS" != "ok" ]]; then
+if [[ "$GIT_STATUS" == "outdated" ]]; then
+  fail "$(git_requirement_message)"
+elif [[ "$GIT_STATUS" != "ok" ]]; then
   fail "Falta git. Instálalo desde https://git-scm.com"
 fi
 INS_GIT=true
