@@ -14,6 +14,8 @@ on:
       - install.ps1
       - scripts/install-windows.ps1
       - backend/app/db/**
+      - backend/app/core/config.py
+      - bin/_env.ps1
       - backend/app/modules/system/backup_router.py
       - .github/workflows/windows-postgres.yml
 
@@ -162,5 +164,87 @@ jobs:
           set -o pipefail
           python -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning -rfE tests 2>&1 | tee pytest.log || {
             grep -aE "^(FAILED|ERROR) " pytest.log | head -20 | while IFS= read -r l; do echo "::error title=pytest windows-postgres::${l}"; done
+            exit 1
+          }
+
+  # S2S-123: un Windows con otro PostgreSQL en el 5432 (el 14 que trae el runner, como el equipo en que falló la 0.3.0).
+  # El código real del instalador elige otro puerto, instala PostgreSQL 16 en él sin tocar el 14, lo guarda en
+  # config.json y el backend lo usa.
+  windows-postgres-port:
+    name: PostgreSQL 16 junto a otro en el 5432
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch origin "${GITHUB_REF}"
+          git checkout --detach "${GITHUB_SHA}"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Otro PostgreSQL en el 5432
+        shell: pwsh
+        run: |
+          $svc = Get-Service -Name 'postgresql-x64-1[0-5]' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($svc) {
+            Set-Service -Name $svc.Name -StartupType Manual
+            Start-Service -Name $svc.Name
+            Write-Host "Arrancado $($svc.Name)"
+          } else {
+            # Sin PostgreSQL antiguo en la imagen: cualquier programa en el 5432 también obliga a usar otro puerto
+            Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command',
+              '$l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 5432); $l.Start(); Start-Sleep 7200'
+            Write-Host '::warning title=s2s-123::La imagen no trae PostgreSQL antiguo: el 5432 lo ocupa un proceso de prueba'
+          }
+          for ($i = 0; $i -lt 30 -and -not (Get-NetTCPConnection -State Listen -LocalPort 5432 -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          if (-not (Get-NetTCPConnection -State Listen -LocalPort 5432 -ErrorAction SilentlyContinue)) { throw 'Nada escucha en el 5432' }
+      - name: El instalador pone PostgreSQL 16 en otro puerto
+        shell: pwsh
+        run: |
+          function Fail([string]$msg) { Write-Host "::error title=s2s-123::$($msg -replace '%', '%25')"; exit 1 }
+          $env:ORCH_ROOT = Join-Path $env:RUNNER_TEMP 'orch'
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:ORCH_ROOT 'logs') | Out-Null
+          . .\scripts\install-windows.ps1
+          $port = Select-PostgresPort
+          if (-not $port -or $port -eq 5432) { Fail "Select-PostgresPort devolvió '$port' con el 5432 ocupado" }
+          $script:PgPort = $port
+          $script:PgNewPassword = New-RandomPassword
+          $pw = $script:PgNewPassword
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            $ok = Install-ToolWithWinget -Tool 'postgresql' -HeartbeatSeconds 60
+          } else {
+            Write-Host '::warning title=s2s-123::Sin winget en el runner: PostgreSQL 16 se instala con choco en el puerto elegido'
+            choco install postgresql16 --no-progress -y --params "/Password:$pw /Port:$port"
+            $ok = ($LASTEXITCODE -eq 0)
+          }
+          if (-not $ok) { Fail 'No se pudo instalar PostgreSQL 16' }
+          Refresh-SessionPath
+          $res = Initialize-OrchPostgres -NewPassword $pw
+          if ($res.engine -ne 'postgresql') { Fail "Spec2Ship no quedó en PostgreSQL: $($res.reason_text)" }
+          $cfg = Get-Content -Raw (Join-Path $env:ORCH_ROOT 'config.json') | ConvertFrom-Json
+          if ([int]$cfg.pg_port -ne $port) { Fail "config.json tiene pg_port=$($cfg.pg_port), se esperaba $port" }
+          $pgpass = Get-Content -Raw (Join-Path $env:APPDATA 'postgresql\pgpass.conf')
+          if ($pgpass -notmatch "localhost:${port}:") { Fail "pgpass.conf no tiene la línea del puerto $port" }
+          if (-not (Get-NetTCPConnection -State Listen -LocalPort 5432 -ErrorAction SilentlyContinue)) { Fail 'Lo que había en el 5432 dejó de escuchar' }
+          "PG_PORT=$port" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "ORCH_ROOT=$env:ORCH_ROOT" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Write-Host "✓ PostgreSQL 16 en el puerto $port, guardado en config.json; el 5432 sigue como estaba"
+      - name: El backend usa el puerto guardado
+        shell: pwsh
+        working-directory: backend
+        run: |
+          python -m pip install -q -r requirements.txt
+          Remove-Item Env:ORCH_PG_PORT -ErrorAction SilentlyContinue
+          $out = python -c "import json, pathlib, os; from app.db import autoselect; r = autoselect.decide(pathlib.Path(os.environ['RUNNER_TEMP']) / 'x.db', orch_root=pathlib.Path(os.environ['ORCH_ROOT'])); print(json.dumps({'engine': r['engine'], 'port': r['port'], 'reason': r['reason'], 'detail': r['detail']}))"
+          Write-Host $out
+          $r = $out | Select-Object -Last 1 | ConvertFrom-Json
+          if ($r.engine -ne 'postgresql' -or [int]$r.port -ne [int]$env:PG_PORT) {
+            Write-Host "::error title=s2s-123::El backend no usa PostgreSQL en el puerto $($env:PG_PORT): $out"
             exit 1
           }

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # S2S-119 / S2S-120: deja PostgreSQL listo para Spec2Ship en macOS y Linux.
 #
-#   postgres_admin.sh setup <usuario> <archivo-con-contraseña>
+#   postgres_admin.sh setup <usuario> <archivo-con-contraseña> [puerto]
+#
+# El puerto (S2S-123) es el del PostgreSQL de Spec2Ship: 5432 o el que eligió el instalador porque otro PostgreSQL
+# ocupaba el 5432. Va como argumento porque sudo, pkexec y el diálogo de macOS no conservan las variables de entorno.
 #
 # Lo lanzan el instalador (install.sh, con sudo) y el panel (Ajustes › Sistema › Base de datos, con el diálogo de
 # administrador de macOS o pkexec en Linux). Como root:
@@ -21,13 +24,14 @@ ACTION="${1:-}"
 DB_USER="${2:-}"
 PWFILE="${3:-}"
 DB_NAME="spec2ship"
-PORT="${S2S_PG_PORT:-5432}"
+PORT="${4:-${S2S_PG_PORT:-5432}}"
 IS_ROOT="${S2S_PGADMIN_ROOT:-$([[ "$(id -u)" == "0" ]] && echo 1 || echo 0)}"
 
 say() { printf '  → %s\n' "$*"; }
 die() { printf '✗ %s\n' "$*" >&2; exit 1; }
 
-[[ "$ACTION" == "setup" ]] || die "Uso: postgres_admin.sh setup <usuario> <archivo-con-contraseña>"
+[[ "$ACTION" == "setup" ]] || die "Uso: postgres_admin.sh setup <usuario> <archivo-con-contraseña> [puerto]"
+[[ "$PORT" =~ ^[0-9]{2,5}$ ]] || die "Puerto no válido: $PORT"
 [[ "$DB_USER" =~ ^[A-Za-z_][A-Za-z0-9_.-]{0,62}$ ]] || die "Nombre de usuario no válido: $DB_USER"
 [[ -r "$PWFILE" ]] || die "No se puede leer el archivo de la contraseña"
 PW="$(head -n 1 "$PWFILE")"

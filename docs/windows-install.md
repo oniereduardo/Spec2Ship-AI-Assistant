@@ -25,6 +25,8 @@ El instalador:
 
 Al terminar te dice qué base de datos usará Spec2Ship y, si es SQLite, por qué.
 
+**¿Ya tienes otro PostgreSQL?** Si otro PostgreSQL (por ejemplo, un 14 de otra aplicación) u otro programa usa el puerto 5432, el instalador te lo dice e instala PostgreSQL 16 en el primer puerto libre entre 5433 y 5440, sin tocar el que ya tenías. El puerto queda guardado en `%USERPROFILE%\.ai-orchestrator\config.json` (`"pg_port"`), y lo usan el arranque, el panel (*Ajustes › Sistema › Base de datos* lo muestra) y la desinstalación.
+
 Si el instalador pide permisos de administrador, abre una ventana nueva y la instalación continúa en ella: la ventana original te lo indica y ya puedes cerrarla.
 
 Si instalas WSL 2, Windows pide reiniciar: el instalador continúa solo al volver a iniciar sesión.

@@ -215,7 +215,7 @@ def test_credentials_wrong_password(client, panel, on_sqlite, monkeypatch: pytes
 def test_credentials_ok_saves_and_restarts(client, panel, on_sqlite, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     seen: dict[str, str] = {}
     monkeypatch.setattr(autoselect, "check_login", lambda url, password=None: seen.update(url=url, pw=password) or "")
-    monkeypatch.setattr(autoselect, "save_credentials", lambda user, pw: seen.update(user=user, saved=pw))
+    monkeypatch.setattr(autoselect, "save_credentials", lambda user, pw, port=None: seen.update(user=user, saved=pw))
     r = client.post("/api/system/database/credentials", json={"password": "buena"}, headers=panel)
     assert r.status_code == 200, r.text
     assert seen == {"url": "postgresql+psycopg://postgres@localhost:5432/spec2ship", "pw": "buena", "user": "postgres", "saved": "buena"}

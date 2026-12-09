@@ -39,7 +39,7 @@ Spec2Ship separa estrictamente el núcleo individual (**Community**) de la front
 - **Sistema operativo:** **macOS** o **Linux** (soporte principal).
   - **Windows 10 22H2 / 11 (en pruebas):** instalación automática o manual, a elegir (ver abajo y [docs/windows-install.md](docs/windows-install.md)). PostgreSQL 16 nativo o en WSL2: [docs/windows-postgresql-wsl2.md](docs/windows-postgresql-wsl2.md).
 - **Git 2.29 o superior** (el repositorio usa SHA-256: un Git anterior no puede descargarlo), **Python 3.11 o superior** (con módulo `venv`) y **Node.js 18 o superior** (`npm`).
-- **PostgreSQL 16** en ejecución en `localhost:5432` (recomendado; si no está disponible o si defines `ORCH_USE_SQLITE=1`, el backend usa SQLite local en `$ORCH_ROOT/projects/orchestrator.db`).
+- **PostgreSQL 16** en ejecución en `localhost:5432`, u otro puerto si ya tienes otro PostgreSQL en el 5432 (recomendado; si no está disponible o si defines `ORCH_USE_SQLITE=1`, el backend usa SQLite local en `$ORCH_ROOT/projects/orchestrator.db`).
 
 ### Opción A — Instalador automático
 
@@ -80,6 +80,8 @@ Opciones admitidas por `install.sh`:
 - **Windows:** el botón se llama «Restablecer la contraseña» y pide permiso con el aviso de Windows (UAC).
 
 Al reiniciar, Spec2Ship copia tus datos de SQLite a PostgreSQL. SQLite se conserva.
+
+**¿Ya tienes otro PostgreSQL en el puerto 5432?** (por ejemplo, un PostgreSQL 14 de otra aplicación). El instalador no lo toca: instala PostgreSQL 16 en el primer puerto libre entre 5433 y 5440 y te dice cuál. En Debian y Ubuntu usa el puerto que el sistema le da al clúster nuevo, y en Homebrew lo cambia en el `postgresql.conf` de `postgresql@16`. El puerto queda guardado en `config.json` (`"pg_port"`); el arranque, el panel y la desinstalación usan ese. Para forzar otro, define `ORCH_PG_PORT`.
 
 ### Opción B — Clonado manual, PostgreSQL 16 y migraciones Alembic (macOS y Linux)
 

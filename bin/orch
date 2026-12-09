@@ -477,9 +477,14 @@ def _detect_database_url() -> None:
     if os.environ.get("ORCH_USE_SQLITE") or os.environ.get("ORCH_DATABASE_URL"):
         return
     try:
+        from app.core.config import pg_port  # S2S-123: el puerto guardado (config.json «pg_port») o 5432
+        port = pg_port()
+    except Exception:
+        port = 5432
+    try:
         import psycopg
-        with psycopg.connect("host=localhost port=5432 dbname=spec2ship connect_timeout=3"):
-            os.environ["ORCH_DATABASE_URL"] = "postgresql+psycopg://localhost:5432/spec2ship"
+        with psycopg.connect(f"host=localhost port={port} dbname=spec2ship connect_timeout=3"):
+            os.environ["ORCH_DATABASE_URL"] = f"postgresql+psycopg://localhost:{port}/spec2ship"
     except Exception:
         pass
 

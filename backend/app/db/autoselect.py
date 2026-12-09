@@ -3,7 +3,7 @@
 `start.sh` y `start.ps1` lo ejecutan con el backend parado (`python -m app.db.migration auto`), así que también actúa al
 final de cada actualización desde el panel:
 
-- Si PostgreSQL responde en localhost:5432 y las credenciales del usuario funcionan (pgpass, PGUSER, PGPASSWORD o trust),
+- Si PostgreSQL responde en localhost (puerto 5432 o el guardado en config.json, S2S-123) y las credenciales del usuario funcionan (pgpass, PGUSER, PGPASSWORD o trust),
   crea la base `spec2ship` si falta.
 - Si PostgreSQL no tiene proyectos y SQLite tiene datos, los copia (migración atómica e idempotente). SQLite se conserva
   intacto como copia.
@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-DEFAULT_PG_URL = "postgresql+psycopg://localhost:5432/spec2ship"
+DEFAULT_PG_URL = "postgresql+psycopg://localhost:5432/spec2ship"  # con el puerto por defecto; usa default_pg_url()
 STATE_NAME = "db_state.json"
 SWITCH_NAME = "db_switch.json"
 CONNECT_TIMEOUT = 3
@@ -32,7 +32,7 @@ CONNECT_TIMEOUT = 3
 NEEDS_CREDENTIALS = ("auth", "role")
 REASON_TEXT = {
     "forced": "ORCH_USE_SQLITE obliga a usar SQLite",
-    "no-server": "PostgreSQL no responde en localhost:5432",
+    "no-server": "PostgreSQL no responde en localhost:{port}",
     "auth": "PostgreSQL rechaza la contraseña del usuario «{user}»",
     "role": "el usuario «{user}» no existe en PostgreSQL",
     "no-db": "no se pudo crear la base «spec2ship»",
@@ -61,8 +61,23 @@ def classify(error: str) -> str:
     return "error"
 
 
-def reason_text(reason: str, user: str | None = None) -> str:
-    return REASON_TEXT.get(reason, reason).format(user=user or "postgres")
+def reason_text(reason: str, user: str | None = None, port: int | None = None) -> str:
+    return REASON_TEXT.get(reason, reason).format(user=user or "postgres", port=port or pg_port())
+
+
+def pg_port() -> int:
+    """Puerto del PostgreSQL de Spec2Ship (config.json «pg_port», ORCH_PG_PORT o 5432)."""
+    from app.core.config import pg_port as _configured
+    return _configured()
+
+
+def default_pg_url(port: int | None = None) -> str:
+    return f"postgresql+psycopg://localhost:{port or pg_port()}/spec2ship"
+
+
+def _url_port(url: str) -> int:
+    from sqlalchemy.engine import make_url
+    return make_url(url).port or 5432
 
 
 # ---------------------------------------------------------------------------------------------- credenciales locales
@@ -97,8 +112,9 @@ def escape_pgpass(value: str) -> str:
     return value.replace("\\", "\\\\").replace(":", "\\:")
 
 
-def _pgpass_user() -> str | None:
-    """Usuario de la primera entrada de pgpass para localhost:5432."""
+def _pgpass_user(port: int | None = None) -> str | None:
+    """Usuario de la primera entrada de pgpass para localhost y el puerto de Spec2Ship."""
+    want = str(port or pg_port())
     try:
         lines = pgpass_file().read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -107,7 +123,7 @@ def _pgpass_user() -> str | None:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         f = _split_pgpass(line)
-        if len(f) >= 5 and f[0] in ("localhost", "127.0.0.1", "*") and f[1] in ("5432", "*") and f[3] != "*":
+        if len(f) >= 5 and f[0] in ("localhost", "127.0.0.1", "*") and f[1] in (want, "*") and f[3] != "*":
             return f[3]
     return None
 
@@ -137,8 +153,8 @@ def _set_windows_user_env(name: str, value: str) -> None:
         pass
 
 
-def pg_user() -> str | None:
-    return os.environ.get("PGUSER") or _windows_user_env("PGUSER") or _pgpass_user()
+def pg_user(port: int | None = None) -> str | None:
+    return os.environ.get("PGUSER") or _windows_user_env("PGUSER") or _pgpass_user(port)
 
 
 def with_user(url: str, user: str | None) -> str:
@@ -234,16 +250,18 @@ def decide(
     from app.db.migration import migrate_sqlite_to_postgres, postgres_project_count, sqlite_counts
 
     previous = read_state(orch_root)
-    user = pg_user()
-    url = with_user(pg_url or DEFAULT_PG_URL, user)
+    base = pg_url or default_pg_url()
+    port = _url_port(base)
+    user = pg_user(port)
+    url = with_user(base, user)
     res: dict[str, Any] = {
         "engine": "sqlite", "url": "", "reason": "", "message": "", "detail": "", "user": user or "",
         "needs_credentials": False, "migrated": previous.get("migrated"), "sqlite_path": str(sqlite_path),
-        "checked_at": _now(), "notified": previous.get("notified", ""),
+        "checked_at": _now(), "notified": previous.get("notified", ""), "port": port,
     }
 
     def _sqlite(reason: str, detail: str = "") -> dict[str, Any]:
-        res.update(reason=reason, message=reason_text(reason, user), detail=detail[:500],
+        res.update(reason=reason, message=reason_text(reason, user, port), detail=detail[:500],
                    needs_credentials=reason in NEEDS_CREDENTIALS)
         _write_json(orch_root / STATE_NAME, res)
         return res
@@ -287,8 +305,9 @@ def decide(
 
 # --------------------------------------------------------------------------- credenciales y cambio desde el panel
 
-def save_credentials(user: str, password: str) -> Path:
-    """Guarda la contraseña en pgpass (solo las líneas de localhost:5432 de ese usuario) y PGUSER de usuario."""
+def save_credentials(user: str, password: str, port: int | None = None) -> Path:
+    """Guarda la contraseña en pgpass (solo las líneas de localhost y el puerto de Spec2Ship de ese usuario) y PGUSER."""
+    port_s = str(port or pg_port())
     path = pgpass_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     u, p = escape_pgpass(user), escape_pgpass(password)
@@ -296,12 +315,12 @@ def save_credentials(user: str, password: str) -> Path:
     if path.is_file():
         for line in path.read_text(encoding="utf-8").splitlines():
             f = _split_pgpass(line)
-            if len(f) >= 5 and f[0] in ("localhost", "127.0.0.1") and f[1] == "5432" and f[3] == user:
+            if len(f) >= 5 and f[0] in ("localhost", "127.0.0.1") and f[1] == port_s and f[3] == user:
                 continue
             if line.strip():
                 keep.append(line)
-    # Primero: pg_user() toma el usuario de la primera entrada de localhost:5432
-    lines = [f"localhost:5432:*:{u}:{p}", f"127.0.0.1:5432:*:{u}:{p}", *keep]
+    # Primero: pg_user() toma el usuario de la primera entrada de localhost con ese puerto
+    lines = [f"localhost:{port_s}:*:{u}:{p}", f"127.0.0.1:{port_s}:*:{u}:{p}", *keep]
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")

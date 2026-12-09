@@ -21,6 +21,22 @@ def port() -> int:
         return 8000
 
 
+def pg_port() -> int:
+    """Puerto del PostgreSQL de Spec2Ship: ORCH_PG_PORT, «pg_port» en config.json o 5432 (S2S-123).
+
+    El instalador guarda otro puerto cuando el 5432 lo ocupa otro PostgreSQL (por ejemplo, un 14 de otra aplicación).
+    """
+    env = os.environ.get("ORCH_PG_PORT", "").strip()
+    if env.isdigit():
+        return int(env)
+    try:
+        import json
+        value = json.loads((ORCH_ROOT / "config.json").read_text(encoding="utf-8-sig")).get("pg_port")
+        return int(value) if value else 5432
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 5432
+
+
 def app_version() -> str:
     """Versión instalada (archivo VERSION del repositorio)."""
     try:

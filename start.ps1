@@ -273,14 +273,15 @@ function Resolve-OrchDatabaseUrl {
   if (-not $env:PGCONNECT_TIMEOUT) { $env:PGCONNECT_TIMEOUT = '3' }
   try {
     $global:LASTEXITCODE = 0
-    & $pgReady -q 2>$null | Out-Null
+    $pgPort = if ($env:ORCH_PG_PORT) { $env:ORCH_PG_PORT } else { '5432' }
+    & $pgReady -h localhost -p $pgPort -q 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { $script:OrchDbReason = 'no-server'; return $null }
     $global:LASTEXITCODE = 0
-    $raw = @(& $psql -w -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>&1)
+    $raw = @(& $psql -w -h localhost -p $pgPort -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='spec2ship'" 2>&1)
     $code = $LASTEXITCODE
     $hasDb = ($raw | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | Select-Object -First 1)
     if ($code -eq 0 -and "$hasDb".Trim() -eq '1') {
-      return 'postgresql+psycopg://localhost:5432/spec2ship'
+      return "postgresql+psycopg://localhost:$pgPort/spec2ship"
     }
     $script:OrchDbError = (($raw | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) -join ' ').Trim()
     $script:OrchDbReason = if ($code -eq 0) { 'no-db' }
@@ -301,7 +302,7 @@ function Resolve-OrchDatabaseUrl {
 function Get-OrchSqliteFallbackMessage {
   $pgUser = if ($env:PGUSER) { $env:PGUSER } else { $env:USERNAME }
   $why = switch ($script:OrchDbReason) {
-    'no-server' { 'PostgreSQL está instalado pero no responde en localhost:5432 (¿servicio parado?)' }
+    'no-server' { "PostgreSQL está instalado pero no responde en localhost:$(if ($env:ORCH_PG_PORT) { $env:ORCH_PG_PORT } else { '5432' }) (¿servicio parado?)" }
     'auth'      { "PostgreSQL rechazó la contraseña del usuario «$pgUser» o no hay ninguna guardada" }
     'role'      { "PostgreSQL no tiene el usuario «$pgUser» (define PGUSER=postgres)" }
     'no-db'     { 'falta la base spec2ship en PostgreSQL' }

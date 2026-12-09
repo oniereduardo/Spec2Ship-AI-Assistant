@@ -50,6 +50,7 @@ def status() -> dict[str, Any]:
         "sqlite_path": str(DB_PATH),
         "platform": "windows" if _is_windows() else sys.platform,
         "can_reset": _postgres_installed() and engine == "sqlite",
+        "pg_port": autoselect.pg_port(),
         "pid": os.getpid(),
     }
 
@@ -82,21 +83,22 @@ def _require_sqlite() -> None:
 
 
 def save_password_and_restart(password: str, user: str = "postgres") -> dict[str, Any]:
-    """Valida la contraseña contra localhost:5432, la guarda en pgpass y reinicia para que el arranque copie los datos."""
+    """Valida la contraseña contra el PostgreSQL de Spec2Ship, la guarda en pgpass y reinicia para copiar los datos."""
     _require_sqlite()
     if not password:
         raise ValueError("Escribe la contraseña de PostgreSQL")
-    url = autoselect.with_user(autoselect.DEFAULT_PG_URL, user)
+    port = autoselect.pg_port()
+    url = autoselect.with_user(autoselect.default_pg_url(port), user)
     why = autoselect.check_login(url, password)
     if why == "auth":
         raise ValueError(f"PostgreSQL rechaza la contraseña de «{user}»")
     if why == "role":
         raise ValueError(f"El usuario «{user}» no existe en PostgreSQL")
     if why == "no-server":
-        raise ValueError("PostgreSQL no responde en localhost:5432: comprueba que su servicio está arrancado")
+        raise ValueError(f"PostgreSQL no responde en localhost:{port}: comprueba que su servicio está arrancado")
     if why:
         raise ValueError("No se pudo entrar en PostgreSQL")
-    autoselect.save_credentials(user, password)
+    autoselect.save_credentials(user, password, port)
     autoselect.write_switch(ORCH_ROOT, "restarting", "Reiniciando Spec2Ship para pasar a PostgreSQL…")
     events.publish("database.switch", {"status": "restarting"})
     _launch(reset=False)

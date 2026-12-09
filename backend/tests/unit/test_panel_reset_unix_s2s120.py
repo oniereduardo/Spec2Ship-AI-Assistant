@@ -39,7 +39,7 @@ def _switch_env(tmp_path: Path, **extra: str) -> tuple[dict[str, str], Path]:
     orch.mkdir()
     fb = tmp_path / "fb"
     _exe(fb / "uname", '#!/usr/bin/env bash\necho "${FAKE_UNAME:-Linux}"\n')
-    _exe(fb / "osascript", '#!/usr/bin/env bash\necho "OSASCRIPT ${@: -3}" >> "$FAKE_LOG"\nif [[ "${FAKE_CANCEL:-0}" == "1" ]]; then echo "User canceled. (-128)" >&2; exit 1; fi\nbash "${@: -3:1}" setup "${@: -2:1}" "${@: -1}"\n')
+    _exe(fb / "osascript", '#!/usr/bin/env bash\necho "OSASCRIPT ${@: -4}" >> "$FAKE_LOG"\nif [[ "${FAKE_CANCEL:-0}" == "1" ]]; then echo "User canceled. (-128)" >&2; exit 1; fi\nbash "${@: -4:1}" setup "${@: -3:1}" "${@: -2:1}" "${@: -1}"\n')
     _exe(fb / "pkexec", '#!/usr/bin/env bash\necho "PKEXEC $*" >> "$FAKE_LOG"\n[[ "${FAKE_CANCEL:-0}" == "1" ]] && exit 126\nshift\nexec /bin/bash "$@"\n')
     env = {**os.environ, "PATH": f"{fb}{os.pathsep}{os.environ['PATH']}", "FAKE_LOG": str(tmp_path / "calls.log"),
            "S2S_BREW_PG_DIRS": str(tmp_path / "no-brew"), **extra}

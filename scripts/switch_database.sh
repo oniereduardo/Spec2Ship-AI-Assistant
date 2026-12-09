@@ -18,6 +18,13 @@ MODE="${4:-}"
 STATE_FILE="$ORCH_ROOT/db_switch.json"
 ADMIN="$APP_ROOT/scripts/postgres_admin.sh"
 PY="$APP_ROOT/backend/.venv/bin/python"
+# S2S-123: puerto del PostgreSQL de Spec2Ship (ORCH_PG_PORT, «pg_port» en config.json o 5432)
+if [[ -z "${ORCH_PG_PORT:-}" ]]; then
+  ORCH_PG_PORT="$(python3 -c 'import json,sys
+try: print(int(json.load(open(sys.argv[1], encoding="utf-8")).get("pg_port") or 5432))
+except Exception: print(5432)' "$ORCH_ROOT/config.json" 2>/dev/null || echo 5432)"
+fi
+export ORCH_PG_PORT
 
 set_state() {
   python3 -c '
@@ -65,19 +72,19 @@ reset_access() {
 
   if user_owned_server; then
     set_state "waiting-admin" "Preparando PostgreSQL (Homebrew)…"
-    out="$(bash "$ADMIN" setup "$user" "$PWFILE" 2>&1)" || rc=$?
+    out="$(bash "$ADMIN" setup "$user" "$PWFILE" "$ORCH_PG_PORT" 2>&1)" || rc=$?
   elif [[ "$(uname -s)" == "Darwin" ]]; then
     set_state "waiting-admin" "Escribe tu contraseña de administrador de macOS en el diálogo para preparar PostgreSQL…"
     out="$(osascript \
       -e 'on run argv' \
-      -e 'do shell script "/bin/bash " & quoted form of (item 1 of argv) & " setup " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) with prompt "Spec2Ship necesita preparar PostgreSQL (usuario y base spec2ship)." with administrator privileges' \
-      -e 'end run' "$ADMIN" "$user" "$PWFILE" 2>&1)" || rc=$?
+      -e 'do shell script "/bin/bash " & quoted form of (item 1 of argv) & " setup " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) & " " & quoted form of (item 4 of argv) with prompt "Spec2Ship necesita preparar PostgreSQL (usuario y base spec2ship)." with administrator privileges' \
+      -e 'end run' "$ADMIN" "$user" "$PWFILE" "$ORCH_PG_PORT" 2>&1)" || rc=$?
     if [[ "$rc" != "0" && "$out" == *"-128"* ]]; then
       fail_with "Se canceló el permiso de administrador: Spec2Ship sigue con SQLite."
     fi
   elif command -v pkexec >/dev/null 2>&1 && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
     set_state "waiting-admin" "Autoriza en el diálogo del sistema para preparar PostgreSQL…"
-    out="$(pkexec /bin/bash "$ADMIN" setup "$user" "$PWFILE" 2>&1)" || rc=$?
+    out="$(pkexec /bin/bash "$ADMIN" setup "$user" "$PWFILE" "$ORCH_PG_PORT" 2>&1)" || rc=$?
     if [[ "$rc" == "126" ]]; then
       fail_with "Se canceló el permiso de administrador: Spec2Ship sigue con SQLite."
     fi

@@ -107,7 +107,9 @@ export function DatabaseCard() {
   const onPg = st.engine === "postgresql";
   const paired = session.paired;
 
-  const title = onPg ? "PostgreSQL 16 (spec2ship)" : "SQLite";
+  // S2S-123: el puerto solo se nombra cuando no es el habitual (otro PostgreSQL ocupaba el 5432)
+  const pgPort = st.pg_port && st.pg_port !== 5432 ? L(`, puerto ${st.pg_port}`, `, port ${st.pg_port}`) : "";
+  const title = onPg ? `PostgreSQL 16 (spec2ship${pgPort})` : "SQLite";
   return (
     <Card>
       <CardHead

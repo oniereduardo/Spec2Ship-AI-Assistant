@@ -20,6 +20,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - Con `curl … | bash` ahora sí pregunta: lee las respuestas desde la terminal. Antes nunca ofrecía instalar lo que faltaba.
   - Deja PostgreSQL listo para Spec2Ship: arranca el servicio (en Fedora y Arch también inicializa el clúster), crea en Linux tu usuario con una contraseña generada en `~/.pgpass`, permite su acceso por contraseña en `pg_hba.conf` cuando hace falta (Fedora usa `ident`) y crea la base `spec2ship`. Antes quedaba instalado pero inaccesible y Spec2Ship se quedaba en SQLite.
   - Nuevo `install.sh --configure-postgres` para repararlo sin reinstalar, y `ORCH_ASSUME_YES=1` para instalaciones desatendidas.
+- **PostgreSQL 16 junto a otro PostgreSQL en el puerto 5432 (`S2S-123`):**
+  - En un Windows con PostgreSQL 14 en el 5432, la instalación de PostgreSQL 16 fallaba con «el puerto ya está ocupado» y Spec2Ship se quedaba en SQLite.
+  - Ahora el instalador dice qué ocupa el 5432 e instala PostgreSQL 16 en el primer puerto libre entre 5433 y 5440, sin tocar el otro PostgreSQL ni sus credenciales. En Debian/Ubuntu usa el puerto del clúster nuevo (`pg_lsclusters`), y en Homebrew mueve `postgresql@16` a un puerto libre.
+  - Si PostgreSQL 16 ya estaba instalado en otro puerto, lo detecta.
+  - El puerto se guarda en `config.json` (`pg_port`, o la variable `ORCH_PG_PORT`). Lo usan el arranque, el paso automático de SQLite a PostgreSQL, `pgpass`, la tarjeta *Base de datos* (que lo muestra), el restablecimiento del acceso y la desinstalación. Sin puerto guardado todo sigue en el 5432.
+  - Con un `psql` antiguo en el PATH, el instalador de Windows usa las herramientas del PostgreSQL 16, y ya no ve como «desactualizado» al 16 recién instalado.
 - **Git mínimo 2.29 (`S2S-122`):**
   - El repositorio de Spec2Ship usa SHA-256, y un Git anterior a 2.29 no lo entiende: con Git 2.22, `git clone` fallaba con «protocol error: unexpected '…' HEAD». Los instaladores lo daban por bueno porque pedían Git 2.0.
   - Los instaladores de Windows, macOS y Linux piden ahora Git 2.29 o superior y ofrecen actualizarlo antes de descargar el código. En Windows usan `winget upgrade` (o instalan la versión actual si ese Git no lo instaló winget). Si el PATH usa antes un Git antiguo, dicen cuál es y cómo quitarlo.

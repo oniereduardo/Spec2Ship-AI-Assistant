@@ -966,6 +966,76 @@ save_pgpass() {
   ok "Contraseña de PostgreSQL guardada para «${user}» en $file"
 }
 
+# S2S-123: ¿escucha algo en ese puerto de localhost? (sin lsof ni ss: /dev/tcp de bash)
+port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+# Puerto real del PostgreSQL 16 o posterior: pg_lsclusters (Debian/Ubuntu: el clúster nuevo toma el 5433 si el 5432
+# está ocupado) o postgresql.conf de Homebrew. Nada si no lo sabe.
+pg16_port() {
+  local v p best="" bestv=0 d conf
+  if command -v pg_lsclusters >/dev/null 2>&1; then
+    while read -r v _ p _; do
+      [[ "$v" =~ ^[0-9]+$ && "$p" =~ ^[0-9]+$ ]] || continue
+      if (( v >= 16 && v > bestv )); then bestv=$v; best=$p; fi
+    done < <(pg_lsclusters 2>/dev/null)
+    [[ -n "$best" ]] && { printf '%s' "$best"; return 0; }
+  fi
+  for d in ${S2S_BREW_PG_DIRS:-/opt/homebrew/var/postgresql@16 /usr/local/var/postgresql@16}; do
+    conf="$d/postgresql.conf"
+    [[ -f "$conf" ]] || continue
+    p="$(sed -n 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$conf" | tail -n 1)"
+    printf '%s' "${p:-5432}"
+    return 0
+  done
+  return 1
+}
+
+# Homebrew: si otro PostgreSQL ocupa el puerto del clúster de postgresql@16 (y este no está en marcha), le asigna el
+# primero libre de 5433-5440 en su postgresql.conf antes de arrancarlo. El otro PostgreSQL no se toca.
+brew_pg_free_port() {
+  local d conf cur p
+  for d in ${S2S_BREW_PG_DIRS:-/opt/homebrew/var/postgresql@16 /usr/local/var/postgresql@16}; do
+    conf="$d/postgresql.conf"
+    [[ -f "$conf" && -O "$conf" && ! -f "$d/postmaster.pid" ]] || continue
+    cur="$(pg16_port || printf '5432')"
+    port_busy "$cur" || return 0
+    for p in 5433 5434 5435 5436 5437 5438 5439 5440; do
+      if ! port_busy "$p"; then
+        printf '\nport = %s  # Spec2Ship (S2S-123): el %s lo usa otro PostgreSQL\n' "$p" "$cur" >> "$conf"
+        say "  Otro PostgreSQL ya usa el puerto ${cur}: PostgreSQL 16 (Homebrew) escuchará en el ${p}; el otro no se toca."
+        return 0
+      fi
+    done
+    warn "Los puertos ${cur} y 5433-5440 están ocupados: PostgreSQL 16 (Homebrew) no podrá arrancar."
+    return 0
+  done
+}
+
+# Guarda el puerto en config.json («pg_port»): lo leen start.sh (bin/_env.sh), el backend y el panel.
+save_pg_port() {
+  local port="$1" py="$APP/backend/.venv/bin/python"
+  [[ -x "$py" ]] || py="python3"
+  mkdir -p "$ORCH_ROOT"
+  "$py" - "$ORCH_ROOT/config.json" "$port" <<'PY' || warn "No se pudo guardar el puerto de PostgreSQL en config.json."
+import json, os, sys
+path, port = sys.argv[1], int(sys.argv[2])
+try:
+    cfg = json.load(open(path, encoding="utf-8"))
+except (OSError, ValueError):
+    cfg = None
+if cfg is None and port == 5432:
+    sys.exit(0)  # 5432 es el valor por defecto: nada que guardar
+cfg = cfg or {}
+if cfg.get("pg_port") == port or ("pg_port" not in cfg and port == 5432):
+    sys.exit(0)
+cfg["pg_port"] = port
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(cfg, fh, indent=2, ensure_ascii=False)
+os.chmod(path, 0o600)
+PY
+  export ORCH_PG_PORT="$port"
+}
+
 # Servidor de Homebrew: es del usuario, no necesita administrador
 pg_is_user_owned() {
   [[ "$OS_NAME" == "Darwin" ]] || return 1
@@ -992,9 +1062,19 @@ setup_postgres() {
   [[ -x "$PG_READY" ]] || PG_READY="pg_isready"
 
   if [[ "$OS_NAME" == "Darwin" ]] && command -v brew >/dev/null 2>&1 && brew list --versions postgresql@16 >/dev/null 2>&1; then
+    brew_pg_free_port
     run_with_progress "Arrancando PostgreSQL (brew services)" 10 "unos segundos" "$LOGS_DIR/install-postgresql-service.log" \
       brew services start postgresql@16 || true
   fi
+
+  # S2S-123: el puerto real del PostgreSQL 16 (otro PostgreSQL más antiguo puede tener el 5432); S2S_PG_PORT manda
+  if [[ -z "${S2S_PG_PORT:-}" ]]; then
+    local real_port
+    real_port="$(pg16_port || true)"
+    [[ -n "$real_port" ]] && PG_PORT="$real_port"
+  fi
+  [[ "$PG_PORT" != "5432" ]] && say "  PostgreSQL de Spec2Ship: puerto ${PG_PORT}."
+  save_pg_port "$PG_PORT"
 
   # 1) ¿Ya funciona con lo que hay (usuario de la sesión, ~/.pgpass, PGUSER/PGPASSWORD)?
   if pg_wait_ready 10 && pg_psql -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then
@@ -1020,11 +1100,11 @@ setup_postgres() {
   printf '%s\n' "$pw" > "$pwfile"
   if pg_is_user_owned; then
     run_with_progress "Preparando PostgreSQL para Spec2Ship" 30 "menos de 1 min" "$LOGS_DIR/install-postgresql-setup.log" \
-      bash "$admin" setup "$DB_OWNER" "$pwfile" || rc=$?
+      bash "$admin" setup "$DB_OWNER" "$pwfile" "$PG_PORT" || rc=$?
   elif prepare_sudo; then
     # shellcheck disable=SC2086
     run_with_progress "Preparando PostgreSQL para Spec2Ship" 30 "menos de 1 min" "$LOGS_DIR/install-postgresql-setup.log" \
-      $SUDO bash "$admin" setup "$DB_OWNER" "$pwfile" || rc=$?
+      $SUDO bash "$admin" setup "$DB_OWNER" "$pwfile" "$PG_PORT" || rc=$?
   else
     rc=1; DB_REASON="sudo"
   fi
