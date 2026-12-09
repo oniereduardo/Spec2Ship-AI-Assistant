@@ -5,6 +5,22 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Añadido
+- **Preparar el acceso a PostgreSQL desde el panel en macOS y Linux (`S2S-120`):**
+  - En Ajustes › Sistema › Base de datos, «Preparar el acceso» crea tu usuario de PostgreSQL con una contraseña nueva y la base `spec2ship`, guarda la contraseña en `~/.pgpass` y reinicia Spec2Ship, que copia tus datos de SQLite.
+  - Pide permiso con el diálogo del sistema: la contraseña de administrador en macOS (no hace falta con PostgreSQL de Homebrew) y polkit (`pkexec`) en Linux. Sin escritorio, el panel muestra el comando para la terminal.
+  - La contraseña nunca va en la línea de comandos de ningún proceso.
+
+### Corregido
+- **Instalador de macOS y Linux (`S2S-119`):**
+  - Igual que en Windows, pregunta primero por todo lo que falta y después lo instala con una barra de progreso: porcentaje, tiempo y lo que suele tardar.
+  - Sin terminal (CI, registro) muestra un aviso cada 30 s. Las dependencias del backend y del panel también muestran progreso; antes pasaban minutos sin que se viera nada.
+  - Cada paso guarda su registro en `logs/install-<paso>.log`.
+  - `sudo` pide la contraseña una sola vez, al principio.
+  - Con `curl … | bash` ahora sí pregunta: lee las respuestas desde la terminal. Antes nunca ofrecía instalar lo que faltaba.
+  - Deja PostgreSQL listo para Spec2Ship: arranca el servicio (en Fedora y Arch también inicializa el clúster), crea en Linux tu usuario con una contraseña generada en `~/.pgpass`, permite su acceso por contraseña en `pg_hba.conf` cuando hace falta (Fedora usa `ident`) y crea la base `spec2ship`. Antes quedaba instalado pero inaccesible y Spec2Ship se quedaba en SQLite.
+  - Nuevo `install.sh --configure-postgres` para repararlo sin reinstalar, y `ORCH_ASSUME_YES=1` para instalaciones desatendidas.
+
 ## [0.3.0] - 2026-12-08
 
 ### Añadido

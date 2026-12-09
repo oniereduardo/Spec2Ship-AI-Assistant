@@ -3,7 +3,8 @@
 El arranque (start.sh / start.ps1 → app.db.autoselect) ya copia los datos solo cuando hay credenciales. Este módulo
 cubre lo que no puede ser automático:
 - Guardar la contraseña de «postgres» que escribe el usuario (se valida antes y nunca se devuelve ni se registra).
-- En Windows, restablecerla con el instalador elevado: el usuario solo acepta el aviso de UAC.
+- Restablecer el acceso pidiendo permiso de administrador con el diálogo del sistema (S2S-120): UAC en Windows, el
+  diálogo de contraseña de administrador en macOS (no hace falta con Homebrew) y polkit (pkexec) en Linux.
 Ambos terminan reiniciando Spec2Ship con scripts/switch_database.(ps1|sh), con el mismo patrón que la actualización.
 """
 from __future__ import annotations
@@ -23,14 +24,19 @@ def _is_windows() -> bool:
     return sys.platform == "win32"
 
 
+POSIX_PG_DIRS = (
+    "/opt/homebrew/opt/postgresql@16/bin", "/usr/local/opt/postgresql@16/bin", "/Library/PostgreSQL",
+    "/Applications/Postgres.app", "/usr/lib/postgresql", "/usr/pgsql-16/bin",
+)
+
+
 def _postgres_installed() -> bool:
-    """Hay un PostgreSQL local que el instalador puede restablecer (Windows: su servicio o su carpeta bin)."""
-    if not _is_windows():
-        return False
+    """Hay un PostgreSQL local cuyo acceso se puede restablecer desde el panel."""
     if shutil.which("psql") or shutil.which("pg_ctl"):
         return True
-    base = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "PostgreSQL")
-    return os.path.isdir(base)
+    if _is_windows():
+        return os.path.isdir(os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "PostgreSQL"))
+    return any(os.path.isdir(d) for d in POSIX_PG_DIRS)
 
 
 def status() -> dict[str, Any]:
@@ -59,6 +65,8 @@ def _launch(reset: bool) -> None:
             cmd.append("-ResetPostgres")
     else:
         cmd = ["bash", str(APP_ROOT / "scripts" / "switch_database.sh"), str(APP_ROOT), str(ORCH_ROOT), str(os.getpid())]
+        if reset:
+            cmd.append("reset")
     log_dir = ORCH_ROOT / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_fh = open(log_dir / "db_switch.log", "a", encoding="utf-8")
@@ -95,15 +103,20 @@ def save_password_and_restart(password: str, user: str = "postgres") -> dict[str
     return status()
 
 
+def _waiting_admin_step() -> str:
+    if _is_windows():
+        return "Acepta el aviso de Windows (UAC) para restablecer la contraseña de PostgreSQL…"
+    if sys.platform == "darwin":
+        return "Preparando PostgreSQL: si macOS lo pide, escribe tu contraseña de administrador en el diálogo…"
+    return "Autoriza en el diálogo del sistema para preparar PostgreSQL…"
+
+
 def reset_and_restart() -> dict[str, Any]:
-    """Windows: restablece la contraseña con el instalador elevado (UAC) y reinicia."""
+    """Restablece el acceso con permiso de administrador (UAC, diálogo de macOS o pkexec) y reinicia."""
     _require_sqlite()
-    if not _is_windows():
-        raise ValueError("Restablecer la contraseña desde el panel solo está disponible en Windows")
     if not _postgres_installed():
         raise ValueError("No se encuentra PostgreSQL en este equipo")
-    autoselect.write_switch(ORCH_ROOT, "waiting-admin",
-                            "Acepta el aviso de Windows (UAC) para restablecer la contraseña de PostgreSQL…")
+    autoselect.write_switch(ORCH_ROOT, "waiting-admin", _waiting_admin_step())
     events.publish("database.switch", {"status": "waiting-admin"})
     _launch(reset=True)
     return status()

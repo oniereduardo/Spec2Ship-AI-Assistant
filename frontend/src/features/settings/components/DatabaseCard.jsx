@@ -10,6 +10,22 @@ import { usePanelSession } from "@/shared/components/PairBrowser";
 const NEEDS_PASSWORD = ["auth", "role"];
 const CAN_RETRY = ["no-server", "no-db", "migration-failed", "error", "pending-migration"];
 
+// S2S-120: qué pide cada sistema al restablecer el acceso
+const RESET_TEXT = {
+  windows: [
+    "¿No la recuerdas? Spec2Ship puede restablecerla: Windows pedirá permiso de administrador. Otros programas que usen la contraseña de «postgres» tendrán que usar la nueva.",
+    "Don't remember it? Spec2Ship can reset it: Windows will ask for administrator permission. Other programs using the “postgres” password will need the new one.",
+  ],
+  darwin: [
+    "¿No la sabes? Spec2Ship puede crear tu usuario de PostgreSQL con una contraseña nueva y la base spec2ship. Si PostgreSQL no es de Homebrew, macOS pedirá tu contraseña de administrador.",
+    "Don't know it? Spec2Ship can create your PostgreSQL user with a new password and the spec2ship database. If PostgreSQL isn't from Homebrew, macOS will ask for your administrator password.",
+  ],
+  linux: [
+    "¿No la sabes? Spec2Ship puede crear tu usuario de PostgreSQL con una contraseña nueva y la base spec2ship. El sistema pedirá permiso de administrador; sin escritorio te dará el comando para la terminal.",
+    "Don't know it? Spec2Ship can create your PostgreSQL user with a new password and the spec2ship database. The system will ask for administrator permission; without a desktop it gives you the terminal command.",
+  ],
+};
+
 const box = (color) => ({
   padding: "10px 12px",
   borderRadius: 8,
@@ -60,6 +76,15 @@ export function DatabaseCard() {
   useEffect(() => {
     if (st?.switch?.status === "error") setWaiting(false);
   }, [st?.switch?.status]);
+
+  const copyCommand = async (cmd) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      toast(L("Comando copiado", "Command copied"));
+    } catch {
+      toast(L("No se pudo copiar: selecciónalo a mano", "Could not copy: select it manually"), "error");
+    }
+  };
 
   const run = async (kind, path, body = {}) => {
     setBusy(kind);
@@ -122,7 +147,19 @@ export function DatabaseCard() {
           </div>
         )}
         {st.switch?.status === "error" && st.switch.error && (
-          <div style={{ ...box("#F05252"), color: "#F05252" }}>{st.switch.error}</div>
+          <div style={{ ...box("#F05252"), color: "#F05252" }}>
+            {st.switch.error}
+            {st.switch.command && (
+              <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+                <code className="mono" style={{ flex: 1, minWidth: 220, padding: "6px 8px", borderRadius: 6, background: "var(--elev)", color: "var(--text)", fontSize: 11.5, wordBreak: "break-all" }}>
+                  {st.switch.command}
+                </code>
+                <Btn type="button" onClick={() => copyCommand(st.switch.command)}>
+                  {L("Copiar", "Copy")}
+                </Btn>
+              </div>
+            )}
+          </div>
         )}
 
         {!onPg && !switching && (NEEDS_PASSWORD.includes(reason) || CAN_RETRY.includes(reason)) && !paired && (
@@ -161,13 +198,14 @@ export function DatabaseCard() {
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12, color: "var(--muted)" }}>
             <span style={{ flex: 1, minWidth: 220 }}>
               {L(
-                "¿No la recuerdas? Spec2Ship puede restablecerla: Windows pedirá permiso de administrador. Otros programas que usen la contraseña de «postgres» tendrán que usar la nueva.",
-                "Don't remember it? Spec2Ship can reset it: Windows will ask for administrator permission. Other programs using the “postgres” password will need the new one.",
+                ...RESET_TEXT[st.platform === "windows" ? "windows" : st.platform === "darwin" ? "darwin" : "linux"],
               )}
             </span>
             <Btn type="button" loading={busy === "reset"} disabled={Boolean(busy)}
               onClick={() => run("reset", "/api/system/database/reset-postgres")}>
-              {L("Restablecer la contraseña", "Reset the password")}
+              {st.platform === "windows"
+                ? L("Restablecer la contraseña", "Reset the password")
+                : L("Preparar el acceso", "Set up access")}
             </Btn>
           </div>
         )}

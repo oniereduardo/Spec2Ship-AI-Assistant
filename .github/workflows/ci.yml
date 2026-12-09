@@ -104,6 +104,23 @@ jobs:
           curl -fsS "http://127.0.0.1:8123/api/health"
           "$ORCH_ROOT/bin/orch" version
           "$ORCH_ROOT/stop.sh"
+      # S2S-119: el runner de Ubuntu trae PostgreSQL 16 instalado pero parado y sin usuario para Spec2Ship.
+      # install.sh --configure-postgres lo arranca, crea el usuario con contraseña (~/.pgpass) y la base, sin preguntas.
+      - name: install.sh --configure-postgres deja PostgreSQL listo (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          ORCH_ROOT: ${{ runner.temp }}/orch
+          ORCH_PORT: "8123"
+          ORCH_ASSUME_YES: "1"
+        run: |
+          bash "$ORCH_ROOT/app/install.sh" --configure-postgres
+          test "$(stat -c %a ~/.pgpass)" = 600
+          psql -X -w -h localhost -d spec2ship -tAc 'select current_user'
+          "$ORCH_ROOT/start.sh"
+          engine="$(curl -fsS "http://127.0.0.1:8123/api/health" | python3 -c 'import json,sys; print(json.load(sys.stdin)["db_engine"])')"
+          echo "db_engine=$engine"
+          "$ORCH_ROOT/stop.sh"
+          test "$engine" = postgresql
 
   install-windows:
     name: Instalación · windows-latest
