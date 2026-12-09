@@ -226,23 +226,25 @@ jobs:
           git fetch origin "${GITHUB_REF}"
           git checkout --detach "${GITHUB_SHA}"
       - name: El mínimo clona, el anterior no
-        shell: powershell
+        # pwsh y no Windows PowerShell 5.1: 5.1 lee este script como cp1252 y el byte 0x93 de un carácter UTF-8
+        # (por ejemplo «✓») es una comilla tipográfica que corta las cadenas.
+        shell: pwsh
         run: |
-          # GitHub pone «$ErrorActionPreference = 'stop'»: en PS 5.1 la salida de error de un git que falla (la 2.28, a
-          # propósito) sería una excepción. Al final hace «exit $LASTEXITCODE»: por eso el paso termina con exit 0.
+          # GitHub pone «$ErrorActionPreference = 'stop'» y al final hace «exit $LASTEXITCODE» (la 2.28 falla a propósito):
+          # por eso Continue y exit 0 explícito.
           $ErrorActionPreference = 'Continue'
           $ProgressPreference = 'SilentlyContinue'  # PS 5.1: la barra de Invoke-WebRequest lo hace muy lento
-          function Fail([string]$msg) { Write-Host "::error title=git-minimo::$(($msg -replace '%', '%25') -replace "`r?`n", '%0A')"; exit 1 }
-          trap { Fail "$($_.Exception.Message) @ $($_.InvocationInfo.PositionMessage)" }
+          function Stop-CiStep([string]$msg) { Write-Host "::error title=git-minimo::$(($msg -replace '%', '%25') -replace "`r?`n", '%0A')"; exit 1 }
+          trap { Stop-CiStep "$($_.Exception.Message) @ $($_.InvocationInfo.PositionMessage)" }
           $min = [regex]::Match((Get-Content scripts\install-windows.ps1 -Raw), "git\s*=\s*'(\d+\.\d+\.\d+)'").Groups[1].Value
           $sh = [regex]::Match((Get-Content install.sh -Raw), 'MIN_GIT="(\d+\.\d+\.\d+)"').Groups[1].Value
-          if (-not $min -or $min -ne $sh) { Fail "Mínimo de Git distinto: install-windows.ps1=$min install.sh=$sh" }
+          if (-not $min -or $min -ne $sh) { Stop-CiStep "Mínimo de Git distinto: install-windows.ps1=$min install.sh=$sh" }
           $repo = "https://github.com/$env:GITHUB_REPOSITORY.git"
           function Test-Git([string]$ver) {
             $dir = Join-Path $env:RUNNER_TEMP "mingit-$ver"
             $zip = "$dir.zip"
             $url = "https://github.com/git-for-windows/git/releases/download/v$ver.windows.1/MinGit-$ver-64-bit.zip"
-            try { Invoke-WebRequest $url -OutFile $zip -UseBasicParsing -ErrorAction Stop } catch { Fail "No se pudo descargar $($url): $($_.Exception.Message)" }
+            try { Invoke-WebRequest $url -OutFile $zip -UseBasicParsing -ErrorAction Stop } catch { Stop-CiStep "No se pudo descargar $($url): $($_.Exception.Message)" }
             Expand-Archive $zip $dir -Force
             $git = Join-Path $dir 'cmd\git.exe'
             Write-Host "== $(& $git --version)"
@@ -265,9 +267,9 @@ jobs:
             return ''
           }
           $err = Test-Git $min
-          if ($err) { Fail "Git $min (mínimo de los instaladores) no funciona con el repositorio: $err" }
-          Write-Host "✓ Git $min clona, trae tags, se ancla a un tag y hace pull"
+          if ($err) { Stop-CiStep "Git $min (mínimo de los instaladores) no funciona con el repositorio: $err" }
+          Write-Host "OK: Git $min clona, trae tags, se ancla a un tag y hace pull"
           $err = Test-Git '2.28.0'
-          if ($err) { Write-Host "✓ Git 2.28.0 falla como se espera: $err" }
+          if ($err) { Write-Host "OK: Git 2.28.0 falla como se espera: $err" }
           else { Write-Host "::warning title=git-minimo::Git 2.28.0 también funciona: el mínimo ($min) podría bajar" }
           exit 0
