@@ -1209,6 +1209,14 @@ function Save-PostgresCredential([string]$User, [string]$Password) {
   }
   if ($env:PGPASSWORD) { $env:PGPASSWORD = $Password }
   Write-Ok "Credenciales de PostgreSQL guardadas para «$User» en $file"
+  # S2S-124: una PGPASSWORD de sistema (todos los usuarios) no se toca, pero tendría prioridad sobre pgpass.conf:
+  # Spec2Ship la ignorará si PostgreSQL la rechaza
+  if ((Test-IsWindowsPlatform) -and -not [Environment]::GetEnvironmentVariable('PGPASSWORD', 'User')) {
+    $machinePwd = [Environment]::GetEnvironmentVariable('PGPASSWORD', 'Machine')
+    if ($machinePwd -and $machinePwd -ne $Password) {
+      Write-Warn "La variable de sistema PGPASSWORD tiene otra contraseña: Spec2Ship la ignorará y usará $file. Bórrala o actualízala si otro programa la usa."
+    }
+  }
 }
 
 # Restablece la contraseña de «postgres» con acceso local temporal (trust solo para 127.0.0.1 y ::1) y deja

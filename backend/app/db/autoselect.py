@@ -9,6 +9,8 @@ final de cada actualización desde el panel:
   intacto como copia.
 - Si algo falla, Spec2Ship sigue en SQLite: nunca arranca con un PostgreSQL vacío teniendo datos en SQLite.
 - Si PostgreSQL ya tiene proyectos, no copia nada (no hay fusión).
+- S2S-124: si PostgreSQL rechaza la PGPASSWORD del entorno (p. ej. una variable de sistema antigua) pero entra con
+  pgpass.conf, la ignora y lo anota (`ignored_pgpassword`): el backend y `orch` también la quitan al conectar.
 
 El resultado queda en `<ORCH_ROOT>/db_state.json` (sin contraseñas): lo leen el panel y los avisos.
 """
@@ -268,8 +270,20 @@ def decide(
 
     if os.environ.get("ORCH_USE_SQLITE"):
         return _sqlite("forced")
+    stale_pgpassword: str | None = None
     try:
         why = check_login(url)
+        if why == "auth" and os.environ.get("PGPASSWORD"):
+            # S2S-124: libpq antepone PGPASSWORD a pgpass.conf; una variable de sistema antigua no debe dejar fuera
+            # la contraseña que guardaron el instalador o el panel
+            stale_pgpassword = os.environ.pop("PGPASSWORD")
+            if check_login(url) == "":
+                why = ""
+                res["ignored_pgpassword"] = True
+                _log("⚠ PostgreSQL rechaza la contraseña de la variable PGPASSWORD: Spec2Ship la ignora y usa pgpass.")
+            else:
+                os.environ["PGPASSWORD"] = stale_pgpassword
+                stale_pgpassword = None
         if why:
             return _sqlite(why)
         try:
@@ -297,10 +311,24 @@ def decide(
                  f"{res['migrated']['tasks']} tareas.")
     except Exception as e:  # noqa: BLE001 — cualquier fallo inesperado deja SQLite
         return _sqlite("error", f"{type(e).__name__}: {e}")
+    finally:
+        if stale_pgpassword is not None:
+            os.environ["PGPASSWORD"] = stale_pgpassword
 
     res.update(engine="postgresql", url=url)
     _write_json(orch_root / STATE_NAME, res)
     return res
+
+
+def drop_ignored_pgpassword(orch_root: Path) -> bool:
+    """S2S-124: quita del proceso la PGPASSWORD que el último arranque comprobó que PostgreSQL rechaza."""
+    if not os.environ.get("PGPASSWORD"):
+        return False
+    state = read_state(orch_root)
+    if state.get("engine") != "postgresql" or not state.get("ignored_pgpassword"):
+        return False
+    os.environ.pop("PGPASSWORD", None)
+    return True
 
 
 # --------------------------------------------------------------------------- credenciales y cambio desde el panel

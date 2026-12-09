@@ -56,6 +56,9 @@ def get_engine(url: str | None = None) -> Engine:
     if eng is not None:
         return eng
     if target.startswith("postgresql"):
+        # S2S-124: una PGPASSWORD de sistema que PostgreSQL rechaza no debe tapar pgpass.conf
+        from app.db.autoselect import drop_ignored_pgpassword
+        drop_ignored_pgpassword(Path(_config.ORCH_ROOT))
         eng = create_engine(target, pool_pre_ping=True, future=True)
     else:
         eng = create_engine(

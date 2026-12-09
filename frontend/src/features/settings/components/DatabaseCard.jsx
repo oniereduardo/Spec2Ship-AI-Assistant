@@ -126,6 +126,15 @@ export function DatabaseCard() {
           </div>
         )}
 
+        {onPg && state.ignored_pgpassword && (
+          <div data-testid="db-ignored-pgpassword" style={{ ...box("#F0B429") }}>
+            {L(
+              "La variable de entorno PGPASSWORD de este equipo tiene una contraseña que PostgreSQL rechaza. Spec2Ship la ignora y usa la que guardó (pgpass). Bórrala o actualízala si otro programa la usa.",
+              "This computer's PGPASSWORD environment variable holds a password PostgreSQL rejects. Spec2Ship ignores it and uses the saved one (pgpass). Remove or update it if another program uses it.",
+            )}
+          </div>
+        )}
+
         {!onPg && reason && reason !== "forced" && (
           <div style={{ ...box("#F0B429") }}>
             <strong>{L("Sigue con SQLite: ", "Still on SQLite: ")}</strong>

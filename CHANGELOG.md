@@ -31,6 +31,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - Los instaladores de Windows, macOS y Linux piden ahora Git 2.29 o superior y ofrecen actualizarlo antes de descargar el código. En Windows usan `winget upgrade` (o instalan la versión actual si ese Git no lo instaló winget). Si el PATH usa antes un Git antiguo, dicen cuál es y cómo quitarlo.
   - `orch update` y la actualización desde el panel avisan de un Git antiguo en lugar de fallar al descargar.
   - El CI comprueba con Git real que el mínimo clona, trae los tags, se ancla a uno y hace `pull`, y que la 2.28 no lo consigue.
+- **Una `PGPASSWORD` antigua ya no deja a Spec2Ship en SQLite (`S2S-124`):**
+  - PostgreSQL usa antes la variable de entorno `PGPASSWORD` que la contraseña guardada en `pgpass`. Si el equipo tenía una `PGPASSWORD` de sistema con otra contraseña, Spec2Ship se quedaba en SQLite con «PostgreSQL rechaza la contraseña», y guardarla desde el panel no lo arreglaba.
+  - Ahora, si PostgreSQL rechaza esa variable pero acepta la contraseña guardada, Spec2Ship la ignora y avisa en la tarjeta *Base de datos*. No borra ni cambia la variable: puede usarla otro programa.
+  - El instalador de Windows avisa si encuentra una `PGPASSWORD` de sistema distinta.
 
 ## [0.3.0] - 2026-12-08
 
