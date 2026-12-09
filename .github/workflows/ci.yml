@@ -148,6 +148,70 @@ jobs:
       - name: install.sh en ${{ matrix.image }}
         run: docker run --rm -v "$PWD:/src" "${{ matrix.image }}" bash /src/.github/ci/linux-pg16.sh "${{ matrix.mode }}" "${{ matrix.old }}"
 
+  # S2S-126: cada conexión GitLab/GitHub puede salir por una red concreta. El socket se ata a la interfaz sin privilegios
+  # (macOS IP_BOUND_IF, Linux SO_BINDTODEVICE, Windows bind «strong host»). En Linux hay dos caminos reales al mismo
+  # destino (s2sA preferido por la tabla y s2sB): atado a s2sB debe salir por s2sB.
+  egress-bind:
+    name: Ruta de salida por interfaz · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch origin "${GITHUB_REF}"
+          git checkout --detach "${GITHUB_SHA}"
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: psutil
+        run: python -m pip install -q psutil
+      - name: Dos caminos al mismo destino (Linux, como root solo para prepararlos)
+        if: runner.os == 'Linux'
+        run: |
+          set -eux
+          sudo ip netns add s2sns
+          sudo ip link add s2sA type veth peer name nsA
+          sudo ip link add s2sB type veth peer name nsB
+          sudo ip link set nsA netns s2sns
+          sudo ip link set nsB netns s2sns
+          sudo ip addr add 10.98.0.1/24 dev s2sA
+          sudo ip addr add 10.97.0.1/24 dev s2sB
+          sudo ip link set s2sA up
+          sudo ip link set s2sB up
+          sudo ip netns exec s2sns ip addr add 10.98.0.2/24 dev nsA
+          sudo ip netns exec s2sns ip addr add 10.97.0.2/24 dev nsB
+          sudo ip netns exec s2sns ip addr add 10.96.0.1/32 dev lo
+          sudo ip netns exec s2sns ip link set lo up
+          sudo ip netns exec s2sns ip link set nsA up
+          sudo ip netns exec s2sns ip link set nsB up
+          sudo ip route add 10.96.0.1/32 via 10.98.0.2 dev s2sA metric 10
+          sudo ip route add 10.96.0.1/32 via 10.97.0.2 dev s2sB metric 500
+          uname -r
+      - name: La conexión sale por la interfaz elegida (Linux, sin privilegios)
+        if: runner.os == 'Linux'
+        run: |
+          # Eco: devuelve la IP de origen que ve el destino
+          sudo ip netns exec s2sns python3 -c "
+          import socket
+          s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('10.96.0.1', 8899)); s.listen()
+          while True:
+              c, a = s.accept(); c.sendall((a[0] + '\n').encode()); c.close()
+          " &
+          sleep 1
+          python .github/ci/egress-bind.py linux
+      - name: La conexión sale por la interfaz elegida (sin privilegios)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: python .github/ci/egress-bind.py otro
+
   install-windows:
     name: Instalación · windows-latest
     runs-on: windows-latest
