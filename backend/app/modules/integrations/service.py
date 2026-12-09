@@ -11,7 +11,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.core import settings
@@ -23,6 +23,7 @@ from app.modules.integrations import egress_gateway as gw
 from app.modules.integrations import net_interfaces as ni
 from app.modules.integrations import providers as pv
 from app.core import secrets
+from app.shared.errors_i18n import localize
 
 
 CATALOG = {
@@ -350,7 +351,7 @@ def list_network_interfaces():
     return {"interfaces": [i.as_dict() for i in ni.list_interfaces()], "platform": sys.platform}
 
 
-def test_egress(iid: str):
+def test_egress(iid: str, request: Request):
     """Prueba la ruta guardada de una conexión: abre una conexión con su servidor por esa ruta (interfaz e IP local,
     latencia, proxy y su autenticación) y, si hay token, llama a la API por la misma ruta."""
     conn = gc.get(iid)
@@ -359,7 +360,8 @@ def test_egress(iid: str):
     u = urllib.parse.urlsplit(conn["url"])
     host, port = u.hostname or conn["host"], u.port or 443
     route = gc.egress(iid)
-    out = {"id": iid, "mode": route["mode"], "route": egress.route_label(iid), "host": host, "port": port,
+    out = {"id": iid, "mode": route["mode"], "route": localize(egress.route_label(iid), request.headers),
+           "host": host, "port": port,
            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     t0 = time.monotonic()
     try:
@@ -367,10 +369,11 @@ def test_egress(iid: str):
         sock.close()
     except ni.EgressError as e:
         err = egress.EgressRouteError(iid, e.code, e.detail)
-        return {**out, "ok": False, "stage": "route", "code": e.code, "error": err.message}
+        return {**out, "ok": False, "stage": "route", "code": e.code, "error": localize(err.message, request.headers)}
     except OSError:
         err = egress.EgressRouteError(iid, "connect")
-        return {**out, "ok": False, "stage": "route", "code": "connect", "error": err.message}
+        return {**out, "ok": False, "stage": "route", "code": "connect",
+                "error": localize(err.message, request.headers)}
     out.update(latency_ms=round((time.monotonic() - t0) * 1000), local_ip=info.get("local_ip", ""),
                remote_ip=info.get("remote_ip", ""), interface=info.get("interface", ""),
                interface_label=info.get("label", ""))

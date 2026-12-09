@@ -152,4 +152,6 @@ def test_route_test_explains_a_failed_route(client, corp, monkeypatch) -> None:
     r = client.post(f"/api/integrations/{corp}/egress/test").json()
     assert r["ok"] is False and r["code"] == "interface-down"
     assert r["error"] == "Conexión «GitLab del banco», salida por la red utun4: esa red está desactivada"
+    en = client.post(f"/api/integrations/{corp}/egress/test", headers={"X-Orchestrator-Lang": "en"}).json()
+    assert en["error"] == "Connection “GitLab del banco”, route network utun4: that network is down"
     assert client.post("/api/integrations/nada/egress/test").status_code == 404
