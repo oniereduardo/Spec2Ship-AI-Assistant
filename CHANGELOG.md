@@ -6,6 +6,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Añadido
+- **Salida de red por conexión de GitLab/GitHub (`S2S-126`):**
+  - Cada conexión elige por dónde sale hacia su servidor: **Sistema** (como hasta ahora), **Red concreta** (Wi-Fi, Ethernet o VPN) o **Proxy** (sin autenticación, Basic o Digest, y opcionalmente «llegar al proxy por la red…»). Dos conexiones pueden usar rutas distintas a la vez, aunque apunten al mismo servidor.
+  - La ruta vale para la prueba de conexión, las consultas de MR/PR, pipelines e issues, la publicación y el `git fetch` HTTPS y SSH. Con varios remotos, cada uno sale por la ruta de su conexión.
+  - Falla cerrada: si la red no está (VPN desconectada) o el proxy rechaza el acceso, el error nombra la conexión y la ruta, y nunca se usa otra salida.
+  - «Probar ruta» muestra la red, la IP local, la latencia, el proxy y la llamada a la API. Si hay una VPN activa y la ruta sale por otra red, el panel avisa.
+  - La contraseña del proxy va al llavero del sistema y nunca sale en la API, los registros ni la línea de comandos. Funciona sin permisos de administrador en macOS, Linux y Windows. Detalles en `docs/git-egress.md`.
 - **Preparar el acceso a PostgreSQL desde el panel en macOS y Linux (`S2S-120`):**
   - En Ajustes › Sistema › Base de datos, «Preparar el acceso» crea tu usuario de PostgreSQL con una contraseña nueva y la base `spec2ship`, guarda la contraseña en `~/.pgpass` y reinicia Spec2Ship, que copia tus datos de SQLite.
   - Pide permiso con el diálogo del sistema: la contraseña de administrador en macOS (no hace falta con PostgreSQL de Homebrew) y polkit (`pkexec`) en Linux. Sin escritorio, el panel muestra el comando para la terminal.
