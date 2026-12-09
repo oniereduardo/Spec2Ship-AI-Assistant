@@ -265,6 +265,9 @@ jobs:
         run: |
           python -m pip install -q -r requirements.txt
           Remove-Item Env:ORCH_PG_PORT -ErrorAction SilentlyContinue
+          # La imagen del runner define PGPASSWORD=root (su PostgreSQL 17); libpq la antepone a pgpass.conf. En un equipo
+          # normal no existe: se quita para que mande la contraseña que guardó el instalador.
+          Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
           $out = python -c "import json, pathlib, os; from app.db import autoselect; r = autoselect.decide(pathlib.Path(os.environ['RUNNER_TEMP']) / 'x.db', orch_root=pathlib.Path(os.environ['ORCH_ROOT'])); print(json.dumps({'engine': r['engine'], 'port': r['port'], 'reason': r['reason'], 'detail': r['detail']}))"
           Write-Host $out
           $r = $out | Select-Object -Last 1 | ConvertFrom-Json
