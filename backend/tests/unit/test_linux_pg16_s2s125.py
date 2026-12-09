@@ -41,6 +41,8 @@ def _fakes(tmp_path: Path, *, candidate: str = "14+238", codename: str = "jammy"
                            'echo "  Candidate: $FAKE_CANDIDATE"; fi\nexit 0\n')
     _exe(fb / "curl", '#!/usr/bin/env bash\necho "CURL $*" >> "$FAKE_LOG"\n[[ "$FAKE_CURL_OK" == "1" ]]\n')
     _exe(fb / "git", '#!/usr/bin/env bash\necho "git version $FAKE_GIT"\n')
+    # Clústeres de Debian/Ubuntu: por defecto el 16 ya existe (el postinst lo crea)
+    _exe(fb / "pg_lsclusters", '#!/usr/bin/env bash\nprintf "%b" "${FAKE_CLUSTERS-14  main    5432 online postgres /x /y\\n16  main    5433 down   postgres /x /y\\n}"\n')
     osr = tmp_path / "os-release"
     osr.write_text(f'ID={os_id}\nVERSION_CODENAME={codename}\n', encoding="utf-8")
     env = {**os.environ, "S2S_INSTALL_LIB": "1", "ORCH_ROOT": str(tmp_path / "orch"), "CI": "1",
@@ -78,6 +80,16 @@ def test_apt_old_repo_adds_pgdg_and_installs_postgresql_16(tmp_path: Path) -> No
     assert "SUDO tee /etc/apt/sources.list.d/pgdg.list" in sudo
     assert sudo[-1] == "SUDO apt-get install -y postgresql-16 postgresql-client-16"
     assert not any("apt-key" in c or "apt.postgresql.org.sh" in c for c in calls)
+
+
+def test_apt_creates_the_16_cluster_if_the_postinst_did_not(tmp_path: Path) -> None:
+    """CI de Ubuntu 22.04: sin clúster 16, Spec2Ship acababa en el 14 del 5432. Se crea con pg_createcluster."""
+    log, env = _fakes(tmp_path)
+    env["FAKE_CLUSTERS"] = "14  main    5432 online postgres /x /y\\n"
+    r = _run(env, "apt_install_pg16 && echo rc=0 || echo rc=$?")
+    assert "rc=0" in r.stdout, r.stdout + r.stderr
+    sudo = [c for c in _calls(log) if c.startswith("SUDO ")]
+    assert sudo[-2:] == ["SUDO apt-get install -y postgresql-16 postgresql-client-16", "SUDO pg_createcluster 16 main"]
 
 
 def test_apt_reuses_the_pgdg_key_of_postgresql_common(tmp_path: Path) -> None:

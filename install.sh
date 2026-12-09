@@ -691,12 +691,22 @@ apt_add_pgdg() {
   fi
 }
 
+# El postinst de postgresql-<N> crea el clúster «main» (si otro ocupa el 5432 toma el 5433, S2S-123), pero si
+# pg_createcluster falla solo lo avisa: sin clúster de esa versión, Spec2Ship acabaría en el PostgreSQL antiguo del
+# 5432 (CI de Ubuntu 22.04 con un 14). Si falta, se crea aquí; si tampoco se puede, el error queda en el registro.
+apt_pg_cluster() {
+  local v="$1"
+  command -v pg_lsclusters >/dev/null 2>&1 || return 0
+  if pg_lsclusters --no-header 2>/dev/null | awk -v v="$v" '$1 == v { f = 1 } END { exit !f }'; then return 0; fi
+  say "→ PostgreSQL $v quedó sin clúster: creándolo (pg_createcluster $v main)…"
+  $SUDO pg_createcluster "$v" main || { warn "pg_createcluster $v main falló."; return 1; }
+}
+
 apt_install_pg16() {
   $SUDO apt-get update -qq || return 1
   if pg_needs_pgdg apt; then apt_add_pgdg || return 1; fi
   if apt-cache show postgresql-16 >/dev/null 2>&1; then
-    # El clúster 16 se crea solo; si otro ocupa el 5432 toma el 5433 (pg_lsclusters lo dice, S2S-123)
-    $SUDO apt-get install -y postgresql-16 postgresql-client-16
+    $SUDO apt-get install -y postgresql-16 postgresql-client-16 && apt_pg_cluster 16
   else
     $SUDO apt-get install -y postgresql postgresql-client
   fi

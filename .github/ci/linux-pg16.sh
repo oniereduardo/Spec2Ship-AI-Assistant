@@ -20,6 +20,7 @@ annotate() {
 ci_fail() {
   local msg="$1" log="${2:-}"
   [[ -n "$log" && -s "$log" ]] && msg+=$'\n'"── $log ──"$'\n'"$(tail -n 40 "$log")"
+  msg+=$'\n'"── puerto de Spec2Ship: ${PG_PORT:-?} · clústeres ──"$'\n'"$(pg_lsclusters 2>&1 || true)"
   annotate "$msg"
   exit 1
 }
@@ -79,7 +80,7 @@ fi
 ver="$(PGUSER="$DB_OWNER" pg_psql -d spec2ship -tAc 'SHOW server_version' 2>"$LOGS_DIR/ci-psql.err")" ||
   ci_fail "No se puede consultar la base spec2ship como $DB_OWNER en el puerto $PG_PORT" "$LOGS_DIR/ci-psql.err"
 echo "spec2ship en el puerto $PG_PORT: PostgreSQL $ver"
-(( ${ver%%.*} >= 16 )) || ci_fail "La base spec2ship está en PostgreSQL $ver"
+(( ${ver%%.*} >= 16 )) || ci_fail "La base spec2ship está en PostgreSQL $ver" "$LOGS_DIR/ci-install-postgresql.log"
 
 if [[ -n "$OLD" ]]; then
   pg_lsclusters
