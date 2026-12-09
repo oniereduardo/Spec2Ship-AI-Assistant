@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/core/api";
 import { useT } from "@/core/i18n";
-import { Btn, Field, Seg, inputStyle } from "@/shared/components/Form";
+import { Btn, Field, PasswordInput, Seg, inputStyle } from "@/shared/components/Form";
 import { INTERFACE_KIND, interfaceStatus, vpnBypass } from "../utils/egress";
 
 const box = (ok) => ({
@@ -233,13 +233,11 @@ export default function EgressFields({
                   error={errors["proxy.password"]}
                   hint={hasPassword ? L("Vacía = conservar la guardada.", "Blank = keep the saved one.") : undefined}
                 >
-                  <input
-                    type="password"
-                    autoComplete="off"
+                  <PasswordInput
+                    autoComplete="new-password"
                     value={password}
                     onChange={(e) => onPassword(e.target.value)}
                     placeholder={hasPassword ? L("•••••••• (guardada)", "•••••••• (saved)") : ""}
-                    style={inputStyle}
                   />
                 </Field>
               </div>

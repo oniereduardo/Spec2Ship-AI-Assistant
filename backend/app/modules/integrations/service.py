@@ -2,7 +2,10 @@
 
 Los tokens y credenciales se guardan con services.secrets (llavero del sistema) y nunca se devuelven.
 """
+import http.client
 import json
+import socket
+import ssl
 import sys
 import time
 import urllib.error
@@ -297,11 +300,39 @@ def remove_integration(iid: str):
     return {**_public(iid), "note": "Las claves se borraron de este equipo."}
 
 
+HTTP_TIMEOUT = 8
+
+
 def _http(url: str, headers: dict, data: bytes | None = None, conn_id: str | None = None):
     """GET/POST JSON. Con `conn_id` (GitLab/GitHub) sale por la ruta de esa conexión (S2S-126)."""
     req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **headers})
-    with egress.open_url(conn_id, req, timeout=8) as r:
+    with egress.open_url(conn_id, req, timeout=HTTP_TIMEOUT) as r:
         return json.loads(r.read().decode() or "null")
+
+
+def net_reason(err: BaseException, host: str = "") -> str:
+    """Motivo concreto de un fallo de red (S2S-126): «No se pudo conectar» a secas no distingue un servidor que no
+    completa el TLS (VPN, cortafuegos) de un certificado que no se acepta (proxy que inspecciona HTTPS). Vacío si no
+    se reconoce."""
+    e = err.reason if isinstance(err, urllib.error.URLError) and isinstance(err.reason, BaseException) else err
+    text = str(e)
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return ("su certificado no es válido ({}). Si la ruta pasa por un proxy que inspecciona HTTPS, falta su "
+                "certificado raíz en el sistema").format(e.verify_message or e.reason or "?")
+    if isinstance(e, (TimeoutError, socket.timeout)) or "timed out" in text:
+        if "handshake" in text:
+            return (f"la conexión se abrió, pero el servidor no completó el saludo TLS en {HTTP_TIMEOUT} s (suele "
+                    "ser la red de destino: VPN o cortafuegos)")
+        return f"no respondió en {HTTP_TIMEOUT} s"
+    if isinstance(e, ssl.SSLError):
+        return f"falló el TLS ({e.reason or text})"
+    if isinstance(e, (ConnectionResetError, http.client.RemoteDisconnected, ConnectionAbortedError)):
+        return "el servidor o el proxy cortaron la conexión"
+    if isinstance(e, ConnectionRefusedError):
+        return "rechazó la conexión"
+    if isinstance(e, socket.gaierror):
+        return f"no se encuentra el nombre {host}" if host else "no se encuentra el nombre del servidor"
+    return ""
 
 
 def _test(iid: str) -> tuple[bool, str]:
@@ -331,8 +362,12 @@ def _test(iid: str) -> tuple[bool, str]:
     except urllib.error.HTTPError as e:
         return False, {401: "La clave no es válida o caducó", 403: "La clave no tiene permiso suficiente",
                        404: "No se encontró la cuenta o la dirección"}.get(e.code, f"El servicio respondió {e.code}")
-    except (urllib.error.URLError, TimeoutError, OSError, KeyError, ValueError):
-        return False, f"No se pudo conectar con {conn['name'] if conn else CATALOG[iid]['name']}. Revisa la dirección o tu conexión."
+    except (urllib.error.URLError, TimeoutError, OSError, KeyError, ValueError) as e:
+        name = conn["name"] if conn else CATALOG[iid]["name"]
+        reason = net_reason(e, conn["host"] if conn else "")
+        if reason:
+            return False, f"No se pudo conectar con {name}: {reason}"
+        return False, f"No se pudo conectar con {name}. Revisa la dirección o tu conexión."
     return False, "Integración desconocida"
 
 

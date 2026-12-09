@@ -157,3 +157,49 @@ def test_route_test_explains_a_failed_route(client, corp, monkeypatch) -> None:
     en = client.post(f"/api/integrations/{corp}/egress/test", headers={"X-Orchestrator-Lang": "en"}).json()
     assert en["error"] == "Connection “GitLab del banco”, route network utun4: that network is down"
     assert client.post("/api/integrations/nada/egress/test").status_code == 404
+
+
+def test_api_failure_names_the_real_cause_tls_handshake_timeout(client, monkeypatch) -> None:
+    """Prueba real: un servidor que acepta TCP pero nunca completa el TLS (como un GitLab tras una VPN con problemas).
+    Antes: «No se pudo conectar… Revisa la dirección o tu conexión.», sin el motivo."""
+    from app.modules.integrations import service
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    held: list[socket.socket] = []
+    threading.Thread(target=lambda: held.append(srv.accept()[0]), daemon=True).start()
+    monkeypatch.setattr(service, "HTTP_TIMEOUT", 1)
+    c = client.post("/api/integrations", json={"provider": "gitlab", "name": "GitLab mudo",
+                                               "url": f"https://127.0.0.1:{srv.getsockname()[1]}",
+                                               "token": "glpat-prueba"}).json()
+    try:
+        r = client.post(f"/api/integrations/{c['id']}/test").json()
+        assert r["last_test"]["ok"] is False
+        assert r["last_test"]["detail"] == ("No se pudo conectar con GitLab mudo: la conexión se abrió, pero el servidor "
+                                            "no completó el saludo TLS en 1 s (suele ser la red de destino: VPN o "
+                                            "cortafuegos)")
+        from app.shared.errors_i18n import to_en
+        assert "did not complete the TLS handshake within 1 s" in to_en(r["last_test"]["detail"])
+    finally:
+        client.delete(f"/api/integrations/{c['id']}")
+        for s in held:
+            s.close()
+        srv.close()
+
+
+@pytest.mark.parametrize(("err", "expected"), [
+    (ConnectionResetError(), "el servidor o el proxy cortaron la conexión"),
+    (ConnectionRefusedError(), "rechazó la conexión"),
+    (TimeoutError("timed out"), "no respondió en 8 s"),
+    (socket.gaierror(8, "nodename nor servname provided"), "no se encuentra el nombre gitlab.corp.test"),
+    (ValueError("otra cosa"), ""),
+])
+def test_net_reason_by_kind_of_failure(err, expected) -> None:
+    import ssl
+    import urllib.error
+    from app.modules.integrations.service import net_reason
+    assert net_reason(urllib.error.URLError(err), "gitlab.corp.test") == expected
+    cert = ssl.SSLCertVerificationError(1, "certificate verify failed")
+    cert.verify_message = "unable to get local issuer certificate"
+    assert net_reason(urllib.error.URLError(cert)).startswith(
+        "su certificado no es válido (unable to get local issuer certificate). Si la ruta pasa por un proxy")

@@ -71,3 +71,16 @@ test('S2S-126: los 422 por campo de la API van a su campo', () => {
   assert.deepEqual(apiFieldErrors('texto'), {})
   assert.deepEqual(apiFieldErrors([{ loc: ['body', 'url'], msg: 'x' }]), {})
 })
+
+test('S2S-126: la contraseña del proxy tiene el «ojo» solo mientras se escribe (nunca la guardada)', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const form = await readFile(new URL('../src/shared/components/Form.jsx', import.meta.url), 'utf8')
+  const fields = await readFile(new URL('../src/features/integrations/components/EgressFields.jsx', import.meta.url), 'utf8')
+  const pi = form.slice(form.indexOf('export function PasswordInput'), form.indexOf('export function Field('))
+  assert.match(pi, /type=\{typed && shown \? 'text' : 'password'\}/)
+  assert.match(pi, /\{typed && \(\s*<button\s+type="button"/)
+  assert.match(pi, /aria-pressed=\{shown\}/)
+  assert.match(pi, /if \(!typed\) setShown\(false\)/) // al vaciarlo vuelve a ocultarse
+  assert.match(fields, /<PasswordInput[\s\S]*?value=\{password\}/)
+  assert.doesNotMatch(fields, /type="password"/)
+})

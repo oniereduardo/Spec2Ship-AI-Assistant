@@ -10,6 +10,9 @@ import re
 from ..core import settings
 
 EXACT = {
+    "el servidor o el proxy cortaron la conexión": "the server or the proxy closed the connection",
+    "rechazó la conexión": "refused the connection",
+    "no se encuentra el nombre del servidor": "cannot resolve the server name",
     "Emisión de sesiones desactivada: Enterprise está en vista previa sin validación OIDC del proveedor de identidad (ORCH_ENTERPRISE_PREVIEW=1 solo para pruebas)":
         "Session issuing is disabled: Enterprise is in preview without identity provider OIDC validation (ORCH_ENTERPRISE_PREVIEW=1 for testing only)",
     "No se pudo copiar PostgreSQL: falta pg_dump (instala las herramientas cliente de PostgreSQL 16 o añade su carpeta bin al PATH)":
@@ -374,6 +377,18 @@ TEMPLATES = [
     ("No se pudo conectar con {}. Revisa la dirección o tu conexión.",
      "Could not connect to {0}. Check the address or your connection."),
     ("Conexión «{}», salida por {}: {}", "Connection “{0}”, route {1}: {2}"),
+    # Motivo concreto de un fallo de red al llamar a la API (net_reason)
+    ("su certificado no es válido ({}). Si la ruta pasa por un proxy que inspecciona HTTPS, falta su certificado "
+     "raíz en el sistema",
+     "its certificate is not valid ({0}). If the route goes through a proxy that inspects HTTPS, its root "
+     "certificate is missing on the system"),
+    ("la conexión se abrió, pero el servidor no completó el saludo TLS en {} s (suele ser la red de destino: VPN o "
+     "cortafuegos)",
+     "the connection opened, but the server did not complete the TLS handshake within {0} s (usually the "
+     "destination network: VPN or firewall)"),
+    ("no respondió en {} s", "did not answer within {0} s"),
+    ("falló el TLS ({})", "TLS failed ({0})"),
+    ("no se encuentra el nombre {}", "cannot resolve the name {0}"),
     ("el proxy {} (por la red {})", "proxy {0} (through network {1})"),
     ("el proxy {}", "proxy {0}"),
     ("la red {}", "network {0}"),
