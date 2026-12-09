@@ -3,10 +3,15 @@ pipelines.
 
 Cada proyecto usa su propia conexión (services/git_connections.py): la elegida en el proyecto o, si no, la que
 coincide con el servidor de su remoto. Un token solo se envía al servidor de su conexión.
+
+S2S-126: todo el tráfico hacia GitLab/GitHub (API y `git fetch`) sale por la ruta de su conexión (egress.py). Cada
+remoto se descarga con la ruta de la conexión de su servidor.
 """
 import json
+import os
 import re
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -17,6 +22,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 
+from app.modules.integrations import egress
 from app.modules.integrations import git_connections as gc
 from .repository import session
 from app.core.events import publish
@@ -152,24 +158,99 @@ def repo_status(project_id: str):
             "remotes": _remotes(path), "last_fetch": last_fetch, "task_codes": task_codes}
 
 
+SSH_HELPER = Path(__file__).resolve().parents[4] / "scripts" / "egress_ssh_proxy.py"
+
+
+def _is_ssh(url: str) -> bool:
+    return url.startswith("ssh://") or bool(re.match(r"^[^/:@\s]+@[^/:\s]+:", url)) or bool(re.match(r"^[^/:\s]+:[^/]", url) and "://" not in url)
+
+
+def _ssh_env(path: str, conn_id: str, env: dict[str, str]) -> dict[str, str]:
+    """Remoto SSH por la ruta de la conexión: ProxyCommand con la pasarela (respeta el core.sshCommand del usuario)."""
+    from app.modules.integrations import egress_gateway as gw
+    if env.get("GIT_SSH") and not env.get("GIT_SSH_COMMAND"):
+        raise egress.EgressRouteError(conn_id, "ssh-client", "GIT_SSH")
+    base = env.get("GIT_SSH_COMMAND") or _git(path, "config", "--get", "core.sshCommand").strip() or "ssh"
+    if re.search(r"plink", base, re.I):
+        raise egress.EgressRouteError(conn_id, "ssh-client", base)
+    py = sys.executable.replace("\\", "/")
+    helper = str(SSH_HELPER).replace("\\", "/")
+    out = dict(env)
+    out["S2S_EGRESS_PROXY"] = gw.proxy_url(conn_id)
+    out["GIT_SSH_COMMAND"] = f'{base} -o ProxyCommand="\'{py}\' \'{helper}\' %h %p"'
+    return out
+
+
+def _fetch_plan(project_id: str) -> tuple[str, list[tuple[dict, dict | None]]]:
+    """(ruta, [(remoto, conexión)]): el remoto del proyecto con su conexión y los demás con la de su servidor."""
+    proj, conn, remote, remotes = _resolve(project_id)
+    plan = []
+    for r in remotes:
+        if conn is not None and remote is not None and r["name"] == remote["name"]:
+            plan.append((r, conn))
+        else:
+            plan.append((r, gc.resolve("", [r])[0]))
+    return proj["path"], plan
+
+
+def _raw_remote_urls(path: str) -> dict[str, str]:
+    urls: dict[str, str] = {}
+    for line in _git(path, "remote", "-v").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] not in urls:
+            urls[parts[0]] = parts[1]
+    return urls
+
+
 def repo_fetch(project_id: str):
-    """`git fetch --all --prune`: solo descarga referencias; no toca la copia de trabajo."""
-    path = _project_path(project_id)
-    try:
-        p = subprocess.run(["git", "-C", path, "fetch", "--all", "--prune"], capture_output=True, text=True, timeout=45,
-                           env={**__import__("os").environ, "GIT_TERMINAL_PROMPT": "0"})
-    except subprocess.TimeoutExpired:
-        raise HTTPException(504, "El servidor git no respondió en 45 s (revisa tu red: VPN, proxy o cortafuegos)")
-    if p.returncode != 0:
-        raise HTTPException(502, (p.stderr or p.stdout).strip()[-600:] or "git fetch falló")
+    """Descarga las referencias (no toca la copia de trabajo). Sin rutas de salida: `git fetch --all --prune`, como
+    siempre. Si algún remoto tiene una ruta, cada remoto se descarga por separado con la de su conexión (S2S-126)."""
+    _project_path(project_id)
+    path, plan = _fetch_plan(project_id)
+    base_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if not any(c and egress.uses_gateway(c["id"]) for _, c in plan):
+        try:
+            p = subprocess.run(["git", "-C", path, "fetch", "--all", "--prune"], capture_output=True, text=True,
+                               timeout=45, env=base_env)
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "El servidor git no respondió en 45 s (revisa tu red: VPN, proxy o cortafuegos)")
+        if p.returncode != 0:
+            raise HTTPException(502, (p.stderr or p.stdout).strip()[-600:] or "git fetch falló")
+        output = (p.stderr + p.stdout).strip()
+    else:
+        urls = _raw_remote_urls(path)
+        outputs, errors = [], []
+        for r, c in plan:
+            cid = c["id"] if c else None
+            try:
+                env = egress.git_env(cid, base_env)
+                if cid and egress.uses_gateway(cid) and _is_ssh(urls.get(r["name"], "")):
+                    env = _ssh_env(path, cid, env)
+                p = subprocess.run(["git", "-C", path, "fetch", "--prune", r["name"]], capture_output=True, text=True,
+                                   timeout=45, env=env)
+            except egress.EgressRouteError as e:
+                errors.append(f"Remoto «{r['name']}»: {e.message}")
+                continue
+            except subprocess.TimeoutExpired:
+                errors.append(f"Remoto «{r['name']}»: el servidor git no respondió en 45 s")
+                continue
+            if p.returncode != 0:
+                fail = egress.last_failure(cid) if cid and egress.uses_gateway(cid) else None
+                errors.append(f"Remoto «{r['name']}»: " + (fail.message if fail else (p.stderr or p.stdout).strip()[-400:]
+                                                          or "git fetch falló"))
+            else:
+                outputs.append((p.stderr + p.stdout).strip())
+        if errors:
+            raise HTTPException(502, " · ".join(errors))
+        output = "\n".join(o for o in outputs if o)
     _cache.pop(project_id, None)
     publish("repo.fetched", {"project_id": project_id})
-    return {"ok": True, "output": (p.stderr + p.stdout).strip()[-2000:]}
+    return {"ok": True, "output": output[-2000:]}
 
 
-def _gl(base: str, token: str, path: str):
+def _gl(base: str, token: str, path: str, conn_id: str | None = None):
     req = urllib.request.Request(f"{base}/api/v4{path}", headers={"PRIVATE-TOKEN": token, "User-Agent": "ai-orchestrator"})
-    with urllib.request.urlopen(req, timeout=6) as r:
+    with egress.open_url(conn_id, req, timeout=6) as r:
         return json.loads(r.read().decode() or "null")
 
 
@@ -203,9 +284,11 @@ def _gitlab_data(project_id: str, conn: dict, remote: dict | None, refresh: bool
         return hit[1]
     pid = urllib.parse.quote(remote["path"], safe="")
     try:
-        proj = _gl(base, token, f"/projects/{pid}")
-        mrs = _gl(base, token, f"/projects/{pid}/merge_requests?state=opened&per_page=20&order_by=updated_at")
-        pipes = _gl(base, token, f"/projects/{pid}/pipelines?per_page=12")
+        proj = _gl(base, token, f"/projects/{pid}", conn["id"])
+        mrs = _gl(base, token, f"/projects/{pid}/merge_requests?state=opened&per_page=20&order_by=updated_at", conn["id"])
+        pipes = _gl(base, token, f"/projects/{pid}/pipelines?per_page=12", conn["id"])
+    except egress.EgressRouteError as e:
+        return {"configured": True, "connection": info, "error": e.message, "egress_error": e.code}
     except urllib.error.HTTPError as e:
         msg = {401: f"El token de «{conn['name']}» no es válido o caducó",
                403: f"El token de «{conn['name']}» no tiene permiso de lectura (read_api)",
@@ -246,10 +329,10 @@ def _github_host(api: str) -> str:
     return gc.host_of("github", api)
 
 
-def _gh(api: str, token: str, path: str):
+def _gh(api: str, token: str, path: str, conn_id: str | None = None):
     req = urllib.request.Request(f"{api}{path}", headers={"Authorization": f"Bearer {token}", "User-Agent": "ai-orchestrator",
                                                            "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=6) as r:
+    with egress.open_url(conn_id, req, timeout=6) as r:
         return json.loads(r.read().decode() or "null")
 
 
@@ -266,9 +349,11 @@ def _github_data(project_id: str, conn: dict, remote: dict | None, refresh: bool
         return hit[1]
     slug = remote["path"]
     try:
-        repo = _gh(api, token, f"/repos/{slug}")
-        pulls = _gh(api, token, f"/repos/{slug}/pulls?state=open&per_page=20&sort=updated&direction=desc")
-        runs = (_gh(api, token, f"/repos/{slug}/actions/runs?per_page=12") or {}).get("workflow_runs", [])
+        repo = _gh(api, token, f"/repos/{slug}", conn["id"])
+        pulls = _gh(api, token, f"/repos/{slug}/pulls?state=open&per_page=20&sort=updated&direction=desc", conn["id"])
+        runs = (_gh(api, token, f"/repos/{slug}/actions/runs?per_page=12", conn["id"]) or {}).get("workflow_runs", [])
+    except egress.EgressRouteError as e:
+        return {"configured": True, "provider": "github", "connection": info, "error": e.message, "egress_error": e.code}
     except urllib.error.HTTPError as e:
         msg = {401: f"El token de «{conn['name']}» no es válido o caducó",
                403: f"El token de «{conn['name']}» no tiene permiso de lectura del repositorio",

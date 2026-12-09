@@ -124,6 +124,8 @@ async def lifespan(_: FastAPI):
         yield
     finally:
         await git_watcher.stop()
+        from .modules.integrations import egress_gateway  # S2S-126: arranca en la primera ruta usada; se cierra aquí
+        egress_gateway.stop()
 
 
 def create_app() -> FastAPI:

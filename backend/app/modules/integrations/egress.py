@@ -1,0 +1,149 @@
+"""S2S-126: único punto de salida del backend hacia GitLab/GitHub, por la ruta de cada conexión.
+
+- `open_url(conn_id, req, timeout)`: con la ruta «system» (o sin conexión) es `urllib.request.urlopen`, como siempre.
+  Con otra ruta va por la pasarela local (egress_gateway) con el token de la conexión y sin los proxies del entorno.
+- `git_env(conn_id, env)`: el entorno de un proceso git para que su tráfico HTTP(S) salga por la ruta de la conexión.
+  El token va solo en el entorno de ese proceso (nunca en argv, que ve cualquier usuario con `ps`).
+
+Cualquier fallo de la ruta es `EgressRouteError`, con un mensaje que nombra la conexión y la ruta: nunca se intenta
+otra salida.
+"""
+from __future__ import annotations
+
+import base64
+import ssl
+import urllib.error
+import urllib.request
+from typing import Any
+
+from app.modules.integrations import egress_gateway as gw
+from app.modules.integrations import git_connections as gc
+
+# Motivo tras «Conexión «X», salida por <ruta>: …» (la ruta ya va en el prefijo; frases fijas, traducidas en errors_i18n)
+MESSAGES = {
+    "interface-missing": "esa red no está en este equipo (¿VPN desconectada?)",
+    "interface-down": "esa red está desactivada",
+    "interface-no-ip": "esa red no tiene dirección IP",
+    "interface-family": "el servidor no tiene direcciones alcanzables por esa red",
+    "interface-route": "el sistema no deja salir por esa red hacia ese servidor",
+    "dns": "no se pudo resolver el servidor",
+    "connect": "no se pudo conectar con el servidor",
+    "proxy-unreachable": "el proxy no responde",
+    "proxy-auth-required": "el proxy pide usuario y contraseña",
+    "proxy-auth-method": "el proxy pide otro método de autenticación",
+    "proxy-auth": "el proxy rechaza el usuario o la contraseña",
+    "proxy-connect": "el proxy no abrió la conexión con el servidor",
+    "gateway": "la pasarela de salida no respondió",
+    "ssh-client": "el cliente SSH configurado no admite ProxyCommand (usa OpenSSH, no plink ni GIT_SSH)",
+}
+
+
+class EgressRouteError(OSError):
+    """La ruta de salida de una conexión falló. `code` estable; `message` legible, sin secretos."""
+
+    def __init__(self, conn_id: str, code: str, detail: str = "") -> None:
+        self.conn_id, self.code, self.detail = conn_id, code, detail
+        conn = gc.get(conn_id) or {}
+        self.message = (f"Conexión «{conn.get('name') or conn_id}», salida por {route_label(conn_id)}: "
+                        + MESSAGES.get(code, MESSAGES["gateway"]))
+        super().__init__(self.message)
+
+
+def route_label(conn_id: str) -> str:
+    r = gc.egress(conn_id)
+    if r["mode"] == "interface":
+        return f"la red {r['interface']}"
+    if r["mode"] == "proxy":
+        p = r["proxy"]
+        via = f" (por la red {p['via_interface']})" if p.get("via_interface") else ""
+        return f"el proxy {p['host']}:{p['port']}{via}"
+    return "el sistema"
+
+
+def uses_gateway(conn_id: str | None) -> bool:
+    return bool(conn_id) and gc.egress(conn_id)["mode"] != "system"
+
+
+class _ToGateway(urllib.request.BaseHandler):
+    """Envía cada petición a la pasarela con el token de la conexión (sin excepciones por no_proxy ni del sistema)."""
+
+    handler_order = 100
+
+    def __init__(self, conn_id: str) -> None:
+        self.port = gw.start()
+        self.auth = "Basic " + base64.b64encode(f"{gw.USER}:{gw.token_for(conn_id)}".encode()).decode()
+
+    def _apply(self, req: urllib.request.Request) -> urllib.request.Request:
+        if not req.has_proxy():
+            req.add_header("Proxy-Authorization", self.auth)
+            req.set_proxy(f"127.0.0.1:{self.port}", req.type)
+        return req
+
+    http_request = _apply
+    https_request = _apply
+
+
+def _translate(conn_id: str, err: BaseException) -> EgressRouteError | None:
+    """Un fallo de la pasarela (502 con su código, túnel rechazado) → EgressRouteError con el motivo."""
+    text = str(getattr(err, "reason", "") or err)
+    code = ""
+    if isinstance(err, urllib.error.HTTPError):
+        code = err.headers.get("X-S2S-Egress-Error", "") if err.headers else ""
+    if not code and ("Tunnel connection failed" in text or "502" in text):
+        code = (gw.last_error(conn_id) or {}).get("code", "gateway")
+    if not code:
+        return None
+    detail = (gw.last_error(conn_id) or {}).get("detail", "")
+    return EgressRouteError(conn_id, code, detail)
+
+
+def open_url(conn_id: str | None, req: urllib.request.Request | str, timeout: float = 10,
+             context: ssl.SSLContext | None = None) -> Any:
+    """`urlopen` por la ruta de la conexión."""
+    if not uses_gateway(conn_id):
+        if context is not None:
+            return urllib.request.urlopen(req, timeout=timeout, context=context)
+        return urllib.request.urlopen(req, timeout=timeout)
+    assert conn_id
+    handlers: list[urllib.request.BaseHandler] = [urllib.request.ProxyHandler({}), _ToGateway(conn_id)]
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    try:
+        return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        mapped = _translate(conn_id, e)
+        if mapped:
+            raise mapped from None
+        raise
+    except (urllib.error.URLError, OSError) as e:
+        mapped = _translate(conn_id, e)
+        if mapped:
+            raise mapped from None
+        raise
+
+
+def git_env(conn_id: str | None, env: dict[str, str]) -> dict[str, str]:
+    """Entorno de un git para que salga por la ruta de la conexión. Con «system», el mismo entorno."""
+    out = dict(env)
+    if not uses_gateway(conn_id):
+        return out
+    assert conn_id
+    url = gw.proxy_url(conn_id)
+    for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+        out[k] = url
+    for k in ("no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY"):
+        out.pop(k, None)
+    # http.proxy del usuario (~/.gitconfig) mandaría sobre el entorno: se fija para este proceso, también por entorno
+    # git solo admite entradas entre comillas simples en GIT_CONFIG_PARAMETERS (shlex.quote no siempre las pone)
+    param = "'" + f"http.proxy={url}".replace("'", "'\\''") + "'"
+    prev = out.get("GIT_CONFIG_PARAMETERS", "").strip()
+    out["GIT_CONFIG_PARAMETERS"] = f"{prev} {param}".strip()
+    return out
+
+
+def last_failure(conn_id: str | None) -> EgressRouteError | None:
+    """Tras un git que falló: el último fallo de la ruta de esa conexión, si lo hubo."""
+    if not conn_id:
+        return None
+    e = gw.last_error(conn_id)
+    return EgressRouteError(conn_id, e["code"], e.get("detail", "")) if e else None

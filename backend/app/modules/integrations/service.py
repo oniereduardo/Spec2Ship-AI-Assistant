@@ -3,6 +3,8 @@
 Los tokens y credenciales se guardan con services.secrets (llavero del sistema) y nunca se devuelven.
 """
 import json
+import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +18,9 @@ from app.core import settings
 from app.core.events import publish
 from .repository import session
 from app.modules.integrations import git_connections as gc
+from app.modules.integrations import egress
+from app.modules.integrations import egress_gateway as gw
+from app.modules.integrations import net_interfaces as ni
 from app.modules.integrations import providers as pv
 from app.core import secrets
 
@@ -95,6 +100,7 @@ def _public_git(conn: dict, used: dict | None = None) -> dict:
             "configured": configured, "fields": ["name", "url", "token"], "store": secrets.store(), "last_test": last,
             "capabilities": list(cat.get("capabilities", ["git"])),
             "options": opts,
+            "egress": gc.egress_public(conn["id"]), "egress_label": egress.route_label(conn["id"]),
             "keys": [{"field": "token", "key": conn["token_key"], "where": where,
                       "entry": f"{secrets.SERVICE} › {conn['token_key']}" if where == "keyring" else None}],
             "projects": (used or {}).get(conn["id"], [])}
@@ -159,6 +165,8 @@ class IntegrationIn(BaseModel):
     client_secret: Optional[str] = Field(None, max_length=300)
     refresh_token: Optional[str] = Field(None, max_length=1000)
     options: Optional[dict] = None
+    egress: Optional[dict] = None  # S2S-126: ruta de salida (solo GitLab/GitHub)
+    proxy_password: Optional[str] = Field(None, max_length=500)  # vacía = conservar la guardada
 
 
 def _get(iid: str) -> dict:
@@ -171,13 +179,40 @@ def _get(iid: str) -> dict:
     return CATALOG[iid]
 
 
+def _known_interfaces(conn_id: str | None) -> set[str]:
+    """Redes del equipo, más las que la conexión ya tenía guardadas (p. ej. la VPN, desconectada ahora): así se puede
+    editar el resto de la conexión sin la VPN conectada."""
+    known = {i.id for i in ni.list_interfaces()}
+    if conn_id:
+        r = gc.egress(conn_id)
+        known |= {r.get("interface", ""), (r.get("proxy") or {}).get("via_interface", "")} - {""}
+    return known
+
+
+def _check_egress(conn_id: str | None, route: dict, password: str | None) -> set[str]:
+    """Valida la ruta antes de cambiar nada. Error por campo (422) con el formato de FastAPI más `field`."""
+    known = _known_interfaces(conn_id)
+    try:
+        gc.validate_egress(conn_id or "", route, password, known)
+    except gc.EgressInvalid as e:
+        raise HTTPException(422, [{"loc": ["body", "egress", *e.field.split(".")], "field": e.field,
+                                   "msg": str(e), "type": "value_error"}]) from None
+    return known
+
+
 def save_integration(iid: str, body: IntegrationIn):
     c = _get(iid)
     data = body.model_dump(exclude_none=True)
     if _is_git(iid):
         if "url" in data and not data["url"].startswith("https://"):
             raise HTTPException(400, "La dirección debe empezar por https://")
+        route = password = known = None
+        if "egress" in data or data.get("proxy_password"):
+            route, password = data.get("egress") or gc.egress(iid), data.get("proxy_password") or None
+            known = _check_egress(iid, route, password)
         conn = gc.update(iid, url=data.get("url"), name=data.get("name"))
+        if route is not None:
+            gc.set_egress(iid, route, password, known)
         if "token" in data:
             secrets.put(conn["token_key"], data["token"])
         if "options" in data and isinstance(data["options"], dict):
@@ -221,15 +256,21 @@ class ConnectionIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
     url: str = Field(..., max_length=300)
     token: str = Field("", max_length=500)
+    egress: Optional[dict] = None
+    proxy_password: Optional[str] = Field(None, max_length=500)
 
 
 def add_connection(body: ConnectionIn):
     """Otra conexión de GitLab o GitHub (otro servidor u otra cuenta en el mismo servidor)."""
     if not body.url.startswith("https://"):
         raise HTTPException(400, "La dirección debe empezar por https://")
+    password = body.proxy_password or None
+    known = _check_egress(None, body.egress, password) if body.egress else None
     conn = gc.create(body.provider, body.name, body.url)
     if body.token:
         secrets.put(conn["token_key"], body.token)
+    if body.egress:
+        gc.set_egress(conn["id"], body.egress, password, known)
     publish("integration.updated", {"id": conn["id"], "created": True})
     return _public(conn["id"])
 
@@ -255,9 +296,10 @@ def remove_integration(iid: str):
     return {**_public(iid), "note": "Las claves se borraron de este equipo."}
 
 
-def _http(url: str, headers: dict, data: bytes | None = None):
+def _http(url: str, headers: dict, data: bytes | None = None, conn_id: str | None = None):
+    """GET/POST JSON. Con `conn_id` (GitLab/GitHub) sale por la ruta de esa conexión (S2S-126)."""
     req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **headers})
-    with urllib.request.urlopen(req, timeout=8) as r:
+    with egress.open_url(conn_id, req, timeout=8) as r:
         return json.loads(r.read().decode() or "null")
 
 
@@ -266,11 +308,11 @@ def _test(iid: str) -> tuple[bool, str]:
     conn = gc.get(iid)
     try:
         if conn and conn["provider"] == "gitlab":
-            me = _http(f"{conn['url']}/api/v4/user", {"PRIVATE-TOKEN": gc.token(conn)})
+            me = _http(f"{conn['url']}/api/v4/user", {"PRIVATE-TOKEN": gc.token(conn)}, conn_id=conn["id"])
             return True, f"Conectado como {me.get('username')}"
         if conn and conn["provider"] == "github":
             me = _http(f"{conn['url']}/user", {"Authorization": f"Bearer {gc.token(conn)}",
-                                               "Accept": "application/vnd.github+json"})
+                                               "Accept": "application/vnd.github+json"}, conn_id=conn["id"])
             return True, f"Conectado como {me.get('login')}"
         if iid == "basecamp":
             creds = basecamp_credentials()
@@ -283,6 +325,8 @@ def _test(iid: str) -> tuple[bool, str]:
             return True, f"Conectado como {me.get('name')}"
         if iid in pv.PROVIDER_SPECS:
             return pv.test_provider(iid)
+    except egress.EgressRouteError as e:  # la ruta de salida de la conexión, no la clave (S2S-126)
+        return False, e.message
     except urllib.error.HTTPError as e:
         return False, {401: "La clave no es válida o caducó", 403: "La clave no tiene permiso suficiente",
                        404: "No se encontró la cuenta o la dirección"}.get(e.code, f"El servicio respondió {e.code}")
@@ -299,6 +343,45 @@ def test_integration(iid: str):
     _last_test[iid] = {"ok": ok, "detail": detail, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     publish("integration.tested", {"id": iid, "ok": ok})
     return _public(iid)
+
+
+def list_network_interfaces():
+    """Redes del equipo para elegir la salida de una conexión (S2S-126)."""
+    return {"interfaces": [i.as_dict() for i in ni.list_interfaces()], "platform": sys.platform}
+
+
+def test_egress(iid: str):
+    """Prueba la ruta guardada de una conexión: abre una conexión con su servidor por esa ruta (interfaz e IP local,
+    latencia, proxy y su autenticación) y, si hay token, llama a la API por la misma ruta."""
+    conn = gc.get(iid)
+    if conn is None:
+        raise HTTPException(404, f"No existe la conexión «{iid}»: créala en Ajustes › Integraciones")
+    u = urllib.parse.urlsplit(conn["url"])
+    host, port = u.hostname or conn["host"], u.port or 443
+    route = gc.egress(iid)
+    out = {"id": iid, "mode": route["mode"], "route": egress.route_label(iid), "host": host, "port": port,
+           "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    t0 = time.monotonic()
+    try:
+        sock, info = gw.dial_info(iid, host, port)
+        sock.close()
+    except ni.EgressError as e:
+        err = egress.EgressRouteError(iid, e.code, e.detail)
+        return {**out, "ok": False, "stage": "route", "code": e.code, "error": err.message}
+    except OSError:
+        err = egress.EgressRouteError(iid, "connect")
+        return {**out, "ok": False, "stage": "route", "code": "connect", "error": err.message}
+    out.update(latency_ms=round((time.monotonic() - t0) * 1000), local_ip=info.get("local_ip", ""),
+               remote_ip=info.get("remote_ip", ""), interface=info.get("interface", ""),
+               interface_label=info.get("label", ""))
+    if route["mode"] == "proxy":
+        out["proxy_auth"] = route["proxy"]["auth"]
+    if not gc.configured(conn):
+        return {**out, "ok": True, "stage": "route", "api": None}
+    ok, detail = _test(iid)
+    _last_test[iid] = {"ok": ok, "detail": detail, "at": out["at"]}
+    publish("integration.tested", {"id": iid, "ok": ok})
+    return {**out, "ok": ok, "stage": "api", "api": {"ok": ok, "detail": detail}}
 
 
 def list_provider_items(iid: str, query: str = "", limit: int = 20):

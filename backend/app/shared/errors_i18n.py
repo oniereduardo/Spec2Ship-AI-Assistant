@@ -39,6 +39,34 @@ EXACT = {
     "Basecamp no está configurado: añade sus credenciales en Ajustes › Integraciones":
         "Basecamp is not configured: add its credentials in Settings › Integrations",
     "Basecamp no respondió en 3 minutos": "Basecamp did not respond within 3 minutes",
+    # S2S-126: motivos de fallo de la ruta de salida y validación
+    "el sistema": "the system",
+    "esa red no está en este equipo (¿VPN desconectada?)": "that network is not on this computer (VPN disconnected?)",
+    "esa red está desactivada": "that network is down",
+    "esa red no tiene dirección IP": "that network has no IP address",
+    "el servidor no tiene direcciones alcanzables por esa red": "the server has no addresses reachable through that network",
+    "el sistema no deja salir por esa red hacia ese servidor": "the system does not allow reaching that server through that network",
+    "no se pudo resolver el servidor": "the server name could not be resolved",
+    "no se pudo conectar con el servidor": "could not connect to the server",
+    "el proxy no responde": "the proxy is not responding",
+    "el proxy pide usuario y contraseña": "the proxy requires a username and password",
+    "el proxy pide otro método de autenticación": "the proxy requires another authentication method",
+    "el proxy rechaza el usuario o la contraseña": "the proxy rejected the username or password",
+    "el proxy no abrió la conexión con el servidor": "the proxy did not open the connection to the server",
+    "la pasarela de salida no respondió": "the outbound gateway did not respond",
+    "el cliente SSH configurado no admite ProxyCommand (usa OpenSSH, no plink ni GIT_SSH)":
+        "the configured SSH client does not support ProxyCommand (use OpenSSH, not plink or GIT_SSH)",
+    "el servidor git no respondió en 45 s": "the git server did not respond within 45 s",
+    "git fetch falló": "git fetch failed",
+    "Ruta de salida no válida": "Invalid route",
+    "Elige una red del equipo": "Choose a network on this computer",
+    "Escribe solo el nombre o la IP del proxy, sin http://, ruta ni usuario":
+        "Enter only the proxy name or IP, without http://, path or user",
+    "El puerto del proxy va de 1 a 65535": "The proxy port must be between 1 and 65535",
+    "Escribe el usuario del proxy": "Enter the proxy username",
+    "Escribe el usuario del proxy (sin «:»)": "Enter the proxy username (without “:”)",
+    "Escribe la contraseña del proxy": "Enter the proxy password",
+    "La contraseña del proxy tiene caracteres no válidos": "The proxy password has invalid characters",
     "Cambiar el arranque automático exige confirmación explícita": "Changing start at login requires explicit confirmation",
     "El artefacto no está en la papelera": "The artifact is not in the trash",
     "El agente indicado no está configurado": "The selected agent is not configured",
@@ -336,19 +364,31 @@ TEMPLATES = [
     # S2S-108: rol requerido y hook pre-commit
     ("Rol «{}» desconocido. Roles válidos: {}", "Unknown role «{0}». Valid roles: {1}"),
     ("Nombre de base no válido: {}", "Invalid database name: {0}"),  # S2S-114
+    # S2S-126: ruta de salida por conexión (los valores se traducen a su vez: ruta y motivo)
+    ("Remoto «{}»: {}", "Remote “{0}”: {1}"),
+    ("Conexión «{}», salida por {}: {}", "Connection “{0}”, route {1}: {2}"),
+    ("el proxy {} (por la red {})", "proxy {0} (through network {1})"),
+    ("el proxy {}", "proxy {0}"),
+    ("la red {}", "network {0}"),
+    ("La red «{}» no está en este equipo (¿VPN desconectada?)", "Network “{0}” is not on this computer (VPN disconnected?)"),
+    ("Modo de salida desconocido: {}", "Unknown route mode: {0}"),
+    ("Autenticación desconocida: {}", "Unknown authentication: {0}"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]
 
 
 def to_en(msg: str) -> str:
-    """Traducción al inglés; si el mensaje no está en el catálogo se devuelve tal cual."""
+    """Traducción al inglés; si el mensaje no está en el catálogo se devuelve tal cual. Los valores de una plantilla
+    se traducen también (p. ej. la ruta y el motivo de un fallo de salida), y los tramos unidos por « · », cada uno."""
     if msg in EXACT:
         return EXACT[msg]
     for rx, en in _COMPILED:
         m = rx.match(msg)
-        if m:
-            return en.format(*m.groups())
+        if m and not any(" · " in g for g in m.groups()):
+            return en.format(*(to_en(g) for g in m.groups()))
+    if " · " in msg:
+        return " · ".join(to_en(part) for part in msg.split(" · "))
     return msg
 
 
@@ -364,4 +404,11 @@ def lang_of(headers) -> str:
 
 
 def localize(msg, headers):
-    return to_en(msg) if isinstance(msg, str) and lang_of(headers) == "en" else msg
+    if lang_of(headers) != "en":
+        return msg
+    if isinstance(msg, str):
+        return to_en(msg)
+    if isinstance(msg, list):  # errores por campo (422): se traduce cada «msg»
+        return [{**d, "msg": to_en(d["msg"])} if isinstance(d, dict) and isinstance(d.get("msg"), str) else d
+                for d in msg]
+    return msg
