@@ -26,6 +26,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - La contraseña nunca va en la línea de comandos de ningún proceso.
 
 ### Corregido
+- **`uninstall.ps1` no podía borrar la carpeta de datos (`S2S-114`):** parar el backend no bastaba. Seguían usando la carpeta el Python base que lanza el `python.exe` del venv (p. ej. el MCP de Spec2Ship abierto por un agente), procesos con una DLL o un `.pyd` cargado de ella y programas con archivos abiertos.
+  - Antes de quitar nada, el desinstalador busca quién usa la carpeta: por ruta, por módulos cargados y con el Restart Manager de Windows para los archivos abiertos.
+  - Cierra lo que es de Spec2Ship (Python, Node, git) y nombra el resto con su PID y su ventana. Con `-Yes` sale sin tocar nada; sin `-Yes` espera a que lo cierres.
+  - Si aun así queda la carpeta, por ejemplo porque una terminal o un editor está abierto dentro, lo explica y lista los archivos que quedan.
+  - El CI lo prueba con un programa ajeno que tiene un archivo abierto y con un Python que tiene una DLL cargada de la carpeta.
 - **Instalador de macOS y Linux (`S2S-119`):**
   - Igual que en Windows, pregunta primero por todo lo que falta y después lo instala con una barra de progreso: porcentaje, tiempo y lo que suele tardar.
   - Sin terminal (CI, registro) muestra un aviso cada 30 s. Las dependencias del backend y del panel también muestran progreso; antes pasaban minutos sin que se viera nada.

@@ -281,6 +281,32 @@ jobs:
           & "$env:ORCH_ROOT\app\uninstall.ps1" -DryRun
           if ($LASTEXITCODE -ne 0) { Fail "uninstall.ps1 -DryRun salió con $LASTEXITCODE" }
           if (-not (Test-Path "$env:ORCH_ROOT\config.json")) { Fail '-DryRun no debe borrar nada' }
+          # Procesos que siguen usando la carpeta tras parar el backend. Las rutas van por variable de entorno, no en la
+          # línea de órdenes, como el Python base que lanza el python.exe del venv o un editor con un archivo abierto.
+          # 1) Un programa ajeno con un archivo abierto: se nombra con su PID y no se quita nada
+          "x" | Set-Content "$env:ORCH_ROOT\ci-lock.txt"
+          $env:S2S_LOCK_FILE = "$env:ORCH_ROOT\ci-lock.txt"
+          $holder = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command',
+            '$f = [IO.File]::Open($env:S2S_LOCK_FILE, ''Open'', ''Read'', ''None''); Start-Sleep -Seconds 600'
+          Start-Sleep -Seconds 3
+          $out = & "$env:ORCH_ROOT\app\uninstall.ps1" -Yes *>&1 | Out-String
+          $rc = $LASTEXITCODE
+          Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+          Write-Host $out
+          if ($rc -ne 1 -or $out -notmatch "PID $($holder.Id)\b") { Fail "con un archivo abierto por otro programa debía nombrarlo (PID $($holder.Id)) y salir con 1; salió con ${rc}" }
+          if (-not (Test-Path "$env:ORCH_ROOT\config.json")) { Fail 'con un archivo abierto por otro programa no debía quitar nada' }
+          Remove-Item "$env:ORCH_ROOT\ci-lock.txt" -Force
+          # 2) Un Python con una DLL cargada de la carpeta: es de Spec2Ship, se cierra y la carpeta se borra
+          # El Python de setup-python, fuera de la carpeta (el del venv estaría dentro y ya se cerraría por su ruta)
+          $basePy = Join-Path $env:pythonLocation 'python.exe'
+          $dll = Get-ChildItem $env:pythonLocation -Filter 'python3.dll' | Select-Object -First 1
+          if (-not $dll) { Fail 'no se encontró python3.dll para simular un proceso con una DLL de la carpeta' }
+          Copy-Item $dll.FullName "$env:ORCH_ROOT\ci-lock.dll"
+          $env:S2S_LOCK_FILE = "$env:ORCH_ROOT\ci-lock.dll"
+          $py = Start-Process $basePy -PassThru -WindowStyle Hidden -ArgumentList '-c',
+            '"import ctypes, os, time; ctypes.WinDLL(os.environ[''S2S_LOCK_FILE'']); time.sleep(600)"'
+          Start-Sleep -Seconds 3
+          if ($py.HasExited) { Fail 'el Python que simula el bloqueo terminó antes de tiempo' }
           $out = & "$env:ORCH_ROOT\app\uninstall.ps1" -Yes *>&1 | Out-String
           $rc = $LASTEXITCODE
           Write-Host $out
