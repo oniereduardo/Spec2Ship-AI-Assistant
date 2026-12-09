@@ -64,8 +64,14 @@ En macOS y Linux, `install.sh` funciona así:
 - Pregunta primero por todo lo que falta y después lo instala con Homebrew, apt, dnf o pacman. Muestra una barra de progreso con el porcentaje, el tiempo que lleva y lo que suele tardar, también mientras instala las dependencias del backend y del panel.
 - La salida de cada paso queda en `$ORCH_ROOT/logs/install-<paso>.log`.
 - Si hace falta `sudo`, pide la contraseña una sola vez, al principio.
+- Siempre instala PostgreSQL 16 o superior y Git 2.29 o superior, aunque tu sistema traiga versiones anteriores. Antes de instalar te dice qué repositorio oficial va a añadir, y solo lo añade si aceptas:
+  - Ubuntu 22.04, Debian 12 y anteriores: el de postgresql.org (`apt.postgresql.org`).
+  - RHEL, Rocky y AlmaLinux: el de postgresql.org (`postgresql16-server`).
+  - Ubuntu con un Git antiguo (20.04): el PPA oficial `ppa:git-core/ppa`.
+  - Si postgresql.org ya no publica para tu versión del sistema (Ubuntu 20.04), te avisa y sigue con SQLite.
+- La pregunta de PostgreSQL viene marcada en «Sí», como en Windows.
 - Si eliges PostgreSQL, lo deja listo para Spec2Ship:
-  - Arranca el servicio. En Fedora y Arch también inicializa el clúster.
+  - Arranca el servicio. En Fedora, RHEL y Arch también inicializa el clúster.
   - En Linux, crea tu usuario de PostgreSQL con una contraseña generada, guardada en `~/.pgpass`.
   - Crea la base `spec2ship`.
 

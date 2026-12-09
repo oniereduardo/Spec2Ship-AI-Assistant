@@ -31,6 +31,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - Los instaladores de Windows, macOS y Linux piden ahora Git 2.29 o superior y ofrecen actualizarlo antes de descargar el código. En Windows usan `winget upgrade` (o instalan la versión actual si ese Git no lo instaló winget). Si el PATH usa antes un Git antiguo, dicen cuál es y cómo quitarlo.
   - `orch update` y la actualización desde el panel avisan de un Git antiguo en lugar de fallar al descargar.
   - El CI comprueba con Git real que el mínimo clona, trae los tags, se ancla a uno y hace `pull`, y que la 2.28 no lo consigue.
+- **PostgreSQL 16 y Git 2.29 en cualquier Linux habitual (`S2S-125`):**
+  - En Ubuntu 22.04 (PostgreSQL 14), Debian 12 (15) y RHEL, Rocky y AlmaLinux 9 (13), el instalador instalaba esa versión, avisaba de que no era la 16 y Spec2Ship se quedaba en SQLite.
+  - Ahora añade el repositorio oficial de postgresql.org e instala PostgreSQL 16 junto al que ya hubiera. El antiguo no se toca. Antes de instalar dice qué repositorio va a añadir, y solo lo añade si aceptas.
+  - En Ubuntu 20.04, Git 2.25 no podía descargar Spec2Ship. Ahora se actualiza desde el PPA oficial `git-core`.
+  - Si postgresql.org ya no publica para tu versión del sistema, avisa y no deja una fuente rota en apt.
+  - El instalador usa el `psql` del PostgreSQL 16 aunque el del `PATH` sea más antiguo.
+  - Con dos PostgreSQL en el mismo equipo, el usuario y la base `spec2ship` se crean en el de Spec2Ship. Antes podían acabar en el que ocupaba el 5432.
+  - En macOS y Linux la pregunta de PostgreSQL viene marcada en «Sí», como en Windows.
+  - El CI lo comprueba en contenedores limpios de Debian 12, Ubuntu 22.04 (con un PostgreSQL 14 en el 5432), AlmaLinux 9 y Ubuntu 20.04.
 - **Una `PGPASSWORD` antigua ya no deja a Spec2Ship en SQLite (`S2S-124`):**
   - PostgreSQL usa antes la variable de entorno `PGPASSWORD` que la contraseña guardada en `pgpass`. Si el equipo tenía una `PGPASSWORD` de sistema con otra contraseña, Spec2Ship se quedaba en SQLite con «PostgreSQL rechaza la contraseña», y guardarla desde el panel no lo arreglaba.
   - Ahora, si PostgreSQL rechaza esa variable pero acepta la contraseña guardada, Spec2Ship la ignora y avisa en la tarjeta *Base de datos*. No borra ni cambia la variable: puede usarla otro programa.

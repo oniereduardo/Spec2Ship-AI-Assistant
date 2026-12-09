@@ -529,23 +529,26 @@ scan_python() {
   fi
 }
 
+# S2S-125: el psql más nuevo entre el del PATH y las rutas conocidas (Debian/Ubuntu y PGDG instalan el 16 junto a uno
+# antiguo, y en RHEL el del PGDG no está en el PATH). S2S_PSQL_CANDIDATES (aunque sea vacío) sustituye la lista.
+PSQL_CANDIDATES_DEFAULT="/opt/homebrew/opt/postgresql@16/bin/psql /usr/local/opt/postgresql@16/bin/psql /opt/homebrew/bin/psql /usr/lib/postgresql/*/bin/psql /usr/pgsql-*/bin/psql"
 scan_postgres() {
   PG_STATUS="missing"; PG_VER=""; PG_BIN=""
-  local cand=""
-  if command -v psql >/dev/null 2>&1; then
-    cand="$(command -v psql)"
-  else
-    for p in /opt/homebrew/opt/postgresql@16/bin/psql /usr/local/opt/postgresql@16/bin/psql /opt/homebrew/bin/psql /usr/lib/postgresql/16/bin/psql; do
-      if [[ -x "$p" ]]; then cand="$p"; break; fi
-    done
-  fi
+  local cand="" c raw ver
+  local list=()
+  command -v psql >/dev/null 2>&1 && list+=("$(command -v psql)")
+  for c in ${S2S_PSQL_CANDIDATES-$PSQL_CANDIDATES_DEFAULT}; do
+    [[ -x "$c" ]] && list+=("$c")
+  done
+  for c in ${list[@]+"${list[@]}"}; do
+    raw="$("$c" --version 2>/dev/null || true)"
+    [[ "$raw" =~ ([0-9]+(\.[0-9]+)*) ]] || continue
+    ver="${BASH_REMATCH[1]}"
+    if [[ -z "$cand" ]] || ! version_gte "$PG_VER" "$ver"; then cand="$c"; PG_VER="$ver"; fi
+  done
+  [[ -z "$cand" && ${#list[@]} -gt 0 ]] && cand="${list[0]}"
   if [[ -n "$cand" ]]; then
     PG_BIN="$cand"
-    local raw
-    raw="$("$cand" --version 2>/dev/null || true)"
-    if [[ "$raw" =~ ([0-9]+(\.[0-9]+)*) ]]; then
-      PG_VER="${BASH_REMATCH[1]}"
-    fi
     if version_gte "$PG_VER" "$MIN_POSTGRES"; then
       PG_STATUS="ok"
     else
@@ -627,6 +630,128 @@ show_tool_education() {
   esac
 }
 
+# ── S2S-125: PostgreSQL 16 y Git 2.29 aunque el repositorio del sistema traiga versiones anteriores ──────────────────
+OS_RELEASE="${S2S_OS_RELEASE:-/etc/os-release}"
+PG_ROOT="${S2S_PG_ROOT:-}"          # raíz alternativa para /usr/pgsql-* y /var/lib/pgsql (pruebas)
+PGDG_APT_URL="https://apt.postgresql.org/pub/repos/apt"
+PGDG_APT_KEY_URL="https://www.postgresql.org/media/keys/ACCC4CF8.asc"
+PGDG_YUM_URL="https://download.postgresql.org/pub/repos/yum/reporpms"
+PGDG_APT_SCRIPT="${S2S_PGDG_APT_SCRIPT:-/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh}"
+
+os_release_field() { ( . "$OS_RELEASE" 2>/dev/null && eval "printf '%s' \"\${$1:-}\"" ) || true; }
+
+# Versión mayor de PostgreSQL que trae el repositorio del sistema (apt/dnf); vacío si no trae ninguno
+pg_repo_major() {
+  local pm="$1" v=""
+  case "$pm" in
+    apt) v="$(apt-cache policy postgresql 2>/dev/null | sed -n 's/^[[:space:]]*Candidate:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)" ;;
+    dnf) v="$(dnf -q info postgresql-server 2>/dev/null | sed -n 's/^Version[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | sort -n | tail -n 1)" ;;
+  esac
+  printf '%s' "$v"
+}
+
+# ¿Hace falta el repositorio oficial de postgresql.org (PGDG) para tener PostgreSQL 16?
+pg_needs_pgdg() {
+  local pm="$1" major
+  [[ "$pm" == "apt" || "$pm" == "dnf" ]] || return 1
+  major="$(pg_repo_major "$pm")"
+  [[ -z "$major" ]] || (( major < 16 ))
+}
+
+# Debian/Ubuntu: repositorio PGDG (si postgresql.org da soporte a esta versión del sistema) y postgresql-16
+apt_add_pgdg() {
+  local codename key="/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc"
+  codename="$(os_release_field VERSION_CODENAME)"
+  [[ -n "$codename" ]] || { warn "No se sabe la versión del sistema (VERSION_CODENAME): no se añade el repositorio de PostgreSQL."; return 1; }
+  $SUDO apt-get install -y ca-certificates curl postgresql-common || return 1
+  # Sin soporte (p. ej. Ubuntu 20.04) no se añade: una fuente rota haría fallar todos los apt-get update
+  if ! curl -fsSI "$PGDG_APT_URL/dists/${codename}-pgdg/Release" >/dev/null 2>&1; then
+    warn "postgresql.org no publica PostgreSQL para ${codename}: no se añade su repositorio."
+    return 1
+  fi
+  say "→ Añadiendo el repositorio oficial de PostgreSQL (apt.postgresql.org, ${codename}-pgdg)…"
+  if [[ -x "$PGDG_APT_SCRIPT" ]]; then
+    $SUDO "$PGDG_APT_SCRIPT" -y
+  else
+    $SUDO install -d /usr/share/postgresql-common/pgdg &&
+      $SUDO curl -fsSL -o "$key" "$PGDG_APT_KEY_URL" &&
+      printf 'deb [signed-by=%s] %s %s-pgdg main\n' "$key" "$PGDG_APT_URL" "$codename" |
+        $SUDO tee /etc/apt/sources.list.d/pgdg.list >/dev/null &&
+      $SUDO apt-get update -qq
+  fi
+}
+
+apt_install_pg16() {
+  $SUDO apt-get update -qq || return 1
+  if pg_needs_pgdg apt; then apt_add_pgdg || return 1; fi
+  if apt-cache show postgresql-16 >/dev/null 2>&1; then
+    # El clúster 16 se crea solo; si otro ocupa el 5432 toma el 5433 (pg_lsclusters lo dice, S2S-123)
+    $SUDO apt-get install -y postgresql-16 postgresql-client-16
+  else
+    $SUDO apt-get install -y postgresql postgresql-client
+  fi
+}
+
+# Fedora/RHEL y derivadas: RPM del repositorio PGDG y postgresql16-server
+dnf_add_pgdg() {
+  local kind rel url
+  if [[ -r "${S2S_FEDORA_RELEASE:-/etc/fedora-release}" ]]; then kind="fedora"; rel="F-$(rpm -E %fedora)"
+  else kind="redhat"; rel="EL-$(rpm -E %rhel)"; fi
+  url="$PGDG_YUM_URL/${rel}-$(uname -m)/pgdg-${kind}-repo-latest.noarch.rpm"
+  say "→ Añadiendo el repositorio oficial de PostgreSQL ($url)…"
+  $SUDO dnf install -y "$url" || { warn "postgresql.org no publica PostgreSQL para ${rel}."; return 1; }
+  # RHEL y derivadas: el módulo postgresql de AppStream taparía los paquetes del PGDG
+  if [[ "$kind" == "redhat" ]]; then $SUDO dnf -qy module disable postgresql || true; fi
+}
+
+dnf_install_pg16() {
+  if pg_needs_pgdg dnf; then dnf_add_pgdg || return 1; fi
+  if dnf -q list postgresql16-server >/dev/null 2>&1; then
+    $SUDO dnf install -y postgresql16-server postgresql16 && pgdg_init 16
+  else
+    $SUDO dnf install -y postgresql-server postgresql
+  fi
+}
+
+pg_as_postgres() {
+  if [[ "$(id -u)" == "0" ]]; then runuser -u postgres -- "$@"; else $SUDO -u postgres "$@"; fi
+}
+
+# PGDG: inicializa el clúster si falta y, si otro PostgreSQL ocupa su puerto, le da el primero libre de 5433-5440
+# (como Debian y Homebrew, S2S-123). El otro PostgreSQL no se toca. Lo arranca postgres_admin.sh.
+pgdg_init() {
+  local v="$1" data conf cur p
+  data="$PG_ROOT/var/lib/pgsql/$v/data"; conf="$data/postgresql.conf"
+  if ! $SUDO test -f "$data/PG_VERSION"; then
+    $SUDO "$PG_ROOT/usr/pgsql-$v/bin/postgresql-$v-setup" initdb ||
+      pg_as_postgres "$PG_ROOT/usr/pgsql-$v/bin/initdb" -D "$data" --auth-local=peer --auth-host=scram-sha-256 || return 1
+  fi
+  $SUDO test -f "$data/postmaster.pid" && return 0
+  cur="$($SUDO cat "$conf" 2>/dev/null | conf_port /dev/stdin)"
+  port_busy "$cur" || return 0
+  for p in 5433 5434 5435 5436 5437 5438 5439 5440; do
+    if ! port_busy "$p"; then
+      printf '\nport = %s  # Spec2Ship (S2S-125): el %s lo usa otro PostgreSQL\n' "$p" "$cur" | $SUDO tee -a "$conf" >/dev/null
+      say "  Otro PostgreSQL ya usa el puerto ${cur}: PostgreSQL $v escuchará en el ${p}; el otro no se toca."
+      return 0
+    fi
+  done
+  warn "Los puertos ${cur} y 5433-5440 están ocupados: PostgreSQL $v no podrá arrancar."
+}
+
+# Ubuntu con un Git anterior al mínimo (20.04 trae 2.25): PPA oficial git-core. En Debian queda el aviso de siempre.
+apt_git_ppa_if_old() {
+  local raw
+  raw="$(git --version 2>/dev/null || true)"
+  if [[ "$raw" =~ ([0-9]+\.[0-9]+(\.[0-9]+)?) ]] && version_gte "${BASH_REMATCH[1]}" "$MIN_GIT"; then return 0; fi
+  [[ "$(os_release_field ID)" == "ubuntu" ]] || return 0
+  say "→ Git del sistema anterior a ${MIN_GIT}: añadiendo el PPA oficial ppa:git-core/ppa…"
+  $SUDO apt-get install -y software-properties-common &&
+    $SUDO add-apt-repository -y ppa:git-core/ppa &&
+    $SUDO apt-get update -qq &&
+    $SUDO apt-get install -y git
+}
+
 install_tool_pkg() {
   local tool="$1" pm
   pm="$(detect_pkg_manager)"
@@ -639,14 +764,14 @@ install_tool_pkg() {
     brew:node)       brew install node ;;
     brew:python)     brew install python@3.12 ;;
     brew:postgresql) brew install postgresql@16 ;;
-    apt:git)         $SUDO apt-get update -qq && $SUDO apt-get install -y git ;;
+    apt:git)         $SUDO apt-get update -qq && $SUDO apt-get install -y git && apt_git_ppa_if_old ;;
     apt:node)        $SUDO apt-get update -qq && $SUDO apt-get install -y nodejs npm ;;
     apt:python)      $SUDO apt-get update -qq && $SUDO apt-get install -y python3 python3-venv python3-pip ;;
-    apt:postgresql)  $SUDO apt-get update -qq && $SUDO apt-get install -y postgresql postgresql-client ;;
+    apt:postgresql)  apt_install_pg16 ;;
     dnf:git)         $SUDO dnf install -y git ;;
     dnf:node)        $SUDO dnf install -y nodejs npm ;;
     dnf:python)      $SUDO dnf install -y python3 python3-pip ;;
-    dnf:postgresql)  $SUDO dnf install -y postgresql-server postgresql ;;
+    dnf:postgresql)  dnf_install_pg16 ;;
     pacman:git)      $SUDO pacman -Sy --noconfirm git ;;
     pacman:node)     $SUDO pacman -Sy --noconfirm nodejs npm ;;
     pacman:python)   $SUDO pacman -Sy --noconfirm python python-pip ;;
@@ -987,6 +1112,17 @@ pg16_port() {
     done < <(pg_lsclusters 2>/dev/null)
     [[ -n "$best" ]] && { printf '%s' "$best"; return 0; }
   fi
+  # S2S-125: PGDG (Fedora/RHEL). /var/lib/pgsql solo lo lee postgres: con sudo ya preparado o como root
+  for d in "$PG_ROOT"/usr/pgsql-*; do
+    v="${d##*-}"
+    [[ "$v" =~ ^[0-9]+$ ]] && (( v >= 16 && v > bestv )) || continue
+    conf="$PG_ROOT/var/lib/pgsql/$v/data/postgresql.conf"
+    if [[ -r "$conf" ]]; then p="$(conf_port "$conf")"
+    elif [[ "$SUDO_READY" == "1" ]] && $SUDO test -f "$conf" 2>/dev/null; then p="$($SUDO cat "$conf" | conf_port /dev/stdin)"
+    else continue; fi
+    bestv=$v; best=$p
+  done
+  [[ -n "$best" ]] && { printf '%s' "$best"; return 0; }
   for d in ${S2S_BREW_PG_DIRS:-/opt/homebrew/var/postgresql@16 /usr/local/var/postgresql@16}; do
     conf="$d/postgresql.conf"
     [[ -f "$conf" ]] || continue
@@ -1199,6 +1335,9 @@ if [[ "$GIT_STATUS" != "ok" ]]; then
   show_tool_education git "$([[ "$GIT_STATUS" == "outdated" ]] && printf 'versión %s desactualizada' "$GIT_VER" || printf 'no instalado')"
   if [[ "$GIT_STATUS" == "outdated" ]]; then
     printf '  %sGit %s no puede descargar Spec2Ship: hace falta %s o superior (repositorio SHA-256).%s\n' "$C_YELLOW" "${GIT_VER}" "${MIN_GIT}" "$C_NC"
+    if [[ "$(detect_pkg_manager)" == "apt" && "$(os_release_field ID)" == "ubuntu" ]]; then
+      say "  Si el Git de Ubuntu no llega a ${MIN_GIT}, se añadirá el PPA oficial de Git (ppa:git-core/ppa)."
+    fi
   fi
   if can_ask && [[ "$WHAT_IF" == "0" ]] && prompt_yes_no "¿Deseas instalar/actualizar Git ahora?" "S"; then
     QUEUE+=(git)
@@ -1229,7 +1368,15 @@ if [[ "$PG_STATUS" == "ok" ]]; then
   INS_POSTGRES=true
 else
   show_tool_education postgresql "$([[ "$PG_STATUS" == "outdated" ]] && printf 'versión %s anterior a 16' "$PG_VER" || printf 'opcional recomendado para multi-agente')"
-  if prompt_yes_no "¿Deseas instalar/actualizar PostgreSQL 16 ahora?" "N"; then
+  # S2S-125: si el sistema no trae la 16, se dice qué repositorio oficial se añadirá (solo si se acepta)
+  PG_PM="$(detect_pkg_manager)"
+  if [[ "$WHAT_IF" == "0" ]] && pg_needs_pgdg "$PG_PM"; then
+    PG_REPO_MAJOR="$(pg_repo_major "$PG_PM")"
+    if [[ -n "$PG_REPO_MAJOR" ]]; then PG_REPO_MSG="trae PostgreSQL $PG_REPO_MAJOR"; else PG_REPO_MSG="no trae PostgreSQL"; fi
+    say "  El repositorio de tu sistema ${PG_REPO_MSG}: se añadirá el repositorio oficial de postgresql.org para instalar la 16. El PostgreSQL que ya tengas no se toca."
+  fi
+  # Por defecto «Sí», como en Windows. Sin nadie a quien preguntar (CI, sin terminal) no se instala salvo ORCH_ASSUME_YES
+  if { can_ask || [[ "$WHAT_IF" == "1" ]]; } && prompt_yes_no "¿Deseas instalar/actualizar PostgreSQL 16 ahora?" "S"; then
     SEL_POSTGRES=true
     [[ "$WHAT_IF" == "0" ]] && QUEUE+=(postgresql)
   else

@@ -122,6 +122,32 @@ jobs:
           "$ORCH_ROOT/stop.sh"
           test "$engine" = postgresql
 
+  # S2S-125: el repositorio del sistema trae un PostgreSQL anterior al 16 (o un Git anterior al 2.29); install.sh añade
+  # el oficial y deja Spec2Ship en PostgreSQL 16. Contenedores limpios como root y sin systemd.
+  linux-postgres16:
+    name: Linux · ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Debian 12 · PostgreSQL 16", image: "debian:12", mode: postgres, old: "" }
+          - { name: "Ubuntu 22.04 · PostgreSQL 16 junto al 14", image: "ubuntu:22.04", mode: postgres, old: "14" }
+          - { name: "AlmaLinux 9 · PostgreSQL 16 (PGDG)", image: "almalinux:9", mode: postgres, old: "" }
+          - { name: "Ubuntu 20.04 · Git 2.29", image: "ubuntu:20.04", mode: git, old: "" }
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch origin "${GITHUB_REF}"
+          git checkout --detach "${GITHUB_SHA}"
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+      - name: install.sh en ${{ matrix.image }}
+        run: docker run --rm -v "$PWD:/src" "${{ matrix.image }}" bash /src/.github/ci/linux-pg16.sh "${{ matrix.mode }}" "${{ matrix.old }}"
+
   install-windows:
     name: Instalación · windows-latest
     runs-on: windows-latest

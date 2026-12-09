@@ -8,7 +8,8 @@
 #
 # Lo lanzan el instalador (install.sh, con sudo) y el panel (Ajustes › Sistema › Base de datos, con el diálogo de
 # administrador de macOS o pkexec en Linux). Como root:
-#   1. Inicializa el clúster si falta (Fedora: postgresql-setup --initdb; Arch: initdb) y arranca el servicio.
+#   1. Inicializa el clúster si falta (Fedora: postgresql-setup --initdb; PGDG: postgresql-<N>-setup initdb; Arch:
+#      initdb) y arranca el servicio (sin systemd, con pg_ctl).
 #   2. Entra como «postgres» por el socket (peer). Si no puede (EDB en macOS), añade un acceso «trust» temporal solo
 #      para postgres en 127.0.0.1/::1 y deja pg_hba.conf como estaba al terminar.
 #   3. Crea o actualiza el rol <usuario> (LOGIN CREATEDB, con la contraseña) y la base spec2ship.
@@ -42,6 +43,27 @@ for d in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin /L
          /Applications/Postgres.app/Contents/Versions/latest/bin /usr/lib/postgresql/16/bin /usr/pgsql-16/bin; do
   [[ -d "$d" ]] && PATH="$PATH:$d"
 done
+# S2S-125: si el psql del PATH es anterior a 16 (o no hay), antes el del PostgreSQL 16 o posterior más nuevo (Debian/
+# Ubuntu y PGDG instalan varias versiones a la vez). S2S_PG_ROOT: raíz alternativa (pruebas).
+PG_ROOT="${S2S_PG_ROOT:-}"
+psql_major() {
+  local raw
+  raw="$(psql --version </dev/null 2>/dev/null || true)"
+  [[ "$raw" =~ ([0-9]+)(\.[0-9]+)* ]] && printf '%s' "${BASH_REMATCH[1]}"
+}
+newest_pg_bin() {
+  local d v best="" bestv=0
+  for d in "$PG_ROOT"/usr/lib/postgresql/*/bin "$PG_ROOT"/usr/pgsql-*/bin; do
+    v="${d%/bin}"; v="${v##*[-/]}"
+    [[ "$v" =~ ^[0-9]+$ && -x "$d/psql" ]] || continue
+    if (( v >= 16 && v > bestv )); then bestv=$v; best="$d"; fi
+  done
+  printf '%s' "$best"
+}
+if ! command -v psql >/dev/null 2>&1 || { m="$(psql_major)"; [[ -n "$m" ]] && (( m < 16 )); }; then
+  nb="$(newest_pg_bin)"
+  [[ -n "$nb" ]] && PATH="$nb:$PATH"
+fi
 export PATH
 command -v psql >/dev/null 2>&1 || die "No se encuentra psql"
 
@@ -54,7 +76,8 @@ as_postgres() {
 
 psql_admin() {
   case "$ADMIN_MODE" in
-    peer) (cd /tmp && as_postgres psql -X -q -w -v ON_ERROR_STOP=1 -d postgres "$@") ;;
+    # -p también por el socket: con dos clústeres (Debian, PGDG), el de Spec2Ship no es el del 5432 (S2S-125)
+    peer) (cd /tmp && as_postgres psql -X -q -w -v ON_ERROR_STOP=1 -p "$PORT" -d postgres "$@") ;;
     tcp)  psql -X -q -w -v ON_ERROR_STOP=1 -h localhost -p "$PORT" -U postgres -d postgres "$@" ;;
     *)    psql -X -q -w -v ON_ERROR_STOP=1 -p "$PORT" -d postgres "$@" ;;
   esac
@@ -77,8 +100,36 @@ restore_trust() {
 trap restore_trust EXIT
 
 # --- 1. Servidor inicializado y en marcha (solo root en Linux) ----------------------------------------------------
+# PGDG en Fedora/RHEL (S2S-125): /usr/pgsql-<N>, datos en /var/lib/pgsql/<N>/data y servicio postgresql-<N>
+pgdg_version() {
+  local d v bestv=0
+  for d in "$PG_ROOT"/usr/pgsql-*; do
+    v="${d##*-}"
+    [[ "$v" =~ ^[0-9]+$ && -x "$d/bin/pg_ctl" ]] || continue
+    (( v >= 16 && v > bestv )) && bestv=$v
+  done
+  (( bestv > 0 )) && printf '%s' "$bestv"
+}
+
+start_pgdg() {
+  local v="$1" data="$PG_ROOT/var/lib/pgsql/$1/data" bin="$PG_ROOT/usr/pgsql-$1/bin"
+  if [[ ! -f "$data/PG_VERSION" ]]; then
+    say "Inicializando el clúster de PostgreSQL $v (postgresql-$v-setup initdb)…"
+    "$bin/postgresql-$v-setup" initdb || as_postgres "$bin/initdb" -D "$data" --auth-local=peer --auth-host=scram-sha-256
+  fi
+  if command -v systemctl >/dev/null 2>&1 && { systemctl enable --now "postgresql-$v" >/dev/null 2>&1 || systemctl start "postgresql-$v" >/dev/null 2>&1; }; then
+    return 0
+  fi
+  # Sin systemd (contenedores): pg_ctl como postgres. La carpeta del socket la crearía systemd-tmpfiles
+  [[ -n "$PG_ROOT" ]] || install -d -o postgres -g postgres -m 2775 /run/postgresql 2>/dev/null || true
+  [[ -f "$data/postmaster.pid" ]] || as_postgres "$bin/pg_ctl" -D "$data" -l "$PG_ROOT/var/lib/pgsql/$v/s2s-start.log" -w start || true
+}
+
 start_server() {
   [[ "$IS_ROOT" == "1" && "$(uname -s)" == "Linux" ]] || return 0
+  local pgdg
+  pgdg="$(pgdg_version || true)"
+  if [[ -n "$pgdg" ]]; then start_pgdg "$pgdg"; return 0; fi
   if command -v postgresql-setup >/dev/null 2>&1 && [[ ! -f /var/lib/pgsql/data/PG_VERSION ]]; then
     say "Inicializando el clúster de PostgreSQL (postgresql-setup --initdb)…"
     postgresql-setup --initdb
@@ -90,6 +141,13 @@ start_server() {
     systemctl enable --now postgresql >/dev/null 2>&1 || systemctl start postgresql
   elif command -v service >/dev/null 2>&1; then
     service postgresql start || true
+  fi
+  # Debian/Ubuntu sin systemd (contenedores): solo el clúster del puerto de Spec2Ship, si sigue parado (S2S-125)
+  if command -v pg_lsclusters >/dev/null 2>&1; then
+    local v c p st
+    while read -r v c p st _; do
+      if [[ "$p" == "$PORT" && "$st" == down* ]]; then pg_ctlcluster "$v" "$c" start || true; fi
+    done < <(pg_lsclusters --no-header 2>/dev/null || true)
   fi
 }
 
@@ -107,7 +165,7 @@ find_data_dir() {
   local d
   d="$(ps -axo command 2>/dev/null | sed -n 's/.*postgres.* -D *"\{0,1\}\([^" ]*\).*/\1/p' | head -n 1)"
   [[ -n "$d" && -f "$d/postmaster.pid" ]] && { printf '%s' "$d"; return 0; }
-  for d in /Library/PostgreSQL/*/data /var/lib/pgsql/data /var/lib/postgres/data /var/lib/postgresql/*/main; do
+  for d in /Library/PostgreSQL/*/data /var/lib/pgsql/*/data /var/lib/pgsql/data /var/lib/postgres/data /var/lib/postgresql/*/main; do
     [[ -f "$d/postmaster.pid" ]] && { printf '%s' "$d"; return 0; }
   done
   return 1
