@@ -183,7 +183,8 @@ def test_homebrew_cluster_moves_off_a_busy_port_and_port_is_saved(tmp_path: Path
         other.listen()
         busy = other.getsockname()[1]
         conf.write_text(f"port = {busy}\n", encoding="utf-8")
-        r = _lib(tmp_path, 'brew_pg_free_port; pg16_port; echo; save_pg_port "$(pg16_port)"; echo "env=$ORCH_PG_PORT"',
+        # conf_port, no pg16_port: en Linux pg_lsclusters (si lo hay) daría el clúster del sistema, no el de Homebrew
+        r = _lib(tmp_path, f'brew_pg_free_port; conf_port "{conf}"; echo; save_pg_port "$(conf_port "{conf}")"; echo "env=$ORCH_PG_PORT"',
                  {"S2S_BREW_PG_DIRS": str(data), "PATH": os.environ["PATH"]})
     assert r.returncode == 0, r.stderr
     out = r.stdout.splitlines()

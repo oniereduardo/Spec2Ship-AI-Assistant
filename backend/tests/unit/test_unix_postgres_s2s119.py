@@ -183,6 +183,9 @@ def test_tools_are_asked_first_then_installed_in_queue(tmp_path: Path) -> None:
         if src:
             (fb / real).symlink_to(src)
     (fb / "python3").symlink_to(sys.executable)  # Python 3.11+ con venv: solo falta git
+    # PostgreSQL 16 presente: la cola solo lleva git (sin esto dependía del PostgreSQL de cada máquina; en los runners
+    # de CI no hay 16 y entraba también en la cola)
+    _exe(fb / "psql", '#!/bin/sh\necho "psql (PostgreSQL) 16.4"\n')
     # git falta; apt-get lo «instala» con un git falso que no sabe clonar (la instalación se detiene ahí)
     fake_git = '#!/bin/sh\nif [ "$1" = "--version" ]; then echo git version 2.45.0; exit 0; fi\nexit 1\n'
     _exe(fb / "apt-get", '#!/usr/bin/env bash\necho "apt-get $*"\n'

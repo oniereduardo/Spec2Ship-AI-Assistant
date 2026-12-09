@@ -191,6 +191,7 @@ jobs:
       - name: Otro PostgreSQL en el 5432
         shell: pwsh
         run: |
+          Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType | Out-String | Write-Host
           $svc = Get-Service -Name 'postgresql-x64-1[0-5]' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($svc) {
             Set-Service -Name $svc.Name -StartupType Manual
@@ -207,7 +208,11 @@ jobs:
       - name: El instalador pone PostgreSQL 16 en otro puerto
         shell: pwsh
         run: |
-          function Fail([string]$msg) { Write-Host "::error title=s2s-123::$($msg -replace '%', '%25')"; exit 1 }
+          # Como en la ventana elevada del instalador (powershell -File): sin el «stop» que añade GitHub. Cualquier
+          # excepción se publica con su línea; el paso termina con exit 0 (GitHub añade «exit $LASTEXITCODE»).
+          $ErrorActionPreference = 'Continue'
+          function Fail([string]$msg) { Write-Host "::error title=s2s-123::$(($msg -replace '%', '%25') -replace "`r?`n", '%0A')"; exit 1 }
+          trap { Fail "$($_.Exception.Message) @ $($_.InvocationInfo.PositionMessage)" }
           $env:ORCH_ROOT = Join-Path $env:RUNNER_TEMP 'orch'
           New-Item -ItemType Directory -Force -Path (Join-Path $env:ORCH_ROOT 'logs') | Out-Null
           . .\scripts\install-windows.ps1
@@ -223,7 +228,10 @@ jobs:
             choco install postgresql16 --no-progress -y --params "/Password:$pw /Port:$port"
             $ok = ($LASTEXITCODE -eq 0)
           }
-          if (-not $ok) { Fail 'No se pudo instalar PostgreSQL 16' }
+          if (-not $ok) {
+            $tail = Get-Content (Join-Path $env:ORCH_ROOT 'logs\install-postgresql.log') -Tail 15 -ErrorAction SilentlyContinue
+            Fail "No se pudo instalar PostgreSQL 16 en el puerto $($port): $($tail -join ' | ')"
+          }
           Refresh-SessionPath
           $res = Initialize-OrchPostgres -NewPassword $pw
           if ($res.engine -ne 'postgresql') { Fail "Spec2Ship no quedó en PostgreSQL: $($res.reason_text)" }
@@ -235,6 +243,7 @@ jobs:
           "PG_PORT=$port" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "ORCH_ROOT=$env:ORCH_ROOT" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           Write-Host "✓ PostgreSQL 16 en el puerto $port, guardado en config.json; el 5432 sigue como estaba"
+          exit 0
       - name: El backend usa el puerto guardado
         shell: pwsh
         working-directory: backend
@@ -248,3 +257,4 @@ jobs:
             Write-Host "::error title=s2s-123::El backend no usa PostgreSQL en el puerto $($env:PG_PORT): $out"
             exit 1
           }
+          exit 0

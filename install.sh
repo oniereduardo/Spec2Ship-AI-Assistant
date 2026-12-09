@@ -969,6 +969,13 @@ save_pgpass() {
 # S2S-123: ¿escucha algo en ese puerto de localhost? (sin lsof ni ss: /dev/tcp de bash)
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
+# Puerto de un postgresql.conf (la última línea «port = N» activa) o 5432.
+conf_port() {
+  local p
+  p="$(sed -n 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$1" 2>/dev/null | tail -n 1)"
+  printf '%s' "${p:-5432}"
+}
+
 # Puerto real del PostgreSQL 16 o posterior: pg_lsclusters (Debian/Ubuntu: el clúster nuevo toma el 5433 si el 5432
 # está ocupado) o postgresql.conf de Homebrew. Nada si no lo sabe.
 pg16_port() {
@@ -983,8 +990,7 @@ pg16_port() {
   for d in ${S2S_BREW_PG_DIRS:-/opt/homebrew/var/postgresql@16 /usr/local/var/postgresql@16}; do
     conf="$d/postgresql.conf"
     [[ -f "$conf" ]] || continue
-    p="$(sed -n 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$conf" | tail -n 1)"
-    printf '%s' "${p:-5432}"
+    conf_port "$conf"
     return 0
   done
   return 1
@@ -997,7 +1003,7 @@ brew_pg_free_port() {
   for d in ${S2S_BREW_PG_DIRS:-/opt/homebrew/var/postgresql@16 /usr/local/var/postgresql@16}; do
     conf="$d/postgresql.conf"
     [[ -f "$conf" && -O "$conf" && ! -f "$d/postmaster.pid" ]] || continue
-    cur="$(pg16_port || printf '5432')"
+    cur="$(conf_port "$conf")"
     port_busy "$cur" || return 0
     for p in 5433 5434 5435 5436 5437 5438 5439 5440; do
       if ! port_busy "$p"; then
