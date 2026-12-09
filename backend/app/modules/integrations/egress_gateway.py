@@ -6,7 +6,8 @@ cada arranque del backend. El cliente (urllib del backend, o git con `http(s)_pr
 
 - «interface»: el socket hacia el servidor se ata a esa red (net_interfaces.connect).
 - «proxy»: `CONNECT` al proxy de la conexión (opcionalmente alcanzado por una red concreta). La pasarela responde ella
-  misma al desafío Basic o Digest (RFC 7617/7616, MD5 y SHA-256): la contraseña nunca sale del backend.
+  misma al desafío Basic, Digest (RFC 7617/7616, MD5 y SHA-256) o NTLMv2 (S2S-127, en un único socket): la contraseña
+  nunca sale del backend.
 
 Admite `CONNECT host:puerto` (HTTPS y SSH: el TLS sigue siendo de extremo a extremo, la pasarela no lo intercepta) y
 peticiones HTTP en forma absoluta (servidores `http://`). Si la ruta falla responde 502 con la cabecera
@@ -31,6 +32,7 @@ from typing import Any
 
 from app.modules.integrations import git_connections as gc
 from app.modules.integrations import net_interfaces as ni
+from app.modules.integrations import ntlm
 from app.modules.integrations.net_interfaces import EgressError
 
 log = logging.getLogger("spec2ship.egress")
@@ -243,26 +245,124 @@ def _proxy_connect_once(p: dict[str, Any], target: str, auth_header: str | None)
     return sock, status, headers
 
 
+_SCHEME_NAMES = {"basic": "Basic", "digest": "Digest", "ntlm": "NTLM", "negotiate": "Negotiate", "bearer": "Bearer"}
+
+
+def _offered(headers: list[tuple[str, str]]) -> str:
+    """Métodos que ofrece el proxy en sus `Proxy-Authenticate` («NTLM, Negotiate»)."""
+    names = {_SCHEME_NAMES[s] for s, _ in parse_challenges(_get(headers, "Proxy-Authenticate"))}
+    return ", ".join(sorted(names))
+
+
+def _drain_body(sock: socket.socket, headers: list[tuple[str, str]], rest: bytes) -> None:
+    """Lee y descarta el cuerpo de una respuesta (el 407 del NTLM) para seguir en la misma conexión."""
+    sock.settimeout(CONNECT_TIMEOUT)
+    if any("chunked" in v.lower() for v in _get(headers, "Transfer-Encoding")):
+        buf = rest
+        while True:
+            while b"\r\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("conexión cerrada")
+                buf += chunk
+            line, _, buf = buf.partition(b"\r\n")
+            size = int(line.split(b";")[0].strip() or b"0", 16)
+            while len(buf) < size + 2:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("conexión cerrada")
+                buf += chunk
+            buf = buf[size + 2:]
+            if size == 0:
+                return
+    length = int((_get(headers, "Content-Length") or ["0"])[0] or 0)
+    remaining = length - len(rest)
+    while remaining > 0:
+        chunk = sock.recv(min(65536, remaining))
+        if not chunk:
+            raise ConnectionError("conexión cerrada")
+        remaining -= len(chunk)
+
+
+def _connect_on(sock: socket.socket, p: dict[str, Any], target: str, auth: str) -> tuple[int, list, bytes]:
+    req = (f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Authorization: {auth}\r\n"
+           "Proxy-Connection: keep-alive\r\nConnection: keep-alive\r\n\r\n")
+    sock.sendall(req.encode("iso-8859-1"))
+    try:
+        head, rest = _read_head(sock, CONNECT_TIMEOUT)
+    except (OSError, ConnectionError) as e:
+        sock.close()
+        raise EgressError("proxy-ntlm-closed", f"{p['host']}:{p['port']}: {e}") from None
+    status_line, headers = _parse_head(head)
+    m = re.match(r"HTTP/\d\.\d\s+(\d{3})", status_line)
+    return (int(m.group(1)) if m else 0), headers, rest
+
+
+def _ntlm_tunnel(p: dict[str, Any], target: str, password: str) -> socket.socket:
+    """S2S-127: NTLMv2 ante el proxy. Tipo 1, desafío tipo 2 en el 407 y tipo 3, todo por el mismo socket."""
+    sock = _to_proxy(p)
+    negotiate = ntlm.negotiate_message()
+    status, headers, rest = _connect_on(sock, p, target, "NTLM " + base64.b64encode(negotiate).decode())
+    if status == 200:  # el proxy no pedía autenticación
+        if rest:
+            sock.close()
+            raise EgressError("proxy-connect", "el proxy envió datos antes de abrir el túnel")
+        return sock
+    if status != 407:
+        sock.close()
+        raise EgressError("proxy-connect", f"el proxy respondió {status or '?'} a CONNECT {target}")
+    token = next((m.group(1) for v in _get(headers, "Proxy-Authenticate")
+                  for m in [re.match(r"(?i)^\s*NTLM\s+([A-Za-z0-9+/=]+)\s*$", v)] if m), None)
+    if token is None:
+        sock.close()
+        offered = _offered(headers)
+        if "NTLM" in offered:  # pide NTLM pero no contestó al tipo 1 con un desafío
+            raise EgressError("proxy-auth", "el proxy no envió el desafío NTLM")
+        raise EgressError("proxy-auth-method", offered)
+    closing = any(v.lower() == "close" for v in _get(headers, "Proxy-Connection") + _get(headers, "Connection"))
+    try:
+        challenge = ntlm.Challenge(base64.b64decode(token))
+        if closing:
+            raise ConnectionError("el proxy cierra la conexión tras el desafío")
+        _drain_body(sock, headers, rest)
+    except (ValueError, ConnectionError, OSError) as e:
+        sock.close()
+        code = "proxy-ntlm-closed" if isinstance(e, (ConnectionError, OSError)) else "proxy-auth"
+        raise EgressError(code, str(e)) from None
+    auth = ntlm.authenticate_message(negotiate, challenge, p["user"], password)
+    status, headers, rest = _connect_on(sock, p, target, "NTLM " + base64.b64encode(auth).decode())
+    if status == 200 and not rest:
+        return sock
+    sock.close()
+    if status == 200:
+        raise EgressError("proxy-connect", "el proxy envió datos antes de abrir el túnel")
+    if status == 407:
+        raise EgressError("proxy-auth", "el proxy rechaza el usuario o la contraseña (NTLM)")
+    raise EgressError("proxy-connect", f"el proxy respondió {status or '?'} a CONNECT {target}")
+
+
 def proxy_tunnel(conn_id: str, p: dict[str, Any], host: str, port: int) -> socket.socket:
     """Túnel `CONNECT host:port` a través del proxy de la conexión, con su autenticación."""
     target = f"[{host}]:{port}" if ":" in host and not host.startswith("[") else f"{host}:{port}"
     password = gc.proxy_password(conn_id) if p["auth"] != "none" else ""
+    if p["auth"] == "ntlm":
+        return _ntlm_tunnel(p, target, password)
     first = _basic(p["user"], password) if p["auth"] == "basic" else None
     sock, status, headers = _proxy_connect_once(p, target, first)
     if status == 407 and p["auth"] == "digest":
         sock.close()
         challenge = _pick_digest(parse_challenges(_get(headers, "Proxy-Authenticate")))
         if not challenge:
-            raise EgressError("proxy-auth-method", "el proxy no ofrece Digest")
+            raise EgressError("proxy-auth-method", _offered(headers))
         sock, status, headers = _proxy_connect_once(
             p, target, digest_header(challenge, p["user"], password, "CONNECT", target))
     if status == 407:
         sock.close()
-        offered = sorted({s for s, _ in parse_challenges(_get(headers, "Proxy-Authenticate"))})
+        offered = _offered(headers)
         if p["auth"] == "none":
-            raise EgressError("proxy-auth-required", f"el proxy pide autenticación ({', '.join(offered) or '?'})")
-        if p["auth"] not in offered and offered:
-            raise EgressError("proxy-auth-method", f"el proxy pide {', '.join(offered)}")
+            raise EgressError("proxy-auth-required", offered)
+        if offered and _SCHEME_NAMES[p["auth"]] not in offered.split(", "):
+            raise EgressError("proxy-auth-method", offered)
         raise EgressError("proxy-auth", "el proxy rechaza el usuario o la contraseña")
     if status != 200:
         sock.close()

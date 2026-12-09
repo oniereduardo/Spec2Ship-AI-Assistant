@@ -84,3 +84,16 @@ test('S2S-126: la contraseña del proxy tiene el «ojo» solo mientras se escrib
   assert.match(fields, /<PasswordInput[\s\S]*?value=\{password\}/)
   assert.doesNotMatch(fields, /type="password"/)
 })
+
+test('S2S-127: proxy NTLM con DOMINIO\\usuario: ida y vuelta y validación del usuario', () => {
+  const api = { mode: 'proxy', proxy: { host: 'proxy.banco', port: 8080, auth: 'ntlm', user: 'BANCO\\ana', via_interface: '', has_password: true } }
+  const f = routeForm(api)
+  assert.equal(f.auth, 'ntlm')
+  assert.deepEqual(routePayload(f), { mode: 'proxy', proxy: { host: 'proxy.banco', port: 8080, auth: 'ntlm', user: 'BANCO\\ana', via_interface: '' } })
+  const L = (es) => es
+  assert.deepEqual(validateRoute(f, { hasPassword: true }, L), {})
+  for (const bad of ['BANCO\\', '@banco', 'ana@']) {
+    assert.equal(validateRoute({ ...f, user: bad }, { hasPassword: true }, L)['proxy.user'], 'Escribe el usuario como DOMINIO\\usuario o usuario@dominio')
+  }
+  assert.deepEqual(validateRoute({ ...f, user: 'ana@banco.local' }, { hasPassword: true }, L), {})
+})

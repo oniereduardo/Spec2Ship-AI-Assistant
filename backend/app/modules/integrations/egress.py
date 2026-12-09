@@ -32,6 +32,7 @@ MESSAGES = {
     "proxy-auth-required": "el proxy pide usuario y contraseña",
     "proxy-auth-method": "el proxy pide otro método de autenticación",
     "proxy-auth": "el proxy rechaza el usuario o la contraseña",
+    "proxy-ntlm-closed": "el proxy cortó la conexión durante la autenticación NTLM",
     "proxy-connect": "el proxy no abrió la conexión con el servidor",
     "gateway": "la pasarela de salida no respondió",
     "ssh-client": "el cliente SSH configurado no admite ProxyCommand (usa OpenSSH, no plink ni GIT_SSH)",
@@ -44,8 +45,10 @@ class EgressRouteError(OSError):
     def __init__(self, conn_id: str, code: str, detail: str = "") -> None:
         self.conn_id, self.code, self.detail = conn_id, code, detail
         conn = gc.get(conn_id) or {}
-        self.message = (f"Conexión «{conn.get('name') or conn_id}», salida por {route_label(conn_id)}: "
-                        + MESSAGES.get(code, MESSAGES["gateway"]))
+        reason = MESSAGES.get(code, MESSAGES["gateway"])
+        if code in ("proxy-auth-method", "proxy-auth-required") and detail:  # detalle: los métodos que ofrece
+            reason += f" (ofrece: {detail})"
+        self.message = f"Conexión «{conn.get('name') or conn_id}», salida por {route_label(conn_id)}: {reason}"
         super().__init__(self.message)
 
 

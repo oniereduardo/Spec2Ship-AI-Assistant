@@ -6,7 +6,7 @@ Cada conexión de GitLab o GitHub (la principal y las adicionales) puede salir h
 |---|---|
 | **Sistema** (por defecto) | Usa la red y el proxy del sistema, como siempre. Es lo que tienen todas las conexiones existentes. |
 | **Red concreta** | Cada conexión TCP hacia el servidor sale atada a una red del equipo: Wi-Fi, Ethernet o VPN. |
-| **Proxy** | Va por un proxy HTTP con `CONNECT`, sin autenticación, con Basic o con Digest (MD5 y SHA-256). Opcionalmente, «llegar al proxy por la red…» ata la conexión hacia el proxy a una red concreta. |
+| **Proxy** | Va por un proxy HTTP con `CONNECT`, sin autenticación, con Basic, con Digest (MD5 y SHA-256) o con NTLM (NTLMv2). Opcionalmente, «llegar al proxy por la red…» ata la conexión hacia el proxy a una red concreta. |
 
 La ruta se aplica a todo el tráfico de esa conexión:
 - la prueba de conexión;
@@ -38,6 +38,7 @@ Si la ruta elegida no está disponible, la operación falla con un mensaje que n
 ## Seguridad, VPN y DNS
 
 - **Basic envía la contraseña al proxy sin cifrar**, solo codificada en Base64, en cada conexión. Úsalo solo si el tramo hasta el proxy es de confianza (la red de la oficina, o la VPN). **Digest** no envía la contraseña: responde al reto del proxy con un resumen MD5 o SHA-256, y si el proxy ofrece SHA-256 se prefiere.
+- **NTLM** (proxies de empresa con Active Directory) tampoco envía la contraseña: responde al desafío del proxy con NTLMv2, nunca con NTLMv1 ni LM. Escribe el usuario como `DOMINIO\usuario` o `usuario@dominio`. Los tres pasos de NTLM van por la misma conexión con el proxy. Si el desafío trae la hora, la respuesta lleva además el MIC, la firma que impide alterar los mensajes. Kerberos (`Negotiate`) y usar la sesión de Windows sin escribir la contraseña no están soportados: si el proxy solo ofrece `Negotiate`, el error lo dice.
 - **Política de la VPN.** Elegir una red distinta de la VPN activa saca ese tráfico del túnel, lo que puede ir contra la política de tu empresa. Además, algunos clientes VPN (con «bloquear el tráfico fuera del túnel») lo impiden, y entonces la ruta falla.
 - **DNS.**
   - Con **Red concreta**, el nombre del servidor lo resuelve el sistema, igual que hoy. Si el servidor solo existe en el DNS de la VPN y la VPN está desconectada, el error es «no se pudo resolver el servidor».
@@ -51,8 +52,12 @@ Si la ruta elegida no está disponible, la operación falla con un mensaje que n
    - **Red e IP local:** confirma que la conexión salió por la interfaz que elegiste. Si la IP no es la esperada, revisa qué red está seleccionada y pulsa «Actualizar redes».
    - **«esa red no está en este equipo»:** la VPN está desconectada o el adaptador cambió de nombre. Conéctala o elige la red otra vez.
    - **«el proxy pide usuario y contraseña» o «rechaza el usuario o la contraseña»:** activa «Requiere autenticación» o revisa las credenciales. El problema no es el token de GitLab o GitHub.
-   - **«el proxy pide otro método de autenticación»:** cambia entre Basic y Digest.
-   - **Ruta correcta pero falla la API:** la ruta funciona y el problema es el token o los permisos.
+   - **«el proxy pide otro método de autenticación (ofrece: …)»:** elige uno de los que ofrece: Basic, Digest o NTLM. Si solo ofrece `Negotiate` (Kerberos), pide a tu equipo de sistemas que el proxy admita también NTLM o Basic.
+   - **«el proxy cortó la conexión durante la autenticación NTLM»:** el proxy cerró la conexión entre el desafío y la respuesta. Suele ser un balanceador entre el equipo y el proxy que no mantiene la conexión.
+   - **Ruta correcta pero falla la API:** la ruta funciona y el problema está después. El mensaje dice qué pasó:
+     - el servidor no completó el saludo TLS o no respondió a tiempo: es la red de destino, la VPN o un cortafuegos;
+     - el certificado no se acepta: puede ser un proxy que inspecciona HTTPS;
+     - el token no es válido o no tiene permisos.
 3. En un `git fetch` que falla, el mensaje indica qué remoto, qué conexión y qué ruta fallaron.
 
 ## Cómo funciona
@@ -67,7 +72,7 @@ flowchart LR
     end
     GW -->|Sistema| NET((Servidor))
     GW -->|Red concreta: socket atado a la interfaz| NET
-    GW -->|Proxy: CONNECT + Basic/Digest| PX[Proxy de la empresa] --> NET
+    GW -->|Proxy: CONNECT + Basic/Digest/NTLM| PX[Proxy de la empresa] --> NET
 ```
 
 - **Pasarela local** (`egress_gateway.py`):

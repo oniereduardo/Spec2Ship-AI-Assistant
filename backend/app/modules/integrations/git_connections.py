@@ -154,7 +154,7 @@ def guess_provider(remotes: list[dict]) -> str | None:
 # ── S2S-126: ruta de salida por conexión ────────────────────────────────────────────────────────────────────────
 
 EGRESS_MODES = ("system", "interface", "proxy")
-PROXY_AUTH = ("none", "basic", "digest")
+PROXY_AUTH = ("none", "basic", "digest", "ntlm")  # ntlm: S2S-127, solo NTLMv2
 _HOST = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 _IFACE = re.compile(r"^[^\x00-\x1f\x7f]{1,128}$")
 
@@ -244,6 +244,8 @@ def validate_egress(conn_id: str, data: dict, password: str | None, known_interf
     if auth != "none":
         if not user or len(user) > 256 or any(ord(ch) < 32 for ch in user) or (auth == "basic" and ":" in user):
             raise EgressInvalid("proxy.user", "Escribe el usuario del proxy" + (" (sin «:»)" if ":" in user else ""))
+        if auth == "ntlm" and (user.endswith("\\") or user.startswith("@") or user.endswith("@")):
+            raise EgressInvalid("proxy.user", "Escribe el usuario como DOMINIO\\usuario o usuario@dominio")
         if not (password or (password is None and proxy_password(conn_id))):
             raise EgressInvalid("proxy.password", "Escribe la contraseña del proxy")
         if password is not None and any(ord(ch) < 32 for ch in password):

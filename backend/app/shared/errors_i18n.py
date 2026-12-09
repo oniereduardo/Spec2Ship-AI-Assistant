@@ -54,6 +54,8 @@ EXACT = {
     "el proxy no responde": "the proxy is not responding",
     "el proxy pide usuario y contraseña": "the proxy requires a username and password",
     "el proxy pide otro método de autenticación": "the proxy requires another authentication method",
+    "el proxy cortó la conexión durante la autenticación NTLM": "the proxy closed the connection during NTLM authentication",
+    "Escribe el usuario como DOMINIO\\usuario o usuario@dominio": "Write the username as DOMAIN\\user or user@domain",
     "el proxy rechaza el usuario o la contraseña": "the proxy rejected the username or password",
     "el proxy no abrió la conexión con el servidor": "the proxy did not open the connection to the server",
     "la pasarela de salida no respondió": "the outbound gateway did not respond",
@@ -387,6 +389,8 @@ TEMPLATES = [
      "the connection opened, but the server did not complete the TLS handshake within {0} s (usually the "
      "destination network: VPN or firewall)"),
     ("no respondió en {} s", "did not answer within {0} s"),
+    ("el proxy pide otro método de autenticación (ofrece: {})", "the proxy requires another authentication method (it offers: {0})"),
+    ("el proxy pide usuario y contraseña (ofrece: {})", "the proxy requires a username and password (it offers: {0})"),
     ("falló el TLS ({})", "TLS failed ({0})"),
     ("no se encuentra el nombre {}", "cannot resolve the name {0}"),
     ("el proxy {} (por la red {})", "proxy {0} (through network {1})"),

@@ -2,7 +2,7 @@
 // Funciones puras: el formulario, su validación (la misma que la del backend) y el payload de la API.
 
 export const EGRESS_MODES = ['system', 'interface', 'proxy']
-export const PROXY_AUTH = ['none', 'basic', 'digest']
+export const PROXY_AUTH = ['none', 'basic', 'digest', 'ntlm'] // ntlm: S2S-127 (NTLMv2)
 
 const HOST_RE = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/
 const IPV4_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
@@ -65,6 +65,8 @@ export function validateRoute(f, { password = '', hasPassword = false } = {}, L 
     if (!u || (f.auth === 'basic' && u.includes(':'))) {
       e['proxy.user'] = u ? L('Escribe el usuario del proxy (sin «:»)', 'Enter the proxy username (without “:”)')
         : L('Escribe el usuario del proxy', 'Enter the proxy username')
+    } else if (f.auth === 'ntlm' && (u.endsWith('\\') || u.startsWith('@') || u.endsWith('@'))) {
+      e['proxy.user'] = L('Escribe el usuario como DOMINIO\\usuario o usuario@dominio', 'Write the username as DOMAIN\\user or user@domain')
     }
     if (!password && !hasPassword) e['proxy.password'] = L('Escribe la contraseña del proxy', 'Enter the proxy password')
   }

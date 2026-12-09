@@ -14,6 +14,8 @@ const box = (ok) => ({
   lineHeight: 1.5,
 });
 
+const AUTH_LABEL = { basic: "Basic", digest: "Digest", ntlm: "NTLM" };
+
 const warnBox = {
   padding: "8px 10px",
   borderRadius: 8,
@@ -217,10 +219,19 @@ export default function EgressFields({
                 options={[
                   ["basic", "Basic"],
                   ["digest", "Digest"],
+                  ["ntlm", "NTLM"],
                 ]}
               />
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                <Field label={L("Usuario del proxy", "Proxy username")} error={errors["proxy.user"]}>
+                <Field
+                  label={L("Usuario del proxy", "Proxy username")}
+                  error={errors["proxy.user"]}
+                  hint={
+                    value.auth === "ntlm"
+                      ? L("DOMINIO\\usuario o usuario@dominio", "DOMAIN\\user or user@domain")
+                      : undefined
+                  }
+                >
                   <input
                     value={value.user}
                     onChange={(e) => set({ user: e.target.value })}
@@ -314,7 +325,10 @@ export default function EgressFields({
                 testResult.proxy_auth &&
                   (testResult.proxy_auth === "none"
                     ? L("proxy sin autenticación", "proxy without authentication")
-                    : L(`proxy ${testResult.proxy_auth} aceptado`, `proxy ${testResult.proxy_auth} accepted`)),
+                    : L(
+                        `proxy ${AUTH_LABEL[testResult.proxy_auth] || testResult.proxy_auth} aceptado`,
+                        `proxy ${AUTH_LABEL[testResult.proxy_auth] || testResult.proxy_auth} accepted`,
+                      )),
               ]
                 .filter(Boolean)
                 .join(" · ")}

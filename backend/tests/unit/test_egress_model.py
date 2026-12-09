@@ -61,7 +61,7 @@ def test_proxy_with_digest_keeps_password_in_the_secret_store_only() -> None:
     ({"mode": "proxy", "proxy": {"host": "proxy", "port": 0}}, None, "proxy.port"),
     ({"mode": "proxy", "proxy": {"host": "proxy", "port": 70000}}, None, "proxy.port"),
     ({"mode": "proxy", "proxy": {"host": "proxy", "port": "abc"}}, None, "proxy.port"),
-    ({"mode": "proxy", "proxy": {"host": "proxy", "port": 3128, "auth": "ntlm"}}, None, "proxy.auth"),
+    ({"mode": "proxy", "proxy": {"host": "proxy", "port": 3128, "auth": "kerberos"}}, None, "proxy.auth"),
     ({"mode": "proxy", "proxy": {"host": "proxy", "port": 3128, "auth": "basic", "user": ""}}, "x", "proxy.user"),
     ({"mode": "proxy", "proxy": {"host": "proxy", "port": 3128, "auth": "basic", "user": "a:b"}}, "x", "proxy.user"),
     ({"mode": "proxy", "proxy": {"host": "proxy", "port": 3128, "auth": "digest", "user": "ana"}}, None, "proxy.password"),
