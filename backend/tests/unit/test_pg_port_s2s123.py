@@ -318,3 +318,20 @@ def test_sync_port_never_assumes_5432_when_the_port_is_unknown(tmp_path: Path) -
     src = INSTALL_PS1.read_text(encoding="utf-8-sig")
     services = src[src.index("function Get-PostgresServices"):src.index("function Get-InstalledPostgresPort")]
     assert "$port = 5432" not in services and "Get-ServiceListenPort $svc.Name" in services
+
+
+def test_installed_port_prefers_the_running_service_over_a_stopped_newer_one(tmp_path: Path) -> None:
+    # Runner de CI: PostgreSQL 17 parado en el 5432 y el 16 de Spec2Ship en marcha en el 5433
+    r = _ps(tmp_path, r"""
+      $script:PgPort = 5433
+      function Get-PostgresServices { @(
+        [pscustomobject]@{ name = 'postgresql-x64-16'; status = 'Running'; major = 16; data = ''; port = 5433 },
+        [pscustomobject]@{ name = 'postgresql-x64-17'; status = 'Stopped'; major = 17; data = ''; port = 5432 }) }
+      $running = Get-InstalledPostgresPort
+      function Get-PostgresServices { @(
+        [pscustomobject]@{ name = 'postgresql-x64-16'; status = 'Stopped'; major = 16; data = ''; port = 5433 },
+        [pscustomobject]@{ name = 'postgresql-x64-17'; status = 'Stopped'; major = 17; data = ''; port = 5432 }) }
+      $chosen = Get-InstalledPostgresPort
+      Write-Output ('JSON:' + (@{ running = $running; chosen = $chosen } | ConvertTo-Json -Compress))
+    """)
+    assert r["running"] == 5433 and r["chosen"] == 5433

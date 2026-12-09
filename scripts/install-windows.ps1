@@ -998,8 +998,14 @@ function Get-PostgresServices {
 }
 
 # Puerto del PostgreSQL 16 o posterior ya instalado (el más nuevo); $null si no hay ninguno.
+# Con varios PostgreSQL >= 16 (p. ej. un 17 parado que trae el equipo), manda el que está en marcha, luego el del
+# puerto elegido y por último la versión más alta: un servicio parado nunca impone su puerto.
 function Get-InstalledPostgresPort {
-  $pg = Get-PostgresServices | Where-Object { $_.major -ge 16 } | Sort-Object major -Descending | Select-Object -First 1
+  $pg = Get-PostgresServices | Where-Object { $_.major -ge 16 -and $_.port } |
+    Sort-Object @{ Expression = { $_.status -eq 'Running' }; Descending = $true },
+                @{ Expression = { [int]$_.port -eq [int]$script:PgPort }; Descending = $true },
+                @{ Expression = { $_.major }; Descending = $true } |
+    Select-Object -First 1
   if ($pg -and $pg.port) { return [int]$pg.port }
   return $null
 }
