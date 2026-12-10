@@ -12,7 +12,7 @@ import { Isotype } from "@/shared/components/Brand";
 import Icon, { PlayIcon } from "@/shared/components/Icons";
 import InfoNote from "@/shared/components/InfoNote";
 import ConnectorModal from "@/features/integrations/components/ConnectorModal";
-import EgressFields from "@/features/integrations/components/EgressFields";
+import EgressFields, { TokenHint } from "@/features/integrations/components/EgressFields";
 import {
   apiFieldErrors,
   routeForm,
@@ -3856,6 +3856,8 @@ function GitConnectionConfigCard({
           </label>
         </div>
 
+        {/* S2S-128: el aviso del token; tras «Probar ruta» ya va en su resultado */}
+        {item.last_test?.token && !routeTest?.api && <TokenHint token={item.last_test.token} />}
         <EgressFields
           value={route}
           onChange={(r) => {
@@ -3869,6 +3871,12 @@ function GitConnectionConfigCard({
           onTest={testRoute}
           testing={testingRoute || saving}
           testResult={routeTest}
+          connId={item.id}
+          trusted={item.tls_trusted}
+          onTrustChanged={() => {
+            onSaved?.(); // la tarjeta recibe el certificado de confianza nuevo
+            testRoute();
+          }}
         />
 
         <div

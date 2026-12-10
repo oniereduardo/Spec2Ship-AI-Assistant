@@ -53,6 +53,7 @@ test('S2S-128: el panel enlaza el bloque del certificado y el aviso del token', 
   const fields = await read('../src/features/integrations/components/EgressFields.jsx')
   const modal = await read('../src/features/integrations/components/ConnectorModal.jsx')
   const repo = await read('../src/pages/RepoPage.jsx')
+  const settings = await read('../src/pages/SettingsPage.jsx')
   // Confiar envía la huella que vio el usuario; dejar de confiar e importar, a sus endpoints
   assert.match(block, /api\.post\(`\/api\/integrations\/\$\{connId\}\/tls\/trust`, \{ sha256: tls\.proposed\.sha256 \}\)/)
   assert.match(block, /api\.del\(`\/api\/integrations\/\$\{connId\}\/tls\/trust`\)/)
@@ -64,4 +65,7 @@ test('S2S-128: el panel enlaza el bloque del certificado y el aviso del token', 
   assert.match(modal, /connId=\{item\.id\}[\s\S]*?trusted=\{item\.tls_trusted\}/)
   assert.match(modal, /testState\.token && <TokenHint token=\{testState\.token\} \/>/)
   assert.match(repo, /safeLink\(host\.token_url\)/)
+  // Configurar integraciones › conexión: mismo bloque y mismo aviso
+  assert.match(settings, /connId=\{item\.id\}\s+trusted=\{item\.tls_trusted\}/)
+  assert.match(settings, /item\.last_test\?\.token && !routeTest\?\.api && <TokenHint token=\{item\.last_test\.token\} \/>/)
 })
