@@ -20,6 +20,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
     - la conexión se cortó;
     - el nombre no se resuelve.
   - El campo de la contraseña del proxy tiene un botón para verla mientras la escribes.
+- **Certificados de confianza y permisos del token en las conexiones GitLab/GitHub (`S2S-128`):**
+  - Spec2Ship confía en los certificados del sistema (llavero de macOS, almacén de Windows, OpenSSL en Linux): con el raíz del proxy de la empresa instalado en el equipo, la API y el `git fetch` funcionan sin hacer nada más.
+  - Si el certificado no se acepta, «Probar ruta» lo muestra (emisor, sujeto, validez y huella SHA-256) con «Confiar en este certificado», «Importar certificado raíz (.pem/.cer)» y «Dejar de confiar». La confianza es de una sola conexión, solo se da desde un navegador emparejado y nunca desactiva la verificación del certificado ni del nombre del servidor.
+  - Si el servidor cambia de certificado, vuelve a fallar con el nuevo a la vista.
+  - El aviso de permisos dice qué le falta al token (`read_api` en GitLab, `repo` en GitHub) aunque la prueba pase, y enlaza a la página para crear uno con los permisos marcados. Detalles en `docs/git-egress.md`.
 - **Preparar el acceso a PostgreSQL desde el panel en macOS y Linux (`S2S-120`):**
   - En Ajustes › Sistema › Base de datos, «Preparar el acceso» crea tu usuario de PostgreSQL con una contraseña nueva y la base `spec2ship`, guarda la contraseña en `~/.pgpass` y reinicia Spec2Ship, que copia tus datos de SQLite.
   - Pide permiso con el diálogo del sistema: la contraseña de administrador en macOS (no hace falta con PostgreSQL de Homebrew) y polkit (`pkexec`) en Linux. Sin escritorio, el panel muestra el comando para la terminal.

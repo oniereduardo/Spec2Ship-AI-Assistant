@@ -56,9 +56,43 @@ Si la ruta elegida no está disponible, la operación falla con un mensaje que n
    - **«el proxy cortó la conexión durante la autenticación NTLM»:** el proxy cerró la conexión entre el desafío y la respuesta. Suele ser un balanceador entre el equipo y el proxy que no mantiene la conexión.
    - **Ruta correcta pero falla la API:** la ruta funciona y el problema está después. El mensaje dice qué pasó:
      - el servidor no completó el saludo TLS o no respondió a tiempo: es la red de destino, la VPN o un cortafuegos;
-     - el certificado no se acepta: puede ser un proxy que inspecciona HTTPS;
-     - el token no es válido o no tiene permisos.
+     - el certificado no se acepta: puede ser un proxy que inspecciona HTTPS (ver [Certificados](#certificados-y-proxies-que-inspeccionan-https));
+     - el token no es válido o no tiene permisos (ver [Permisos del token](#permisos-del-token)).
 3. En un `git fetch` que falla, el mensaje indica qué remoto, qué conexión y qué ruta fallaron.
+
+## Certificados y proxies que inspeccionan HTTPS
+
+Algunos proxies de empresa abren el HTTPS para inspeccionarlo y presentan su propio certificado en lugar del del servidor. El navegador lo acepta porque el certificado raíz del proxy está instalado en el equipo.
+
+- **Spec2Ship usa los certificados del sistema**: el llavero de macOS, el almacén de Windows y los de OpenSSL en Linux. Si el raíz del proxy está instalado en el equipo, no hay que hacer nada más.
+- **Si no lo está**, «Probar ruta» falla en la fase TLS y muestra el certificado que presenta el servidor: a quién se emitió, quién lo emitió, su validez y su huella SHA-256. Se propone el más alto de la cadena, normalmente el raíz del proxy, que vale para todos los servidores que inspecciona.
+  - **Confiar en este certificado** lo guarda para esa conexión. Solo se guarda si el servidor sigue presentando la huella que viste. Si con él tampoco se acepta el servidor (por ejemplo, el certificado es para otro nombre), no se guarda y se explica por qué.
+  - **Importar certificado raíz (.pem/.cer)** hace lo mismo con el archivo que te dé tu equipo de sistemas, en PEM o DER.
+  - **Dejar de confiar** lo retira, y la siguiente prueba vuelve a fallar.
+- Confía en un certificado solo si es el del proxy o el servidor de tu empresa: quien lo controle podría leer tu token. Compara la huella con la que te dé tu equipo de sistemas.
+- **La verificación nunca se desactiva.** Se siguen comprobando el certificado y el nombre del servidor. No hay ninguna opción para saltárselos.
+- El certificado de confianza es **de una sola conexión**: las demás no lo usan. Vale para la API, las consultas de MR/PR y pipelines y el `git fetch` HTTPS, con cualquier ruta, también «Sistema».
+- Si el servidor presenta luego otro certificado, vuelve a fallar con el nuevo a la vista. Nunca se acepta solo.
+- Confiar, importar y dejar de confiar solo se puede desde un **navegador emparejado** con el panel. Un agente, que tiene el token de la API pero no la sesión del panel, no puede hacerlo.
+- Se guarda en `config.json` › `git_tls` (el certificado y su huella, que no son secretos). Al borrar la conexión se borra también.
+- **git**: con un certificado de confianza, el `git fetch` HTTPS de esa conexión usa `http.sslCAInfo` con un archivo que reúne los certificados raíz del sistema y el de confianza (en `~/.ai-orchestrator/tls/`). En Windows se añade `http.sslBackend=openssl`, porque el backend por defecto de Git para Windows (schannel) ignora `sslCAInfo`.
+
+## Permisos del token
+
+Spec2Ship solo lee con el token: merge/pull requests, pipelines y el usuario de la conexión. El `git fetch` usa tus credenciales de git, no este token.
+
+| Proveedor | Permiso | Sin él |
+|---|---|---|
+| GitLab | `read_api` (o `api`) | No se leen merge requests ni pipelines. |
+| GitHub, token clásico | `repo` | Solo se ven repositorios públicos. |
+| GitHub, token detallado | Lectura de *Pull requests*, *Actions* y *Metadata* del repositorio | La llamada devuelve 403. |
+
+- **Al probar la conexión** se comprueban los permisos del token aunque la prueba pase: en GitLab con `GET /api/v4/personal_access_tokens/self`, y en GitHub con la cabecera `X-OAuth-Scopes`. Si falta uno, el panel lo avisa antes de que falle una consulta. Un token detallado de GitHub no dice sus permisos, así que solo se avisa cuando una llamada falla.
+- **Si una llamada devuelve 403**, el error dice qué permiso falta. GitLab lo indica con `insufficient_scope`, en el cuerpo o en `WWW-Authenticate`. GitHub lo indica con `X-Accepted-OAuth-Scopes`, o con `X-Accepted-GitHub-Permissions` en los tokens detallados.
+- El aviso trae el enlace **Crear token con los permisos correctos**, que abre la página del proveedor con el nombre y el permiso ya marcados:
+  - GitLab 17 o posterior: `/-/user_settings/personal_access_tokens`;
+  - GitLab anterior: `/-/profile/personal_access_tokens`.
+  - GitHub y GitHub Enterprise: `/settings/tokens/new`.
 
 ## Cómo funciona
 
@@ -97,7 +131,10 @@ flowchart LR
 | `GET` | `/api/integrations/network/interfaces` | Redes del equipo: `id`, `label`, `kind` (wifi, ethernet, vpn u other), `up`, `ipv4` e `ipv6`. |
 | `PUT` | `/api/integrations/{id}` | `egress` (`{mode:"system"}`, `{mode:"interface", interface}` o `{mode:"proxy", proxy:{host, port, auth, user, via_interface}}`) y `proxy_password`. |
 | `POST` | `/api/integrations` | Lo mismo al crear la conexión. |
-| `POST` | `/api/integrations/{id}/egress/test` | Prueba la ruta guardada: `ok`, `stage` (route o api), `interface`, `local_ip`, `latency_ms`, `proxy_auth`, `api` y `error`. |
+| `POST` | `/api/integrations/{id}/egress/test` | Prueba la ruta guardada: `ok`, `stage` (route, tls o api), `interface`, `local_ip`, `latency_ms`, `proxy_auth`, `tls`, `api` y `error`. `tls` trae `status` (ok, untrusted o error), `trusted` y, si no se acepta, `chain` y `proposed` (sujeto, emisor, validez y `sha256`). `api.token` trae el permiso que falta (`missing`) y `create_url`. |
+| `POST` | `/api/integrations/{id}/tls/trust` | `{sha256}`: confía en el certificado del servidor con esa huella. 409 si el servidor presenta ahora otro y 400 si con él tampoco se acepta. Solo desde un navegador emparejado. |
+| `POST` | `/api/integrations/{id}/tls/import` | `{data}`: certificado en PEM, o DER en base64. Solo desde un navegador emparejado. |
+| `DELETE` | `/api/integrations/{id}/tls/trust` | Deja de confiar en el certificado. Solo desde un navegador emparejado. |
 
 Una ruta no válida devuelve **422** con un error por campo (`detail: [{field, loc, msg}]`) y no cambia nada. Puede ser:
 - un host con esquema, ruta o usuario;
