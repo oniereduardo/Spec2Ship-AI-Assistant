@@ -100,12 +100,33 @@ def _popen_stdin(argv: list[str], text: str, **kw) -> bool:
 
 # MessageBox: OK, icono de información, encima de todo y al frente (no detrás del navegador)
 _MB_FLAGS = 0x0 | 0x40 | 0x10000 | 0x40000
-_MB_FAILED_WAIT = 0.5  # una ventana que no se pudo crear vuelve al instante con 0
+# Una ventana que alguien ve sigue abierta pasado este tiempo. Si vuelve antes, nadie la vio: no se pudo crear (0) o
+# Windows la dio por aceptada sin mostrarla (1), como en una sesión sin escritorio visible (CI, servicio).
+_MB_FAILED_WAIT = 0.5
 
 
 def _user32():
     import ctypes
     return ctypes.WinDLL("user32", use_last_error=True)
+
+
+def _interactive_station(user32) -> bool:
+    """¿La sesión del backend tiene un escritorio visible? (estación de ventanas con WSF_VISIBLE). Si no se sabe, sí."""
+    import ctypes
+    from ctypes import wintypes
+
+    class _Flags(ctypes.Structure):
+        _fields_ = [("fInherit", wintypes.BOOL), ("fReserved", wintypes.BOOL), ("dwFlags", wintypes.DWORD)]
+
+    try:
+        station = user32.GetProcessWindowStation()
+        flags, needed = _Flags(), wintypes.DWORD()
+        if not station or not user32.GetUserObjectInformationW(station, 1, ctypes.byref(flags), ctypes.sizeof(flags),
+                                                               ctypes.byref(needed)):  # 1 = UOI_FLAGS
+            return True
+        return bool(flags.dwFlags & 0x1)  # WSF_VISIBLE
+    except Exception:
+        return True
 
 
 def _windows_box(msg: str) -> bool:
@@ -114,6 +135,8 @@ def _windows_box(msg: str) -> bool:
     try:
         user32 = _user32()
     except (OSError, AttributeError, ImportError):
+        return False
+    if not _interactive_station(user32):
         return False
     title = "Spec2Ship Project Assistant"
     result: list[int] = []
@@ -131,7 +154,7 @@ def _windows_box(msg: str) -> bool:
     t = threading.Thread(target=show, name="s2s-pair-dialog", daemon=True)
     t.start()
     t.join(_MB_FAILED_WAIT)
-    return not (result and result[0] == 0)
+    return t.is_alive()  # sigue abierta: alguien la está viendo
 
 
 def _dialog(code: str) -> bool:

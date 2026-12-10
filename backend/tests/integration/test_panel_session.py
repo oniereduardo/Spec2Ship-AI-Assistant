@@ -1,7 +1,9 @@
 """Emparejamiento del panel (#728): la confirmación de acciones exige una cookie que solo obtiene quien ve el código
 en su pantalla; el token Bearer (que tienen los agentes) no basta y deja de entregarse por un GET abierto."""
 import io
+import os
 import sys
+import time
 
 import pytest
 
@@ -102,24 +104,29 @@ def test_the_code_never_goes_in_argv(monkeypatch, system, env, tool):
 # ── S2S-129: Windows abre la ventana desde el propio backend (user32), sin PowerShell ──────────────────────────────
 
 class _FakeUser32:
-    def __init__(self, ret: int = 1, timeout_api: bool = True):
+    """`stays`: segundos que la ventana sigue abierta (alguien la ve); 0 = vuelve al instante con `ret`."""
+    def __init__(self, ret: int = 1, timeout_api: bool = True, stays: float = 0.3):
         self.calls: list[tuple] = []
-        self.ret = ret
+        self.ret, self.stays = ret, stays
         if not timeout_api:
             self.MessageBoxTimeoutW = None
 
     def MessageBoxTimeoutW(self, hwnd, text, title, flags, lang, ms):  # noqa: N802 (nombre de la API de Windows)
         self.calls.append(("timeout", text, title, flags, ms))
+        time.sleep(self.stays)
         return self.ret
 
     def MessageBoxW(self, hwnd, text, title, flags):  # noqa: N802
         self.calls.append(("plain", text, title, flags))
+        time.sleep(self.stays)
         return self.ret
 
 
-def _windows(monkeypatch, user32) -> None:
+def _windows(monkeypatch, user32, interactive: bool = True) -> None:
     monkeypatch.setattr(ps.platform, "system", lambda: "Windows")
     monkeypatch.setattr(ps, "_user32", lambda: user32)
+    monkeypatch.setattr(ps, "_interactive_station", lambda u: interactive)
+    monkeypatch.setattr(ps, "_MB_FAILED_WAIT", 0.05)
     monkeypatch.setattr(ps.subprocess, "Popen", lambda *a, **k: pytest.fail("en Windows no se lanza ningún proceso"))
 
 
@@ -140,11 +147,18 @@ def test_windows_without_the_timeout_api_uses_messageboxw(monkeypatch):
     assert u.calls[-1][0] == "plain"
 
 
-@pytest.mark.parametrize("user32", ["fails", "missing"])
+@pytest.mark.parametrize("user32", ["fails", "dismissed-at-once", "no-visible-desktop", "missing"])
 def test_windows_box_that_cannot_open_is_reported(monkeypatch, user32):
-    """Si Windows no puede mostrar la ventana, el panel lo dice (503) en vez de pedir un código que no llegó."""
+    """Si nadie puede ver la ventana, el panel lo dice (503) en vez de pedir un código que no llegó. «dismissed-at-once»:
+    lo que hizo el Windows del CI (sin escritorio visible): MessageBoxTimeoutW devolvió 1 al instante."""
     if user32 == "fails":
-        _windows(monkeypatch, _FakeUser32(ret=0))
+        _windows(monkeypatch, _FakeUser32(ret=0, stays=0))
+    elif user32 == "dismissed-at-once":
+        _windows(monkeypatch, _FakeUser32(ret=1, stays=0))
+    elif user32 == "no-visible-desktop":
+        u = _FakeUser32()
+        _windows(monkeypatch, u, interactive=False)
+        assert ps._dialog("482915") is False and u.calls == []  # ni lo intenta
     else:
         _windows(monkeypatch, None)
         monkeypatch.setattr(ps, "_user32", lambda: (_ for _ in ()).throw(OSError("sin user32")))
@@ -157,8 +171,8 @@ def test_windows_box_that_cannot_open_is_reported(monkeypatch, user32):
     assert e.value.status == 503
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="ventana real de Windows")
-def test_windows_real_box_opens_and_times_out(monkeypatch):
-    """En Windows de verdad (CI windows-latest): la ventana se crea y se cierra sola (MB_TIMEDOUT = 32000)."""
-    u = ps._user32()
-    assert u.MessageBoxTimeoutW(None, "Spec2Ship · prueba S2S-129", "Spec2Ship Project Assistant", ps._MB_FLAGS, 0, 1000) == 32000
+@pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"), reason="Windows real sin nadie delante (CI)")
+def test_windows_real_box_nobody_can_see_is_not_reported_as_shown():
+    """En el Windows del CI no hay escritorio visible: MessageBoxTimeoutW devolvía 1 al instante y se daba por mostrada.
+    Ahora `_windows_box` lo detecta y devuelve False (el panel avisa en vez de pedir el código)."""
+    assert ps._windows_box("Spec2Ship · prueba S2S-129") is False
