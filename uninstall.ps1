@@ -26,6 +26,7 @@ foreach ($a in @($ExtraArgs)) {
 
 $App = $PSScriptRoot
 . (Join-Path $App 'bin\_env.ps1')
+try {
 $Py = Join-Path $App 'backend\.venv\Scripts\python.exe'
 if (-not (Test-Path $Py)) { $Py = 'python' }
 $Orch = Join-Path $App 'bin\orch'
@@ -206,3 +207,6 @@ if (Test-Path $root) {
 }
 Write-Host "✓ Carpeta $root borrada"
 exit $code
+} finally {
+  Restore-OrchEnv  # S2S-132: la consola queda como estaba
+}

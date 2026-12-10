@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $App = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot '_env.ps1')
+try {
 Set-Location $App
 $before = (Get-Content (Join-Path $App 'VERSION') -ErrorAction SilentlyContinue)
 # S2S-122: el repositorio usa SHA-256; un Git anterior a 2.29 no puede descargarlo (mismo mínimo que el instalador)
@@ -46,3 +47,6 @@ if ($health -and $health.app -and ((Resolve-Path $health.app).Path -eq (Resolve-
   & (Join-Path $App 'start.ps1') | Out-Null
 }
 Write-Host "✓ Spec2Ship Project Assistant $before → $after"
+} finally {
+  Restore-OrchEnv  # S2S-132: la consola queda como estaba
+}

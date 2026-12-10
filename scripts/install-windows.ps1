@@ -1575,8 +1575,10 @@ function Create-CliLaunchers {
   foreach ($f in 'start.ps1', 'stop.ps1') {
     # Con BOM: la ruta puede llevar tildes (perfil "maría") y Windows PowerShell 5.1 lee como ANSI los .ps1 sin BOM
     [IO.File]::WriteAllText((Join-Path $script:Root $f), ("# Lanzador: el código vive en $script:App.`r`n" +
+      "`$orchRootBefore = `$env:ORCH_ROOT`r`n" +
       "if (-not `$env:ORCH_ROOT) { `$env:ORCH_ROOT = `$PSScriptRoot }`r`n" +
-      "& (Join-Path `$PSScriptRoot 'app\$f') @args"), (New-Object System.Text.UTF8Encoding $true))
+      "# S2S-132: la consola queda como estaba (este lanzador corre en ella)`r`n" +
+      "try { & (Join-Path `$PSScriptRoot 'app\$f') @args } finally { `$env:ORCH_ROOT = `$orchRootBefore }"), (New-Object System.Text.UTF8Encoding $true))
   }
   Set-Content -Encoding ASCII -Path (Join-Path $script:Root 'start.bat') -Value ("@echo off`r`n" +
     "if not defined ORCH_ROOT set `"ORCH_ROOT=%~dp0`"`r`n" +

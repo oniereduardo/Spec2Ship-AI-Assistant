@@ -2,7 +2,28 @@
 #   ORCH_ROOT  carpeta de datos (por defecto %USERPROFILE%\.ai-orchestrator)
 #   ORCH_PORT  puerto del backend: variable de entorno, «port» en config.json o 8000
 #   $OrchPgPort  puerto de PostgreSQL: ORCH_PG_PORT, «pg_port» en config.json o 5432 (no se exporta, S2S-132)
-if (-not $env:ORCH_ROOT) { $env:ORCH_ROOT = Join-Path $env:USERPROFILE '.ai-orchestrator' }
+#
+# S2S-132: «& start.ps1» (y stop, uninstall, orch-update) corre en la consola del usuario, no en un proceso aparte: lo
+# que el script escribe en $env: se quedaba en ella. Una ORCH_DATABASE_URL o un ORCH_PORT viejos mandaban después en el
+# siguiente arranque, y el PATH crecía en cada uno. Aquí se guardan los valores de antes; cada script los devuelve al
+# terminar con «try { … } finally { Restore-OrchEnv }» (también si sale con exit o con un error). Los procesos que
+# lanza (el backend) ya los heredaron.
+$OrchEnvNames = 'ORCH_ROOT', 'ORCH_PORT', 'ORCH_DATABASE_URL', 'PATH', 'PGCONNECT_TIMEOUT', 'ORCH_UNINSTALL_ROOT_BY_CALLER'
+if (-not (Get-Variable -Name OrchEnvSaved -Scope Script -ErrorAction SilentlyContinue)) {
+  $script:OrchEnvSaved = @{}
+  foreach ($n in $OrchEnvNames) { $script:OrchEnvSaved[$n] = [Environment]::GetEnvironmentVariable($n) }
+}
+function Restore-OrchEnv {
+  foreach ($n in $script:OrchEnvSaved.Keys) {
+    $v = $script:OrchEnvSaved[$n]
+    # Sin valor antes: se quita (PowerShell convierte $null en "" al pasarlo a SetEnvironmentVariable)
+    if ($null -eq $v) { Remove-Item -Path "Env:$n" -ErrorAction SilentlyContinue } else { Set-Item -Path "Env:$n" -Value $v }
+  }
+}
+if (-not $env:ORCH_ROOT) {
+  $baseHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+  $env:ORCH_ROOT = Join-Path $baseHome '.ai-orchestrator'
+}
 if (-not $env:ORCH_PORT) {
   $env:ORCH_PORT = '8000'
   $cfg = Join-Path $env:ORCH_ROOT 'config.json'

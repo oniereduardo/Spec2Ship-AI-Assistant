@@ -30,11 +30,8 @@ if ($ExtraArgs) {
 }
 
 $App = $PSScriptRoot
-if (-not $env:ORCH_ROOT) {
-  $baseHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-  $env:ORCH_ROOT = Join-Path $baseHome '.ai-orchestrator'
-}
-. (Join-Path $App 'bin/_env.ps1')
+. (Join-Path $App 'bin/_env.ps1')  # ORCH_ROOT por defecto y los valores de $env: de la consola (S2S-132)
+try {
 
 function Test-IsWindowsPlatform {
   if ($env:OS -eq 'Windows_NT') { return $true }
@@ -545,4 +542,7 @@ if (Test-OrchHealth) {
     Get-Content $ErrLog -Tail 25 | ForEach-Object { Write-Host $_ }
   }
   throw "La API no respondió en 60 s; revisa $ErrLog"
+}
+} finally {
+  Restore-OrchEnv  # S2S-132: la consola queda como estaba; el backend ya heredó lo suyo
 }

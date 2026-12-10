@@ -147,3 +147,78 @@ def test_start_ps1_saves_the_port_with_the_backend_settings(tmp_path):
     assert r.returncode == 0, r.stderr
     cfg = json.loads((root / "config.json").read_text(encoding="utf-8"))
     assert cfg["pg_port"] == 5433 and cfg["token"] == "orch_x" and cfg["port"] == 8123
+
+
+# ── la consola queda como estaba (ORCH_ROOT, ORCH_PORT, ORCH_DATABASE_URL, PATH…) ──────────────────────────────────
+
+_CONSOLE = """
+$names = 'ORCH_ROOT', 'ORCH_PORT', 'ORCH_DATABASE_URL', 'PATH', 'PGCONNECT_TIMEOUT', 'ORCH_UNINSTALL_ROOT_BY_CALLER'
+function Snap { $h = [ordered]@{}; foreach ($n in $names) { $h[$n] = [Environment]::GetEnvironmentVariable($n) }; $h }
+$before = Snap
+"""
+
+
+def _console(tmp_path: Path, body: str, keep_root: bool = False) -> dict:
+    """Una sesión de pwsh como la consola del usuario: ejecuta `body` (scripts con «&») y compara $env: antes y después."""
+    home = tmp_path / "home"
+    (home / ".ai-orchestrator").mkdir(parents=True, exist_ok=True)
+    (home / ".ai-orchestrator" / "config.json").write_text(json.dumps({"port": 59999}), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("ORCH_ROOT", "ORCH_PORT", "ORCH_DATABASE_URL", "ORCH_PG_PORT", "USERPROFILE")}
+    env["HOME"] = str(home)
+    if keep_root:
+        env["ORCH_ROOT"] = str(home / ".ai-orchestrator")
+    code = f"{_CONSOLE}\n{body}\n$after = Snap\n" \
+           "[pscustomobject]@{ before = $before; after = $after } | ConvertTo-Json -Compress -Depth 3"
+    r = subprocess.run([PWSH, "-NoProfile", "-Command", code], env=env, capture_output=True, text=True, timeout=120)
+    out = [ln for ln in r.stdout.splitlines() if ln.startswith('{"before"')]
+    assert out, r.stderr + r.stdout
+    return json.loads(out[-1])
+
+
+@needs_pwsh
+@pytest.mark.parametrize("keep_root", [False, True])
+def test_stop_and_start_leave_the_console_as_it_was(tmp_path, keep_root):
+    """Lo que vio el usuario: tras «& stop.ps1» / «& start.ps1» la consola se quedaba con ORCH_ROOT y ORCH_PORT.
+    start.ps1 -PreflightOnly termina con exit (también cuando falla la validación previa)."""
+    body = f"""
+    & '{APP / 'stop.ps1'}' | Out-Null
+    try {{ & '{START_PS1}' -PreflightOnly *> $null }} catch {{ }}
+    """
+    r = _console(tmp_path, body, keep_root)
+    assert r["after"] == r["before"]
+    assert r["after"]["ORCH_PORT"] is None and (r["after"]["ORCH_ROOT"] is None) is (not keep_root)
+
+
+@needs_pwsh
+@pytest.mark.parametrize("ending", ["", "exit 3", "throw 'boom'"])
+def test_restore_undoes_database_url_and_path_even_on_exit_or_error(tmp_path, ending):
+    """ORCH_DATABASE_URL vieja hacía que el siguiente arranque se saltara la detección (start.ps1), y el PATH crecía."""
+    script = tmp_path / "fake-start.ps1"
+    script.write_text(f""". '{ENV_PS1}'
+try {{
+  $env:ORCH_DATABASE_URL = 'postgresql+psycopg://u@localhost:5433/spec2ship'
+  $env:PATH = 'C:\\PostgreSQL\\16\\bin' + [IO.Path]::PathSeparator + $env:PATH
+  $env:ORCH_UNINSTALL_ROOT_BY_CALLER = '1'
+  {ending}
+}} finally {{ Restore-OrchEnv }}
+""", encoding="utf-8")
+    r = _console(tmp_path, f"try {{ & '{script}' }} catch {{ }}")
+    assert r["after"] == r["before"]
+
+
+def test_every_console_script_restores_the_environment():
+    """start, stop, uninstall y orch-update: «try» tras cargar _env.ps1 y «finally { Restore-OrchEnv }» al final; el
+    lanzador que crea el instalador devuelve ORCH_ROOT."""
+    for rel in ("start.ps1", "stop.ps1", "uninstall.ps1", "bin/orch-update.ps1"):
+        text = (APP / rel).read_text(encoding="utf-8-sig")
+        head = text[text.index("_env.ps1')"):]
+        assert head.split("\n", 2)[1].strip() == "try {", rel
+        assert text.rstrip().endswith("} finally {\n  Restore-OrchEnv  # S2S-132: la consola queda como estaba; el backend ya heredó lo suyo\n}".rstrip()) \
+            or text.rstrip().endswith("} finally {\n  Restore-OrchEnv  # S2S-132: la consola queda como estaba\n}"), rel
+    env_ps1 = ENV_PS1.read_text(encoding="utf-8-sig")
+    assert "$env:ORCH_ROOT = Join-Path $env:USERPROFILE" not in env_ps1
+    start = START_PS1.read_text(encoding="utf-8-sig")
+    assert start.count("$env:ORCH_ROOT =") == 0                         # el valor por defecto lo pone _env.ps1
+    installer = (APP / "scripts" / "install-windows.ps1").read_text(encoding="utf-8-sig")
+    assert "finally { `$env:ORCH_ROOT = `$orchRootBefore }" in installer
