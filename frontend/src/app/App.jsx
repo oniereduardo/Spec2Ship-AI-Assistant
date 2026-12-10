@@ -396,11 +396,12 @@ export function Shell() {
         </div>
 
         <div style={{ marginTop: 'auto', padding: '4px 8px 8px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {/* Solo a 820 px o menos, donde el tirador del borde está oculto (styles.css): sigue habiendo un control visible. */}
           <GlassTip text={collapsed ? L('Expandir menú (⌘B / Ctrl+B)', 'Expand menu (⌘B / Ctrl+B)') : L('Contraer menú (⌘B / Ctrl+B)', 'Collapse menu (⌘B / Ctrl+B)')} placement="right" disabled={!collapsed}>
-            <button type="button" className="hv side-btn" onClick={() => { setCollapsed((c) => !c); setProjMenu(false) }} aria-expanded={!collapsed}
+            <button type="button" className="hv side-btn side-collapse-foot" onClick={() => { setCollapsed((c) => !c); setProjMenu(false) }} aria-expanded={!collapsed}
               title={collapsed ? L('Expandir menú (⌘B / Ctrl+B)', 'Expand menu (⌘B / Ctrl+B)') : L('Contraer menú (⌘B / Ctrl+B)', 'Collapse menu (⌘B / Ctrl+B)')}
-              style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 6, color: 'var(--muted)', textAlign: 'left' }}>
-              <Icon name="sidebar" style={{ transform: collapsed ? 'scaleX(-1)' : undefined }} /><span className="side-label" style={{ flex: 1 }}>{L('Contraer menú', 'Collapse menu')}</span>
+              style={{ width: '100%', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 6, color: 'var(--muted)', textAlign: 'left' }}>
+              <Icon name="sidebar" style={{ transform: collapsed ? 'scaleX(-1)' : undefined }} /><span className="side-label" style={{ flex: 1 }}>{collapsed ? L('Expandir menú', 'Expand menu') : L('Contraer menú', 'Collapse menu')}</span>
             </button>
           </GlassTip>
           <GlassTip text={t('Ajustes')} placement="right" disabled={!collapsed}>
@@ -428,13 +429,12 @@ export function Shell() {
         </button>
       </aside>
 
-      {/* Tirador en el borde de la barra: siempre visible, aunque el pie de la barra quede fuera de la vista. */}
+      {/* Tirador en el borde de la barra: se desplaza con el sidebar y cambia de icono según el estado. */}
       <GlassTip text={collapsed ? L('Expandir menú (⌘B / Ctrl+B)', 'Expand menu (⌘B / Ctrl+B)') : L('Contraer menú (⌘B / Ctrl+B)', 'Collapse menu (⌘B / Ctrl+B)')} placement="right">
-        <button type="button" className="side-handle" onClick={() => { setCollapsed((c) => !c); setProjMenu(false) }} aria-expanded={!collapsed}
+        <button type="button" className={`side-handle${collapsed ? ' is-collapsed' : ''}`} onClick={() => { setCollapsed((c) => !c); setProjMenu(false) }} aria-expanded={!collapsed}
           aria-label={collapsed ? L('Expandir menú', 'Expand menu') : L('Contraer menú', 'Collapse menu')}
-          title={collapsed ? L('Expandir menú (⌘B / Ctrl+B)', 'Expand menu (⌘B / Ctrl+B)') : L('Contraer menú (⌘B / Ctrl+B)', 'Collapse menu (⌘B / Ctrl+B)')}
-          style={{ left: (collapsed ? 60 : 240) - 12 }}>
-          <Icon name="chevron" size={13} stroke={2.4} style={{ transform: collapsed ? 'rotate(-90deg)' : 'rotate(90deg)' }} />
+          title={collapsed ? L('Expandir menú (⌘B / Ctrl+B)', 'Expand menu (⌘B / Ctrl+B)') : L('Contraer menú (⌘B / Ctrl+B)', 'Collapse menu (⌘B / Ctrl+B)')}>
+          <Icon name="sidebar" size={14} style={{ transform: collapsed ? 'scaleX(-1)' : undefined, transition: 'transform .15s ease' }} />
         </button>
       </GlassTip>
 
