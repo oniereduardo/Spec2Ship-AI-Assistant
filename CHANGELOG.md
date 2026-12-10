@@ -32,6 +32,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - Cierra lo que es de Spec2Ship (Python, Node, git) y nombra el resto con su PID y su ventana. Con `-Yes` sale sin tocar nada; sin `-Yes` espera a que lo cierres.
   - Si aun así queda la carpeta, por ejemplo porque una terminal o un editor está abierto dentro, lo explica y lista los archivos que quedan.
   - El CI lo prueba con un programa ajeno que tiene un archivo abierto y con un Python que tiene una DLL cargada de la carpeta.
+- **«Preparar el acceso» a PostgreSQL en macOS (`S2S-120`):** solo se da por PostgreSQL de Homebrew (sin pedir contraseña de administrador) el del puerto que usa Spec2Ship. Con Homebrew en el 5432 y Spec2Ship en otro PostgreSQL de sistema, ahora sí aparece el diálogo de administrador; antes fallaba.
 - **Instalador de macOS y Linux (`S2S-119`):**
   - En Fedora y Arch sin systemd (contenedores, WSL), el PostgreSQL del sistema se inicializa con `initdb` y se arranca con `pg_ctl`; antes quedaba parado. En Fedora, los paquetes `postgresql16-server` solo se usan si se añadió el repositorio de postgresql.org. El CI lo prueba en contenedores `fedora` y `archlinux`.
   - Igual que en Windows, pregunta primero por todo lo que falta y después lo instala con una barra de progreso: porcentaje, tiempo y lo que suele tardar.

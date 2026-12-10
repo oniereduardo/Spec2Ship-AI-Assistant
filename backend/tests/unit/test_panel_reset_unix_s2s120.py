@@ -86,6 +86,27 @@ def test_switch_cancelled_stays_on_sqlite(tmp_path: Path) -> None:
     assert "Se canceló" in _state(app)["error"]
 
 
+def _brew_dir(tmp_path: Path, port: int | None) -> Path:
+    d = tmp_path / "brew-pg"
+    d.mkdir()
+    (d / "postgresql.conf").write_text("" if port is None else f"port = {port}\n", encoding="utf-8")
+    return d
+
+
+@pytest.mark.parametrize("brew_port, pg_port, dialog", [
+    (None, "5432", False),     # Homebrew con el puerto por defecto, que es el de Spec2Ship: sin diálogo
+    (5433, "5433", False),     # Homebrew movido al 5433 (S2S-123) y Spec2Ship en él: sin diálogo
+    (None, "55434", True),     # Homebrew en el 5432 y Spec2Ship en otro PostgreSQL de sistema: diálogo
+])
+def test_switch_macos_homebrew_only_if_it_is_spec2ships_server(tmp_path: Path, brew_port, pg_port, dialog) -> None:
+    env, app = _switch_env(tmp_path, FAKE_UNAME="Darwin", ORCH_PG_PORT=pg_port,
+                           S2S_BREW_PG_DIRS=str(_brew_dir(tmp_path, brew_port)))
+    r = _switch(env, app)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+    assert ("OSASCRIPT" in calls) is dialog and "ADMIN setup" in calls
+
+
 def test_switch_macos_uses_admin_dialog(tmp_path: Path) -> None:
     env, app = _switch_env(tmp_path, FAKE_UNAME="Darwin")
     r = _switch(env, app)

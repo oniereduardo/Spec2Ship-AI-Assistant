@@ -50,13 +50,16 @@ fail_with() {
   exit 1
 }
 
-# Servidor de Homebrew: es del usuario, no necesita administrador
+# Servidor de Homebrew: es del usuario, no necesita administrador. Solo cuenta el del puerto de Spec2Ship: con un
+# Homebrew en el 5432 y Spec2Ship en otro PostgreSQL (p. ej. el de EDB, de sistema), hace falta el diálogo.
 user_owned_server() {
   [[ "$(uname -s)" == "Darwin" ]] || return 1
-  local d
+  local d p
   # S2S_BREW_PG_DIRS: otras carpetas de datos (pruebas)
   for d in ${S2S_BREW_PG_DIRS:-/opt/homebrew/var/postgresql@16 /usr/local/var/postgresql@16}; do
-    [[ -d "$d" && -O "$d" ]] && return 0
+    [[ -d "$d" && -O "$d" ]] || continue
+    p="$(sed -n 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$d/postgresql.conf" 2>/dev/null | tail -n 1)"
+    [[ "${p:-5432}" == "$ORCH_PG_PORT" ]] && return 0
   done
   return 1
 }

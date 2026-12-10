@@ -1214,7 +1214,8 @@ pg_is_user_owned() {
   local d
   # S2S_BREW_PG_DIRS: otras carpetas de datos (pruebas)
   for d in ${S2S_BREW_PG_DIRS:-/opt/homebrew/var/postgresql@16 /usr/local/var/postgresql@16}; do
-    [[ -d "$d" && -O "$d" ]] && return 0
+    # Solo el Homebrew del puerto de Spec2Ship (puede haber otro PostgreSQL, de sistema, en otro puerto)
+    [[ -d "$d" && -O "$d" && "$(conf_port "$d/postgresql.conf")" == "$PG_PORT" ]] && return 0
   done
   return 1
 }
