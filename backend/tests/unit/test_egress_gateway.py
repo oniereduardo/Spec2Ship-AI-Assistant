@@ -1,7 +1,7 @@
 """S2S-126: pasarela de salida local con un destino y un proxy de prueba en 127.0.0.1 (sin Internet ni privilegios).
 
 El proxy de prueba pide Basic o Digest (MD5 / SHA-256) y verifica el Digest con su propio cálculo (RFC 7616), no con
-el de la pasarela. HTTPS se prueba de extremo a extremo con una CA de prueba (openssl) y la verificación activada.
+el de la pasarela. HTTPS se prueba de extremo a extremo con una CA de prueba (tls_pki, con cryptography) y la verificación activada.
 """
 from __future__ import annotations
 
@@ -9,10 +9,8 @@ import base64
 import hashlib
 import json
 import re
-import shutil
 import socket
 import ssl
-import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -24,6 +22,24 @@ from app.modules.integrations import egress, egress_gateway as gw, git_connectio
 from app.modules.integrations import net_interfaces as ni
 
 PW = "pw:con@raros"
+
+
+def _localhost_tls(tmp_path: Path) -> tuple[ssl.SSLContext, str]:
+    """Contexto de servidor con un certificado para «localhost» firmado por una CA de prueba, y el archivo de esa CA.
+    Con cryptography (como las pruebas TLS de S2S-128), no con el openssl de la línea de órdenes: en Windows el que
+    hay es el de Git (MSYS), que convierte «-subj /CN=…» en una ruta."""
+    pytest.importorskip("cryptography")
+    from tls_pki import make_ca, make_leaf  # tests/unit/tls_pki.py
+
+    ca = make_ca("S2S-126 CA de prueba")
+    leaf = make_leaf(ca)
+    crt, key, ca_file = tmp_path / "c.pem", tmp_path / "k.pem", tmp_path / "ca.pem"
+    crt.write_text(leaf.pem + ca.pem, encoding="utf-8")
+    key.write_bytes(leaf.key_pem())
+    ca_file.write_text(ca.pem, encoding="utf-8")
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.load_cert_chain(str(crt), str(key))
+    return ctx, str(ca_file)
 
 
 # ── servidores de prueba ────────────────────────────────────────────────────────────────────────────────────────
@@ -252,20 +268,11 @@ def test_gateway_rejects_wrong_token_without_going_out(origin: int) -> None:
 
 def test_https_end_to_end_through_the_gateway(tmp_path: Path) -> None:
     """HTTPS por CONNECT con una CA de prueba y verificación activada: la pasarela no ve ni altera el TLS."""
-    if not shutil.which("openssl"):
-        pytest.skip("openssl no disponible")
-    key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
-    r = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(crt),
-                        "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        pytest.skip(f"openssl sin -addext: {r.stderr[-200:]}")
-    server_ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-    server_ctx.load_cert_chain(str(crt), str(key))
+    server_ctx, ca_file = _localhost_tls(tmp_path)
     port, srv = _serve(_origin, ssl_ctx=server_ctx)
     proxy = FakeProxy("digest", "SHA-256")
     _proxy_route(proxy, "digest", PW)
-    client_ctx = ssl.create_default_context(cafile=str(crt))
+    client_ctx = ssl.create_default_context(cafile=ca_file)
     out = _get("gitlab", f"https://localhost:{port}/api/v4/user", context=client_ctx)
     assert out["line"] == "GET /api/v4/user HTTP/1.1"
     assert out["host"] == f"localhost:{port}"                         # el del servidor, no el de la pasarela
@@ -320,18 +327,9 @@ def test_server_gets_its_own_host_through_the_gateway(tmp_path: Path, monkeypatc
                                                       scheme: str) -> None:
     """Prueba real S2S-126: por la pasarela el servidor recibía «Host: 127.0.0.1:<puerto de la pasarela>» y un nginx
     estricto cortaba sin responder («el servidor o el proxy cortaron la conexión»), en cualquier red y proxy."""
-    ctx = None
+    ctx = ca_file = None
     if scheme == "https":
-        if not shutil.which("openssl"):
-            pytest.skip("openssl no disponible")
-        key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
-        r = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out",
-                            str(crt), "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
-                           capture_output=True, text=True)
-        if r.returncode != 0:
-            pytest.skip(f"openssl sin -addext: {r.stderr[-200:]}")
-        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-        ctx.load_cert_chain(str(crt), str(key))
+        ctx, ca_file = _localhost_tls(tmp_path)
     port_holder: dict[str, int] = {}
     port, srv = _serve(lambda c, a: _strict_origin(f"localhost:{port_holder['port']}")(c, a), ssl_ctx=ctx)
     port_holder["port"] = port
@@ -342,7 +340,7 @@ def test_server_gets_its_own_host_through_the_gateway(tmp_path: Path, monkeypatc
     else:
         monkeypatch.setattr(ni, "connect", lambda host, p, iface, timeout=15.0: (socket.create_connection((host, p)), {}))
         gc.set_egress("gitlab", {"mode": "interface", "interface": "en0"})
-    kw = {"context": ssl.create_default_context(cafile=str(tmp_path / "c.pem"))} if scheme == "https" else {}
+    kw = {"context": ssl.create_default_context(cafile=ca_file)} if scheme == "https" else {}
     with pytest.raises(urllib.error.HTTPError) as e:                   # 401: el servidor respondió (no cortó)
         _get("gitlab", f"{scheme}://localhost:{port}/api/v4/version", **kw)
     assert e.value.code == 401
