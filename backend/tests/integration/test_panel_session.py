@@ -172,7 +172,13 @@ def test_windows_box_that_cannot_open_is_reported(monkeypatch, user32):
 
 
 @pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("CI"), reason="Windows real sin nadie delante (CI)")
-def test_windows_real_box_nobody_can_see_is_not_reported_as_shown():
-    """En el Windows del CI no hay escritorio visible: MessageBoxTimeoutW devolvía 1 al instante y se daba por mostrada.
-    Ahora `_windows_box` lo detecta y devuelve False (el panel avisa en vez de pedir el código)."""
-    assert ps._windows_box("Spec2Ship · prueba S2S-129") is False
+def test_windows_real_box_stays_open_until_it_expires():
+    """En Windows de verdad (CI): la ventana se crea y sigue abierta hasta caducar, que es lo que `_windows_box` toma
+    como «alguien la ve». Con un solo botón, MessageBoxTimeoutW puede devolver IDOK (1) al caducar en vez de 32000:
+    lo que cuenta es el tiempo que estuvo abierta."""
+    u = ps._user32()
+    t0 = time.monotonic()
+    ret = u.MessageBoxTimeoutW(None, "Spec2Ship · prueba S2S-129", "Spec2Ship Project Assistant", ps._MB_FLAGS, 0, 1500)
+    elapsed = time.monotonic() - t0
+    assert elapsed >= 1.2 and ret in (1, 32000), f"ret={ret} abierta={elapsed:.2f}s escritorio visible={ps._interactive_station(u)}"
+    assert elapsed > ps._MB_FAILED_WAIT
