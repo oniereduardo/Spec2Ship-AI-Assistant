@@ -5,6 +5,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [0.3.1] - 2026-12-10
+
 ### Añadido
 - **Salida de red por conexión de GitLab/GitHub (`S2S-126`):**
   - Cada conexión elige por dónde sale hacia su servidor: **Sistema** (como hasta ahora), **Red concreta** (Wi-Fi, Ethernet o VPN) o **Proxy** (sin autenticación, Basic, Digest o NTLM, y opcionalmente «llegar al proxy por la red…»). Dos conexiones pueden usar rutas distintas a la vez, aunque apunten al mismo servidor.
