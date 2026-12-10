@@ -395,6 +395,12 @@ TEMPLATES = [
      "Connection “{0}”: the server presents a certificate that is not trusted ({1})"),
     ("No se pudo leer el certificado de {}: {}", "Could not read the certificate of {0}: {1}"),
     ("Confiar en ese certificado no basta: {}", "Trusting that certificate is not enough: {0}"),
+    ("La clave no tiene permiso suficiente: le falta «{}»", "The token does not have enough permissions: it lacks “{0}”"),
+    ("Al token de «{}» le falta el permiso «{}»", "The token of “{0}” lacks the “{1}” permission"),
+    ("Al token le falta el permiso «{}»: no podrá leer merge requests ni pipelines",
+     "The token lacks the “{0}” permission: it will not be able to read merge requests or pipelines"),
+    ("El token no tiene el permiso «{}»: solo verá repositorios públicos",
+     "The token does not have the “{0}” permission: it will only see public repositories"),
     ("la conexión se abrió, pero el servidor no completó el saludo TLS en {} s (suele ser la red de destino: VPN o "
      "cortafuegos)",
      "the connection opened, but the server did not complete the TLS handshake within {0} s (usually the "

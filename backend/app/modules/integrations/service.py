@@ -28,6 +28,7 @@ from app.modules.integrations import egress_gateway as gw
 from app.modules.integrations import net_interfaces as ni
 from app.modules.integrations import providers as pv
 from app.modules.integrations import tls_trust
+from app.modules.integrations import token_scopes as ts
 from app.core import secrets
 from app.shared.errors_i18n import localize
 
@@ -340,17 +341,58 @@ def net_reason(err: BaseException, host: str = "") -> str:
     return ""
 
 
+def _http_full(url: str, headers: dict, conn_id: str | None = None) -> tuple[object, object]:
+    """Como `_http`, también con las cabeceras de la respuesta (permisos del token de GitHub)."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, **headers})
+    with egress.open_url(conn_id, req, timeout=HTTP_TIMEOUT) as r:
+        return json.loads(r.read().decode() or "null"), r.headers
+
+
+def _gitlab_version(conn: dict, hdr: dict) -> str:
+    try:
+        return str((_http(f"{conn['url']}/api/v4/version", hdr, conn_id=conn["id"]) or {}).get("version") or "")
+    except (urllib.error.URLError, egress.EgressRouteError, TimeoutError, OSError, ValueError):
+        return ""
+
+
+def _token_check(conn: dict, hdr: dict, gh_headers=None) -> dict | None:
+    """S2S-128: permisos del token aunque la prueba pase, para avisar antes de que falle una consulta. None si tiene
+    los necesarios o no se puede saber (GitLab antiguo, token de una app de GitHub…)."""
+    if conn["provider"] == "gitlab":
+        try:
+            me = _http(f"{conn['url']}/api/v4/personal_access_tokens/self", hdr, conn_id=conn["id"]) or {}
+        except (urllib.error.URLError, egress.EgressRouteError, TimeoutError, OSError, ValueError):
+            return None
+        scopes = [str(x) for x in me.get("scopes") or []]
+        if not scopes or not ts.gitlab_missing(scopes):
+            return None
+        return {"missing": "read_api", "has": scopes, "create_url": ts.gitlab_token_url(conn["url"], _gitlab_version(conn, hdr)),
+                "warning": "Al token le falta el permiso «read_api»: no podrá leer merge requests ni pipelines"}
+    scopes = ts.github_scopes(gh_headers)
+    if scopes is None or ts.GITHUB_CLASSIC in scopes:
+        return None
+    return {"missing": ts.GITHUB_CLASSIC, "has": scopes, "create_url": ts.github_token_url(conn["url"]),
+            "warning": "El token no tiene el permiso «repo»: solo verá repositorios públicos"}
+
+
 def _test(iid: str) -> tuple[bool, str]:
+    ok, detail, _token = _test_full(iid)
+    return ok, detail
+
+
+def _test_full(iid: str) -> tuple[bool, str, dict | None]:
+    """(ok, detalle, permisos del token que faltan o None)."""
     cfg = settings.load()
     conn = gc.get(iid)
     try:
         if conn and conn["provider"] == "gitlab":
-            me = _http(f"{conn['url']}/api/v4/user", {"PRIVATE-TOKEN": gc.token(conn)}, conn_id=conn["id"])
-            return True, f"Conectado como {me.get('username')}"
+            hdr = {"PRIVATE-TOKEN": gc.token(conn)}
+            me = _http(f"{conn['url']}/api/v4/user", hdr, conn_id=conn["id"])
+            return True, f"Conectado como {me.get('username')}", _token_check(conn, hdr)
         if conn and conn["provider"] == "github":
-            me = _http(f"{conn['url']}/user", {"Authorization": f"Bearer {gc.token(conn)}",
-                                               "Accept": "application/vnd.github+json"}, conn_id=conn["id"])
-            return True, f"Conectado como {me.get('login')}"
+            me, headers = _http_full(f"{conn['url']}/user", {"Authorization": f"Bearer {gc.token(conn)}",
+                                                             "Accept": "application/vnd.github+json"}, conn_id=conn["id"])
+            return True, f"Conectado como {me.get('login')}", _token_check(conn, {}, headers)
         if iid == "basecamp":
             creds = basecamp_credentials()
             tok = _http("https://launchpad.37signals.com/authorization/token", {}, urllib.parse.urlencode({
@@ -359,29 +401,36 @@ def _test(iid: str) -> tuple[bool, str]:
             ua = cfg.get("basecamp", {}).get("user_agent") or UA
             me = _http(f"https://3.basecampapi.com/{cfg['basecamp']['account_id']}/my/profile.json",
                        {"Authorization": f"Bearer {tok}", "User-Agent": ua})
-            return True, f"Conectado como {me.get('name')}"
+            return True, f"Conectado como {me.get('name')}", None
         if iid in pv.PROVIDER_SPECS:
-            return pv.test_provider(iid)
+            ok, detail = pv.test_provider(iid)
+            return ok, detail, None
     except egress.EgressRouteError as e:  # la ruta de salida de la conexión, no la clave (S2S-126)
-        return False, e.message
+        return False, e.message, None
     except urllib.error.HTTPError as e:
+        required = ts.required_from_error(conn, e) if conn else []
+        if required:  # S2S-128: qué permiso falta y dónde crear un token con él
+            need = ts.recommend(required)
+            return False, f"La clave no tiene permiso suficiente: le falta «{need}»", {
+                "missing": need, "required": required, "create_url": ts.token_url(conn)}
         return False, {401: "La clave no es válida o caducó", 403: "La clave no tiene permiso suficiente",
-                       404: "No se encontró la cuenta o la dirección"}.get(e.code, f"El servicio respondió {e.code}")
+                       404: "No se encontró la cuenta o la dirección"}.get(e.code, f"El servicio respondió {e.code}"), None
     except (urllib.error.URLError, TimeoutError, OSError, KeyError, ValueError) as e:
         name = conn["name"] if conn else CATALOG[iid]["name"]
         reason = net_reason(e, conn["host"] if conn else "")
         if reason:
-            return False, f"No se pudo conectar con {name}: {reason}"
-        return False, f"No se pudo conectar con {name}. Revisa la dirección o tu conexión."
-    return False, "Integración desconocida"
+            return False, f"No se pudo conectar con {name}: {reason}", None
+        return False, f"No se pudo conectar con {name}. Revisa la dirección o tu conexión.", None
+    return False, "Integración desconocida", None
 
 
 def test_integration(iid: str):
     _get(iid)
     if not _configured(iid):
         raise HTTPException(400, "Falta configurar la dirección o las claves")
-    ok, detail = _test(iid)
-    _last_test[iid] = {"ok": ok, "detail": detail, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    ok, detail, token = _test_full(iid)
+    _last_test[iid] = {"ok": ok, "detail": detail, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                       **({"token": token} if token else {})}
     publish("integration.tested", {"id": iid, "ok": ok})
     return _public(iid)
 
@@ -430,10 +479,15 @@ def test_egress(iid: str, request: Request):
                     "error": localize(msg, request.headers)}
     if not gc.configured(conn):
         return {**out, "ok": True, "stage": "route", "api": None}
-    ok, detail = _test(iid)
-    _last_test[iid] = {"ok": ok, "detail": detail, "at": out["at"]}
+    ok, detail, token = _test_full(iid)
+    _last_test[iid] = {"ok": ok, "detail": detail, "at": out["at"], **({"token": token} if token else {})}
     publish("integration.tested", {"id": iid, "ok": ok})
-    return {**out, "ok": ok, "stage": "api", "api": {"ok": ok, "detail": localize(detail, request.headers)}}
+    return {**out, "ok": ok, "stage": "api", "api": {"ok": ok, "detail": localize(detail, request.headers),
+                                                     "token": _localized_token(token, request)}}
+
+
+def _localized_token(token: dict | None, request: Request) -> dict | None:
+    return {**token, "warning": localize(token["warning"], request.headers)} if token and token.get("warning") else token
 
 
 # ── S2S-128: certificado de confianza de una conexión ─────────────────────────────────────────────────────────

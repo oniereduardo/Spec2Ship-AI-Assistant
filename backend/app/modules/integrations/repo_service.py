@@ -23,6 +23,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 
 from app.modules.integrations import egress
+from app.modules.integrations import token_scopes as ts
 from app.modules.integrations import git_connections as gc
 from .repository import session
 from app.core.events import publish
@@ -290,6 +291,10 @@ def _gitlab_data(project_id: str, conn: dict, remote: dict | None, refresh: bool
     except egress.EgressRouteError as e:
         return {"configured": True, "connection": info, "error": e.message, "egress_error": e.code}
     except urllib.error.HTTPError as e:
+        if e.code == 403 and (required := ts.required_from_error(conn, e)):  # S2S-128: el permiso y dónde crearlo
+            return {"configured": True, "connection": info, "token_missing": ts.recommend(required),
+                    "token_url": ts.token_url(conn),
+                    "error": f"Al token de «{conn['name']}» le falta el permiso «{ts.recommend(required)}»"}
         msg = {401: f"El token de «{conn['name']}» no es válido o caducó",
                403: f"El token de «{conn['name']}» no tiene permiso de lectura (read_api)",
                404: f"{conn['host']} no encuentra el proyecto {remote['path']} (¿es la conexión correcta?)"}.get(
@@ -355,6 +360,10 @@ def _github_data(project_id: str, conn: dict, remote: dict | None, refresh: bool
     except egress.EgressRouteError as e:
         return {"configured": True, "provider": "github", "connection": info, "error": e.message, "egress_error": e.code}
     except urllib.error.HTTPError as e:
+        if e.code == 403 and (required := ts.required_from_error(conn, e)):  # S2S-128: el permiso y dónde crearlo
+            return {"configured": True, "provider": "github", "connection": info,
+                    "token_missing": ts.recommend(required), "token_url": ts.token_url(conn),
+                    "error": f"Al token de «{conn['name']}» le falta el permiso «{ts.recommend(required)}»"}
         msg = {401: f"El token de «{conn['name']}» no es válido o caducó",
                403: f"El token de «{conn['name']}» no tiene permiso de lectura del repositorio",
                404: f"{conn['host']} no encuentra el repositorio {slug} (¿es la conexión o la cuenta correcta?)"}.get(

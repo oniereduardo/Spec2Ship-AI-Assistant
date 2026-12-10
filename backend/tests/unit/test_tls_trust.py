@@ -13,70 +13,20 @@ import ssl
 import threading
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-x509 = pytest.importorskip("cryptography.x509")
-from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
-from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID  # noqa: E402
+pytest.importorskip("cryptography")
+from cryptography.hazmat.primitives import hashes  # noqa: E402
+from tls_pki import NOW, Cert, make_ca, make_leaf  # noqa: E402  (tests/unit/tls_pki.py)
 
 from app.core import settings  # noqa: E402
 from app.modules.integrations import egress, egress_gateway as gw, git_connections as gc  # noqa: E402
 from app.modules.integrations import net_interfaces as ni, tls_trust  # noqa: E402
 
-NOW = dt.datetime.now(dt.timezone.utc)
 
-
-# ── PKI de prueba ───────────────────────────────────────────────────────────────────────────────────────────────
-
-@dataclass
-class Cert:
-    cert: object
-    key: object
-
-    @property
-    def der(self) -> bytes:
-        return self.cert.public_bytes(serialization.Encoding.DER)
-
-    @property
-    def pem(self) -> str:
-        return self.cert.public_bytes(serialization.Encoding.PEM).decode()
-
-    def key_pem(self) -> bytes:
-        return self.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                      serialization.NoEncryption())
-
-
-def _name(cn: str) -> object:
-    return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "QA")])
-
-
-def make_ca(cn: str) -> Cert:
-    k = ec.generate_private_key(ec.SECP256R1())
-    c = (x509.CertificateBuilder().subject_name(_name(cn)).issuer_name(_name(cn)).public_key(k.public_key())
-         .serial_number(x509.random_serial_number())
-         .not_valid_before(NOW - dt.timedelta(days=1)).not_valid_after(NOW + dt.timedelta(days=30))
-         .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
-         .add_extension(x509.KeyUsage(True, False, False, False, False, True, True, False, False), True)
-         .add_extension(x509.SubjectKeyIdentifier.from_public_key(k.public_key()), False)
-         .sign(k, hashes.SHA256()))
-    return Cert(c, k)
-
-
-def make_leaf(ca: Cert, host: str = "localhost") -> Cert:
-    k = ec.generate_private_key(ec.SECP256R1())
-    c = (x509.CertificateBuilder().subject_name(_name(host)).issuer_name(ca.cert.subject).public_key(k.public_key())
-         .serial_number(x509.random_serial_number())
-         .not_valid_before(NOW - dt.timedelta(days=1)).not_valid_after(NOW + dt.timedelta(days=20))
-         .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), False)
-         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
-         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.key.public_key()), False)
-         .sign(ca.key, hashes.SHA256()))
-    return Cert(c, k)
-
+# ── servidores de prueba ────────────────────────────────────────────────────────────────────────────────────────
 
 class TlsServer:
     """HTTPS de prueba que responde JSON con la línea de la petición. `chain`: lo que envía tras su certificado."""
