@@ -164,8 +164,11 @@ def _console(tmp_path: Path, body: str, keep_root: bool = False) -> dict:
     (home / ".ai-orchestrator").mkdir(parents=True, exist_ok=True)
     (home / ".ai-orchestrator" / "config.json").write_text(json.dumps({"port": 59999}), encoding="utf-8")
     env = {k: v for k, v in os.environ.items()
-           if k not in ("ORCH_ROOT", "ORCH_PORT", "ORCH_DATABASE_URL", "ORCH_PG_PORT", "USERPROFILE")}
-    env["HOME"] = str(home)
+           if k not in ("ORCH_ROOT", "ORCH_PORT", "ORCH_DATABASE_URL", "ORCH_PG_PORT")}
+    # En Windows el $HOME de pwsh sale del perfil, no de HOME: sin USERPROFILE propio, ORCH_ROOT sería la instalación
+    # real y stop.ps1 pararía su backend. El estado de instalación (%LOCALAPPDATA%) tampoco se toca.
+    env["HOME"] = env["USERPROFILE"] = str(home)
+    env["ORCH_STATE_DIR"] = str(tmp_path / "state")
     if keep_root:
         env["ORCH_ROOT"] = str(home / ".ai-orchestrator")
     code = f"{_CONSOLE}\n{body}\n$after = Snap\n" \
