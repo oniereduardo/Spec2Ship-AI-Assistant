@@ -310,6 +310,84 @@ def test_admin_with_systemd_does_not_call_the_init_script(tmp_path: Path) -> Non
     assert "SYSTEMCTL enable --now postgresql" in calls and "SERVICE" not in calls
 
 
+def test_dnf_fedora_versioned_packages_without_pgdg_use_postgresql_server(tmp_path: Path) -> None:
+    """Fedora publica también postgresql16-server, con otra estructura que el del PGDG (/usr/pgsql-16): sin haber
+    añadido el PGDG se instala el postgresql-server del sistema y no se llama a postgresql-16-setup."""
+    log, env, _ = _dnf_env(tmp_path, server_version="18.1")
+    r = _run(env, "dnf_install_pg16 && echo rc=0 || echo rc=$?")
+    assert "rc=0" in r.stdout, r.stderr
+    calls = _calls(log)
+    assert "SUDO dnf install -y postgresql-server postgresql" in calls
+    assert not any("postgresql16-server" in c and "install" in c for c in calls)
+    assert not any(c.startswith("SETUP") for c in calls)
+
+
+_FAKE_INITDB = ('#!/usr/bin/env bash\necho "INITDB $*" >> "$FAKE_LOG"\n'
+                'while [[ $# -gt 0 ]]; do [[ "$1" == "-D" ]] && d="$2"; shift; done\n'
+                'mkdir -p "$d"\necho 17 > "$d/PG_VERSION"\n')
+
+
+def _distro_admin_env(tmp_path: Path, *, systemd: bool) -> tuple[dict[str, str], Path, Path]:
+    env, pwfile = s119._admin_env(tmp_path, FAKE_TCP_OK="1")
+    fb = tmp_path / "fakebin"
+    if not systemd:
+        _exe(fb / "systemctl", '#!/usr/bin/env bash\necho "SYSTEMCTL $*" >> "$FAKE_LOG"\n'
+                               'echo "System has not been booted with systemd as init system (PID 1)." >&2\nexit 1\n')
+    _exe(fb / "initdb", _FAKE_INITDB)
+    _exe(fb / "pg_ctl", '#!/usr/bin/env bash\necho "PG_CTL $*" >> "$FAKE_LOG"\n')
+    root = tmp_path / "root"
+    env["S2S_PG_ROOT"] = str(root)
+    return env, pwfile, root
+
+
+def test_admin_fedora_without_systemd_initdb_and_pg_ctl(tmp_path: Path) -> None:
+    """S2S-119 CA-03: Fedora en un contenedor o WSL. postgresql-setup necesita systemd y falla: initdb directo como
+    postgres y arranque con pg_ctl."""
+    env, pwfile, root = _distro_admin_env(tmp_path, systemd=False)
+    _exe(tmp_path / "fakebin" / "postgresql-setup",
+         '#!/usr/bin/env bash\necho "PGSETUP $*" >> "$FAKE_LOG"\necho "Failed to get D-Bus connection" >&2\nexit 1\n')
+    r = s119._run_admin(env, pwfile)
+    assert r.returncode == 0, r.stdout + r.stderr
+    data = root / "var" / "lib" / "pgsql" / "data"
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+    assert "PGSETUP --initdb" in calls
+    assert f"INITDB -D {data} --auth-local=peer --auth-host=scram-sha-256" in calls
+    assert f"PG_CTL -D {data} -l {data.parent}/s2s-start.log -w start" in calls
+    assert "PostgreSQL listo" in r.stdout
+
+
+def test_admin_arch_without_systemd_initdb_and_pg_ctl(tmp_path: Path) -> None:
+    """S2S-119 CA-03: Arch sin systemd. initdb en /var/lib/postgres/data y pg_ctl."""
+    env, pwfile, root = _distro_admin_env(tmp_path, systemd=False)
+    (root / "var" / "lib" / "postgres").mkdir(parents=True)
+    r = s119._run_admin(env, pwfile)
+    assert r.returncode == 0, r.stdout + r.stderr
+    data = root / "var" / "lib" / "postgres" / "data"
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+    assert f"INITDB -D {data} --auth-local=peer --auth-host=scram-sha-256" in calls
+    assert f"PG_CTL -D {data} -l {data.parent}/s2s-start.log -w start" in calls
+
+
+def test_admin_fedora_with_systemd_does_not_use_pg_ctl(tmp_path: Path) -> None:
+    """Con systemd en marcha, postgresql-setup inicializa y systemctl arranca: nada de pg_ctl."""
+    env, pwfile, root = _distro_admin_env(tmp_path, systemd=True)
+    data = root / "var" / "lib" / "pgsql" / "data"
+    _exe(tmp_path / "fakebin" / "postgresql-setup",
+         f'#!/usr/bin/env bash\necho "PGSETUP $*" >> "$FAKE_LOG"\nmkdir -p "{data}"\necho 16 > "{data}/PG_VERSION"\n')
+    r = s119._run_admin(env, pwfile)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+    assert "PGSETUP --initdb" in calls and "SYSTEMCTL enable --now postgresql" in calls
+    assert "INITDB" not in calls and "PG_CTL" not in calls
+
+
+def test_ci_covers_fedora_and_arch() -> None:
+    ci = (APP / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert 'image: "fedora:latest", mode: postgres' in ci and 'image: "archlinux:latest", mode: postgres' in ci
+    script = (APP / ".github" / "ci" / "linux-pg16.sh").read_text(encoding="utf-8")
+    assert "pacman -Syu --noconfirm" in script
+
+
 def test_ci_script_reports_failures_as_annotations() -> None:
     """install.sh define su propio fail() (sin anotación): el script de CI no debe depender de un fail() suyo, y
     todo fallo, también el de set -e, tiene que dejar una anotación ::error legible sin iniciar sesión."""

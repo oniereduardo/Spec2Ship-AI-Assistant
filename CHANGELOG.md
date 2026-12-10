@@ -32,6 +32,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - Si aun así queda la carpeta, por ejemplo porque una terminal o un editor está abierto dentro, lo explica y lista los archivos que quedan.
   - El CI lo prueba con un programa ajeno que tiene un archivo abierto y con un Python que tiene una DLL cargada de la carpeta.
 - **Instalador de macOS y Linux (`S2S-119`):**
+  - En Fedora y Arch sin systemd (contenedores, WSL), el PostgreSQL del sistema se inicializa con `initdb` y se arranca con `pg_ctl`; antes quedaba parado. En Fedora, los paquetes `postgresql16-server` solo se usan si se añadió el repositorio de postgresql.org. El CI lo prueba en contenedores `fedora` y `archlinux`.
   - Igual que en Windows, pregunta primero por todo lo que falta y después lo instala con una barra de progreso: porcentaje, tiempo y lo que suele tardar.
   - Sin terminal (CI, registro) muestra un aviso cada 30 s. Las dependencias del backend y del panel también muestran progreso; antes pasaban minutos sin que se viera nada.
   - Cada paso guarda su registro en `logs/install-<paso>.log`.

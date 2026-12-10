@@ -130,21 +130,36 @@ start_server() {
   local pgdg
   pgdg="$(pgdg_version || true)"
   if [[ -n "$pgdg" ]]; then start_pgdg "$pgdg"; return 0; fi
-  if command -v postgresql-setup >/dev/null 2>&1 && [[ ! -f /var/lib/pgsql/data/PG_VERSION ]]; then
-    say "Inicializando el clúster de PostgreSQL (postgresql-setup --initdb)…"
-    postgresql-setup --initdb
-  elif [[ -d /var/lib/postgres && ! -f /var/lib/postgres/data/PG_VERSION ]] && command -v initdb >/dev/null 2>&1; then
-    say "Inicializando el clúster de PostgreSQL (initdb)…"
-    as_postgres initdb -D /var/lib/postgres/data --auth-local=peer --auth-host=scram-sha-256
+  # Clúster de la distribución: Fedora (postgresql-setup, /var/lib/pgsql/data) o Arch (/var/lib/postgres/data)
+  local data=""
+  if command -v postgresql-setup >/dev/null 2>&1; then data="$PG_ROOT/var/lib/pgsql/data"
+  elif [[ -d "$PG_ROOT/var/lib/postgres" ]] || { command -v pacman >/dev/null 2>&1 && id postgres >/dev/null 2>&1; }; then
+    data="$PG_ROOT/var/lib/postgres/data"
+  fi
+  if [[ -n "$data" && ! -f "$data/PG_VERSION" ]]; then
+    # postgresql-setup lee la unidad de systemd; sin systemd (contenedores, WSL) falla y se usa initdb directamente
+    if command -v postgresql-setup >/dev/null 2>&1; then
+      say "Inicializando el clúster de PostgreSQL (postgresql-setup --initdb)…"
+      postgresql-setup --initdb || { rm -rf "${data:?}"/* 2>/dev/null || true; as_postgres initdb -D "$data" --auth-local=peer --auth-host=scram-sha-256; }
+    elif command -v initdb >/dev/null 2>&1; then
+      say "Inicializando el clúster de PostgreSQL (initdb)…"
+      [[ -d "$data" ]] || install -d -o postgres -g postgres -m 0700 "$data" 2>/dev/null || mkdir -p "$data"
+      as_postgres initdb -D "$data" --auth-local=peer --auth-host=scram-sha-256
+    fi
   fi
   # systemctl puede estar instalado sin systemd en marcha (contenedores, WSL: el postgresql-common del PGDG instala
-  # systemd como dependencia); entonces falla y sigue el script de init (service) o pg_ctlcluster, más abajo
+  # systemd como dependencia); entonces falla y sigue el script de init (service), pg_ctl o pg_ctlcluster, más abajo
   local started=0
   if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files postgresql.service >/dev/null 2>&1; then
     { systemctl enable --now postgresql >/dev/null 2>&1 || systemctl start postgresql >/dev/null 2>&1; } && started=1
   fi
   if [[ "$started" == "0" ]] && command -v service >/dev/null 2>&1; then
-    service postgresql start || true
+    service postgresql start && started=1 || true
+  fi
+  # Fedora y Arch sin systemd: pg_ctl como postgres. La carpeta del socket la crearía systemd-tmpfiles
+  if [[ "$started" == "0" && -n "$data" && -f "$data/PG_VERSION" && ! -f "$data/postmaster.pid" ]] && command -v pg_ctl >/dev/null 2>&1; then
+    [[ -n "$PG_ROOT" ]] || install -d -o postgres -g postgres -m 2775 /run/postgresql 2>/dev/null || true
+    as_postgres pg_ctl -D "$data" -l "$(dirname "$data")/s2s-start.log" -w start || true
   fi
   # Debian/Ubuntu sin systemd (contenedores): solo el clúster del puerto de Spec2Ship, si sigue parado (S2S-125)
   if command -v pg_lsclusters >/dev/null 2>&1; then

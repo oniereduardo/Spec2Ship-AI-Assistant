@@ -725,8 +725,11 @@ dnf_add_pgdg() {
 }
 
 dnf_install_pg16() {
-  if pg_needs_pgdg dnf; then dnf_add_pgdg || return 1; fi
-  if dnf -q list postgresql16-server >/dev/null 2>&1; then
+  local pgdg=0
+  if pg_needs_pgdg dnf; then dnf_add_pgdg || return 1; pgdg=1; fi
+  # postgresql16-server del PGDG (/usr/pgsql-16). Fedora también publica paquetes con versión, con otra estructura:
+  # sin el PGDG se usa el postgresql-server del sistema, que ya es 16 o posterior
+  if [[ "$pgdg" == "1" ]] && dnf -q list postgresql16-server >/dev/null 2>&1; then
     $SUDO dnf install -y postgresql16-server postgresql16 && pgdg_init 16
   else
     $SUDO dnf install -y postgresql-server postgresql

@@ -29,6 +29,9 @@ if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
   apt-get install -y -qq python3 procps >/dev/null
+elif command -v pacman >/dev/null 2>&1; then
+  # Arch: el sistema al día antes de instalar nada (install.sh usa pacman -Sy y una actualización parcial rompe)
+  pacman -Syu --noconfirm --needed python procps-ng util-linux >/dev/null
 else
   dnf install -y -q python3 procps-ng util-linux >/dev/null
 fi
