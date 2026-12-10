@@ -245,6 +245,13 @@ def _proxy_connect_once(p: dict[str, Any], target: str, auth_header: str | None)
     return sock, status, headers
 
 
+def _refused(status: int, headers: list[tuple[str, str]], target: str) -> EgressError:
+    """El proxy no abrió el túnel: su código y, si es Squid, su motivo (X-Squid-Error: ERR_ACCESS_DENIED 0…)."""
+    squid = next((v.split()[0] for v in _get(headers, "X-Squid-Error") if v.strip()), "")
+    detail = f"el proxy respondió {status or '?'} a CONNECT {target}" + (f" ({squid})" if squid else "")
+    return EgressError("proxy-connect", detail)
+
+
 _SCHEME_NAMES = {"basic": "Basic", "digest": "Digest", "ntlm": "NTLM", "negotiate": "Negotiate", "bearer": "Bearer"}
 
 
@@ -310,7 +317,7 @@ def _ntlm_tunnel(p: dict[str, Any], target: str, password: str) -> socket.socket
         return sock
     if status != 407:
         sock.close()
-        raise EgressError("proxy-connect", f"el proxy respondió {status or '?'} a CONNECT {target}")
+        raise _refused(status, headers, target)
     token = next((m.group(1) for v in _get(headers, "Proxy-Authenticate")
                   for m in [re.match(r"(?i)^\s*NTLM\s+([A-Za-z0-9+/=]+)\s*$", v)] if m), None)
     if token is None:
@@ -338,7 +345,7 @@ def _ntlm_tunnel(p: dict[str, Any], target: str, password: str) -> socket.socket
         raise EgressError("proxy-connect", "el proxy envió datos antes de abrir el túnel")
     if status == 407:
         raise EgressError("proxy-auth", "el proxy rechaza el usuario o la contraseña (NTLM)")
-    raise EgressError("proxy-connect", f"el proxy respondió {status or '?'} a CONNECT {target}")
+    raise _refused(status, headers, target)
 
 
 def proxy_tunnel(conn_id: str, p: dict[str, Any], host: str, port: int) -> socket.socket:
@@ -366,7 +373,7 @@ def proxy_tunnel(conn_id: str, p: dict[str, Any], host: str, port: int) -> socke
         raise EgressError("proxy-auth", "el proxy rechaza el usuario o la contraseña")
     if status != 200:
         sock.close()
-        raise EgressError("proxy-connect", f"el proxy respondió {status or '?'} a CONNECT {target}")
+        raise _refused(status, headers, target)
     return sock
 
 

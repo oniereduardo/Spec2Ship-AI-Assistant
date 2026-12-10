@@ -11,6 +11,7 @@ otra salida.
 from __future__ import annotations
 
 import base64
+import re
 import ssl
 import sys
 import urllib.error
@@ -50,8 +51,30 @@ class EgressRouteError(OSError):
         reason = MESSAGES.get(code, MESSAGES["gateway"])
         if code in ("proxy-auth-method", "proxy-auth-required") and detail:  # detalle: los métodos que ofrece
             reason += f" (ofrece: {detail})"
+        elif code == "proxy-connect" and detail:
+            reason = connect_refused_reason(detail)
         self.message = f"Conexión «{conn.get('name') or conn_id}», salida por {route_label(conn_id)}: {reason}"
         super().__init__(self.message)
+
+
+def connect_refused_reason(detail: str) -> str:
+    """Por qué el proxy no abrió el túnel, con su respuesta y qué hacer: sin esto «Probar ruta» no distingue un destino
+    prohibido de uno que el proxy no alcanza (p. ej. un servidor que solo existe en otra red)."""
+    m = re.search(r"respondió (\d{3})", detail)
+    if not m:
+        return f"{MESSAGES['proxy-connect']} ({detail})"
+    status = m.group(1)
+    squid = (re.search(r"\((ERR_[A-Z_]+)\)", detail) or [None, ""])[1]
+    tag = f"{status}, {squid}" if squid else status
+    if squid == "ERR_ACCESS_DENIED" or (status == "403" and not squid):
+        return (f"el proxy no permite conectar con ese servidor (respondió {tag}): pide que lo autoricen en el proxy "
+                "o usa otra ruta para esta conexión")
+    if squid == "ERR_DNS_FAIL":
+        return (f"el proxy no encuentra ese servidor (respondió {tag}): su nombre no se resuelve desde el proxy; puede "
+                "que solo exista en otra red")
+    if status in ("502", "503", "504") or squid in ("ERR_CONNECT_FAIL", "ERR_READ_TIMEOUT", "ERR_CONNECT_TIMEOUT"):
+        return f"el proxy no llega a ese servidor (respondió {tag}): puede que solo sea accesible desde otra red"
+    return f"{MESSAGES['proxy-connect']} (respondió {tag})"
 
 
 def route_label(conn_id: str) -> str:

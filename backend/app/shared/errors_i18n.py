@@ -409,6 +409,19 @@ TEMPLATES = [
      "the connection opened, but the server did not complete the TLS handshake within {0} s (usually the "
      "destination network: VPN or firewall)"),
     ("no respondió en {} s", "did not answer within {0} s"),
+    ("el proxy no permite conectar con ese servidor (respondió {}): pide que lo autoricen en el proxy o usa otra ruta "
+     "para esta conexión",
+     "the proxy does not allow connecting to that server (it answered {0}): ask for it to be allowed on the proxy or "
+     "use another route for this connection"),
+    ("el proxy no encuentra ese servidor (respondió {}): su nombre no se resuelve desde el proxy; puede que solo exista "
+     "en otra red",
+     "the proxy cannot find that server (it answered {0}): its name does not resolve from the proxy; it may only exist "
+     "on another network"),
+    ("el proxy no llega a ese servidor (respondió {}): puede que solo sea accesible desde otra red",
+     "the proxy cannot reach that server (it answered {0}): it may only be reachable from another network"),
+    ("el proxy no abrió la conexión con el servidor (respondió {})",
+     "the proxy did not open the connection to the server (it answered {0})"),
+    ("el proxy no abrió la conexión con el servidor ({})", "the proxy did not open the connection to the server ({0})"),
     ("el proxy pide otro método de autenticación (ofrece: {})", "the proxy requires another authentication method (it offers: {0})"),
     ("el proxy pide usuario y contraseña (ofrece: {})", "the proxy requires a username and password (it offers: {0})"),
     ("falló el TLS ({})", "TLS failed ({0})"),

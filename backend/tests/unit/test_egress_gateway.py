@@ -93,6 +93,7 @@ class FakeProxy:
     def __init__(self, auth: str = "none", algorithm: str = "MD5", user: str = "ana", password: str = PW) -> None:
         self.auth, self.algorithm, self.user, self.password = auth, algorithm, user, password
         self.requests: list[tuple[str, str]] = []   # (línea, Proxy-Authorization)
+        self.deny: str = ""                          # p. ej. "403 Forbidden\r\nX-Squid-Error: ERR_ACCESS_DENIED 0"
         self.port, self.sock = _serve(self.handle)
 
     def _ok(self, method: str, uri: str, header: str) -> bool:
@@ -119,6 +120,10 @@ class FakeProxy:
                 f'Digest realm="spec2ship-test", nonce="nonce-42", qop="auth", algorithm={self.algorithm}'
             c.sendall(f"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: {chal}\r\n"
                       "Content-Length: 0\r\nConnection: close\r\n\r\n".encode())
+            c.close()
+            return
+        if self.deny:                                # destino rechazado tras autenticar (como Squid)
+            c.sendall(f"HTTP/1.1 {self.deny}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
             c.close()
             return
         host, port = target.rsplit(":", 1)
@@ -348,3 +353,30 @@ def test_server_gets_its_own_host_through_the_gateway(tmp_path: Path, monkeypatc
     srv.close()
     if proxy:
         proxy.sock.close()
+
+
+@pytest.mark.parametrize("deny, expected", [
+    ("403 Forbidden\r\nX-Squid-Error: ERR_ACCESS_DENIED 0",
+     "el proxy no permite conectar con ese servidor (respondió 403, ERR_ACCESS_DENIED): pide que lo autoricen"),
+    ("403 Forbidden", "el proxy no permite conectar con ese servidor (respondió 403)"),
+    ("503 Service Unavailable\r\nX-Squid-Error: ERR_DNS_FAIL 0",
+     "el proxy no encuentra ese servidor (respondió 503, ERR_DNS_FAIL): su nombre no se resuelve desde el proxy"),
+    ("503 Service Unavailable\r\nX-Squid-Error: ERR_CONNECT_FAIL 110",
+     "el proxy no llega a ese servidor (respondió 503, ERR_CONNECT_FAIL): puede que solo sea accesible desde otra red"),
+    ("504 Gateway Timeout", "el proxy no llega a ese servidor (respondió 504)"),
+    ("418 I'm a teapot", "el proxy no abrió la conexión con el servidor (respondió 418)"),
+])
+def test_proxy_refusal_says_what_the_proxy_answered(deny: str, expected: str) -> None:
+    """Prueba real S2S-126 («Gitlab XETID»): «el proxy no abrió la conexión» no decía si el destino está prohibido o
+    el proxy no lo alcanza. Ahora el mensaje lleva su respuesta (y el motivo de Squid) y qué hacer."""
+    from app.shared.errors_i18n import to_en
+    proxy = FakeProxy("basic")
+    proxy.deny = deny
+    _proxy_route(proxy, "basic", PW)
+    with pytest.raises(egress.EgressRouteError) as e:
+        _get("gitlab", "https://gitlab.xutil.test/api/v4/version")
+    assert e.value.code == "proxy-connect"
+    assert expected in e.value.message, e.value.message
+    assert e.value.message.startswith("Conexión «") and "salida por el proxy 127.0.0.1:" in e.value.message
+    assert to_en(e.value.message) != e.value.message and "respondió" not in to_en(e.value.message)
+    proxy.sock.close()
