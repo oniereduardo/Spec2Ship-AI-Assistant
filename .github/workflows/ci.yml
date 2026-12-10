@@ -273,58 +273,69 @@ jobs:
           ORCH_ROOT: ${{ runner.temp }}\orch
           ORCH_PORT: "8123"
         run: |
-          function Fail([string]$msg) { Write-Host "::error title=uninstall-windows::$($msg -replace '%', '%25')"; exit 1 }
-          $bin = "$env:ORCH_ROOT\bin"
-          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spec2Ship Project Assistant.lnk'
-          function Test-InPath([string]$Scope) { return ((([Environment]::GetEnvironmentVariable('Path', $Scope)) -split ';') -contains $bin) }
-          Write-Host "Antes: PATH usuario=$(Test-InPath 'User') · PATH sistema=$(Test-InPath 'Machine') · acceso directo=$(Test-Path $lnk)"
-          & "$env:ORCH_ROOT\app\uninstall.ps1" -DryRun
-          if ($LASTEXITCODE -ne 0) { Fail "uninstall.ps1 -DryRun salió con $LASTEXITCODE" }
-          if (-not (Test-Path "$env:ORCH_ROOT\config.json")) { Fail '-DryRun no debe borrar nada' }
-          # Procesos que siguen usando la carpeta tras parar el backend. Las rutas van por variable de entorno, no en la
-          # línea de órdenes, como el Python base que lanza el python.exe del venv o un editor con un archivo abierto.
-          # 1) Un programa ajeno con un archivo abierto: se nombra con su PID y no se quita nada
-          "x" | Set-Content "$env:ORCH_ROOT\ci-lock.txt"
-          $env:S2S_LOCK_FILE = "$env:ORCH_ROOT\ci-lock.txt"
-          $holder = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command',
-            '$f = [IO.File]::Open($env:S2S_LOCK_FILE, ''Open'', ''Read'', ''None''); Start-Sleep -Seconds 600'
-          Start-Sleep -Seconds 3
-          $out = & "$env:ORCH_ROOT\app\uninstall.ps1" -Yes *>&1 | Out-String
-          $rc = $LASTEXITCODE
-          Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
-          Write-Host $out
-          if ($rc -ne 1 -or $out -notmatch "PID $($holder.Id)\b") { Fail "con un archivo abierto por otro programa debía nombrarlo (PID $($holder.Id)) y salir con 1; salió con ${rc}" }
-          if (-not (Test-Path "$env:ORCH_ROOT\config.json")) { Fail 'con un archivo abierto por otro programa no debía quitar nada' }
-          Remove-Item "$env:ORCH_ROOT\ci-lock.txt" -Force
-          # 2) Un Python con una DLL cargada de la carpeta: es de Spec2Ship, se cierra y la carpeta se borra
-          # El Python de setup-python, fuera de la carpeta (el del venv estaría dentro y ya se cerraría por su ruta)
-          $basePy = Join-Path $env:pythonLocation 'python.exe'
-          $dll = Get-ChildItem $env:pythonLocation -Filter 'python3.dll' | Select-Object -First 1
-          if (-not $dll) { Fail 'no se encontró python3.dll para simular un proceso con una DLL de la carpeta' }
-          Copy-Item $dll.FullName "$env:ORCH_ROOT\ci-lock.dll"
-          $env:S2S_LOCK_FILE = "$env:ORCH_ROOT\ci-lock.dll"
-          $py = Start-Process $basePy -PassThru -WindowStyle Hidden -ArgumentList '-c',
-            '"import ctypes, os, time; ctypes.WinDLL(os.environ[''S2S_LOCK_FILE'']); time.sleep(600)"'
-          Start-Sleep -Seconds 3
-          if ($py.HasExited) { Fail 'el Python que simula el bloqueo terminó antes de tiempo' }
-          $out = & "$env:ORCH_ROOT\app\uninstall.ps1" -Yes *>&1 | Out-String
-          $rc = $LASTEXITCODE
-          Write-Host $out
-          $tail = (($out -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 15) -join ' | ')
-          if ($rc -ne 0) { Fail "uninstall.ps1 salió con ${rc}: $tail" }
-          for ($i = 0; $i -lt 30 -and (Test-Path $env:ORCH_ROOT); $i++) { Start-Sleep -Seconds 1 }
-          $left = @()
-          if (Test-Path $env:ORCH_ROOT) { $left += "carpeta $env:ORCH_ROOT ($((Get-ChildItem $env:ORCH_ROOT -Recurse -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object FullName) -join ', '))" }
-          if (Test-InPath 'User') { $left += 'entrada en el PATH de usuario' }
-          if (Test-InPath 'Machine') { $left += 'entrada en el PATH del sistema' }
-          if (Test-Path $lnk) { $left += 'acceso directo del Escritorio' }
-          if (Test-Path "$env:LOCALAPPDATA\orquestador") { $left += 'estado del instalador' }
-          if ($left) {
-            $procs = Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath) $($_.CommandLine)" -like "*$env:ORCH_ROOT*" } |
-              ForEach-Object { "$($_.ProcessId) $($_.Name)" }
-            Fail ('Tras desinstalar quedó: ' + ($left -join '; ') + " · procesos: $($procs -join ', ') · salida: $tail")
+          function Fail([string]$msg) { Write-Host "::error title=uninstall-windows::$($msg -replace '%', '%25' -replace "`r?`n", ' | ')"; exit 1 }
+          # Como lo ejecuta el usuario: otro powershell con -File, con su salida y su código de salida
+          function Invoke-Uninstall([string[]]$UArgs) {
+            $ErrorActionPreference = 'Continue'
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:ORCH_ROOT\app\uninstall.ps1" @UArgs 2>&1 | Out-String
+            return @{ rc = $LASTEXITCODE; out = $o }
           }
-          Write-Host 'Desinstalación completa: no queda nada de Spec2Ship.'
+          try {
+            $bin = "$env:ORCH_ROOT\bin"
+            $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spec2Ship Project Assistant.lnk'
+            function Test-InPath([string]$Scope) { return ((([Environment]::GetEnvironmentVariable('Path', $Scope)) -split ';') -contains $bin) }
+            Write-Host "Antes: PATH usuario=$(Test-InPath 'User') · PATH sistema=$(Test-InPath 'Machine') · acceso directo=$(Test-Path $lnk)"
+            $r = Invoke-Uninstall @('-DryRun')
+            Write-Host $r.out
+            if ($r.rc -ne 0) { Fail "uninstall.ps1 -DryRun salió con $($r.rc)" }
+            if (-not (Test-Path "$env:ORCH_ROOT\config.json")) { Fail '-DryRun no debe borrar nada' }
+            # Procesos que siguen usando la carpeta tras parar el backend. Las rutas van por variable de entorno, no en
+            # la línea de órdenes, como el Python base que lanza el python.exe del venv o un editor con un archivo abierto.
+            # 1) Un programa ajeno con un archivo abierto: se nombra con su PID y no se quita nada
+            "x" | Set-Content "$env:ORCH_ROOT\ci-lock.txt"
+            $env:S2S_LOCK_FILE = "$env:ORCH_ROOT\ci-lock.txt"
+            $holder = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command',
+              '$f = [IO.File]::Open($env:S2S_LOCK_FILE, ''Open'', ''Read'', ''None''); Start-Sleep -Seconds 600'
+            Start-Sleep -Seconds 3
+            if ($holder.HasExited) { Fail 'el programa que simula el archivo abierto terminó antes de tiempo' }
+            $r = Invoke-Uninstall @('-Yes')
+            Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+            $holder.WaitForExit(15000) | Out-Null
+            Write-Host $r.out
+            if ($r.rc -ne 1 -or $r.out -notmatch "PID $($holder.Id)\b") { Fail "con un archivo abierto por otro programa debía nombrarlo (PID $($holder.Id)) y salir con 1; salió con $($r.rc): $($r.out)" }
+            if (-not (Test-Path "$env:ORCH_ROOT\config.json")) { Fail 'con un archivo abierto por otro programa no debía quitar nada' }
+            Remove-Item "$env:ORCH_ROOT\ci-lock.txt" -Force
+            # 2) Un Python con una DLL cargada de la carpeta: es de Spec2Ship, se cierra y la carpeta se borra.
+            # El Python de setup-python, fuera de la carpeta (el del venv estaría dentro y se cerraría por su ruta).
+            $dll = Get-ChildItem $env:pythonLocation -Filter 'python3.dll' | Select-Object -First 1
+            if (-not $dll) { Fail "no se encontró python3.dll en $env:pythonLocation" }
+            Copy-Item $dll.FullName "$env:ORCH_ROOT\ci-lock.dll"
+            $env:S2S_LOCK_FILE = "$env:ORCH_ROOT\ci-lock.dll"
+            $py = Start-Process (Join-Path $env:pythonLocation 'python.exe') -PassThru -WindowStyle Hidden -ArgumentList '-c',
+              '"import ctypes, os, time; ctypes.WinDLL(os.environ[''S2S_LOCK_FILE'']); time.sleep(600)"'
+            Start-Sleep -Seconds 3
+            if ($py.HasExited) { Fail "el Python que simula la DLL cargada terminó antes de tiempo (código $($py.ExitCode))" }
+            $r = Invoke-Uninstall @('-Yes')
+            Write-Host $r.out
+            $tail = (($r.out -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 15) -join ' | ')
+            if ($r.rc -ne 0) { Fail "uninstall.ps1 salió con $($r.rc): $tail" }
+            if (-not $py.HasExited) { Fail "el Python con la DLL de la carpeta (PID $($py.Id)) sigue vivo" }
+            for ($i = 0; $i -lt 30 -and (Test-Path $env:ORCH_ROOT); $i++) { Start-Sleep -Seconds 1 }
+            $left = @()
+            if (Test-Path $env:ORCH_ROOT) { $left += "carpeta $env:ORCH_ROOT ($((Get-ChildItem $env:ORCH_ROOT -Recurse -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object FullName) -join ', '))" }
+            if (Test-InPath 'User') { $left += 'entrada en el PATH de usuario' }
+            if (Test-InPath 'Machine') { $left += 'entrada en el PATH del sistema' }
+            if (Test-Path $lnk) { $left += 'acceso directo del Escritorio' }
+            if (Test-Path "$env:LOCALAPPDATA\orquestador") { $left += 'estado del instalador' }
+            if ($left) {
+              $procs = Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath) $($_.CommandLine)" -like "*$env:ORCH_ROOT*" } |
+                ForEach-Object { "$($_.ProcessId) $($_.Name)" }
+              Fail ('Tras desinstalar quedó: ' + ($left -join '; ') + " · procesos: $($procs -join ', ') · salida: $tail")
+            }
+            Write-Host 'Desinstalación completa: no queda nada de Spec2Ship.'
+          } catch {
+            Fail ($_.Exception.Message + ' @ ' + $_.InvocationInfo.PositionMessage)
+          }
 
   # S2S-122: el repositorio usa SHA-256. El Git mínimo de los instaladores debe poder clonarlo, traer los tags,
   # anclarse a uno (actualización desde el panel) y volver a la rama con pull (orch update). Se prueba con MinGit
