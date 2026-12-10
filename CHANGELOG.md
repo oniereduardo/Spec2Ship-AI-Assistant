@@ -26,6 +26,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - La contraseña nunca va en la línea de comandos de ningún proceso.
 
 ### Corregido
+- **Selector de proyecto con la barra lateral contraída (`S2S-131`):** ya no expande la barra; la lista de proyectos se abre como menú flotante a su derecha y se cierra al elegir, al pulsar fuera o con Escape.
 - **Tirador de la barra lateral (`S2S-130`):** al contraer o expandir el menú, el botón del borde se desplaza a la vez que la barra; antes saltaba de golpe a su sitio porque otra regla de estilos le quitaba la animación. Con la ventana a 820 px o menos, donde no hay tirador, vuelve a estar el botón «Contraer menú» en el pie.
 - **Emparejar el navegador en Windows (`S2S-129`):** la ventana con el código no aparecía, porque PowerShell fallaba en silencio, y el panel pedía un código que nunca llegó. Ahora la abre el propio Spec2Ship, encima del navegador y con los acentos bien, y si Windows no puede mostrarla el panel lo dice. Sin emparejar, la tarjeta de la base de datos no dejaba poner la contraseña.
 - **Paso de SQLite a PostgreSQL (`S2S-117`):** si la copia de los datos falla con un error de PostgreSQL (por ejemplo, una base de solo lectura), el panel dice «falló la copia de los datos de SQLite a PostgreSQL» con el error real; antes decía «no se pudo comprobar PostgreSQL».
