@@ -67,6 +67,16 @@ EXACT = {
     "Escribe el usuario como DOMINIO\\usuario o usuario@dominio": "Write the username as DOMAIN\\user or user@domain",
     "el proxy rechaza el usuario o la contraseña": "the proxy rejected the username or password",
     "el proxy no abrió la conexión con el servidor": "the proxy did not open the connection to the server",
+    "No se concedió el permiso de administrador a tiempo": "Administrator permission was not granted in time",
+    "Se canceló el permiso de administrador: no se cambió nada": "Administrator permission was cancelled: nothing changed",
+    "La ruta propia por red solo hace falta y solo existe en macOS":
+        "A per-network route of its own is only needed, and only exists, on macOS",
+    "Cambiar las rutas del sistema solo se puede desde un navegador emparejado con el panel":
+        "Changing the system routes is only possible from a browser paired with the panel",
+    "esa red no conoce el servidor: su DNS no lo encuentra": "that network does not know the server: its DNS cannot find it",
+    "el DNS de esa red no responde": "that network's DNS does not answer",
+    "una VPN se lleva todo el tráfico y esa red no tiene ruta propia para salir de su subred":
+        "a VPN takes all the traffic and that network has no route of its own to leave its subnet",
     "la pasarela de salida no respondió": "the outbound gateway did not respond",
     "el cliente SSH configurado no admite ProxyCommand (usa OpenSSH, no plink ni GIT_SSH)":
         "the configured SSH client does not support ProxyCommand (use OpenSSH, not plink or GIT_SSH)",
@@ -422,6 +432,9 @@ TEMPLATES = [
     ("el proxy no abrió la conexión con el servidor (respondió {})",
      "the proxy did not open the connection to the server (it answered {0})"),
     ("el proxy no abrió la conexión con el servidor ({})", "the proxy did not open the connection to the server ({0})"),
+    ("esa red no conoce el servidor: su DNS no lo encuentra ({})",
+     "that network does not know the server: its DNS cannot find it ({0})"),
+    ("el DNS de esa red no responde ({})", "that network's DNS does not answer ({0})"),
     ("el proxy pide otro método de autenticación (ofrece: {})", "the proxy requires another authentication method (it offers: {0})"),
     ("el proxy pide usuario y contraseña (ofrece: {})", "the proxy requires a username and password (it offers: {0})"),
     ("falló el TLS ({})", "TLS failed ({0})"),
@@ -429,6 +442,9 @@ TEMPLATES = [
     ("el proxy {} (por la red {})", "proxy {0} (through network {1})"),
     ("el proxy {}", "proxy {0}"),
     ("la red {}", "network {0}"),
+    ("No se pudo pedir el permiso de administrador: {}", "Could not ask for administrator permission: {0}"),
+    ("No se pudo preparar la ruta propia: {}", "Could not set up the route of its own: {0}"),
+    ("La red «{}» no está en este equipo", "Network “{0}” is not on this computer"),
     ("La red «{}» no está en este equipo (¿VPN desconectada?)", "Network “{0}” is not on this computer (VPN disconnected?)"),
     ("Modo de salida desconocido: {}", "Unknown route mode: {0}"),
     ("Autenticación desconocida: {}", "Unknown authentication: {0}"),

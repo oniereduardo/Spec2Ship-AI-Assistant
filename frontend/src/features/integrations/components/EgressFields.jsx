@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/core/api";
 import { useT } from "@/core/i18n";
 import { Btn, Field, PasswordInput, Seg, inputStyle } from "@/shared/components/Form";
-import { INTERFACE_KIND, interfaceStatus, vpnBypass } from "../utils/egress";
+import { INTERFACE_KIND, interfaceStatus, routeFix, vpnBypass } from "../utils/egress";
 import { safeLink, tokenHint } from "../utils/tls";
 import TlsTrustBlock from "./TlsTrustBlock";
 
@@ -326,6 +326,8 @@ export default function EgressFields({
                     `network ${testResult.interface_label || testResult.interface}`,
                   ),
                 testResult.local_ip && L(`IP local ${testResult.local_ip}`, `local IP ${testResult.local_ip}`),
+                testResult.dns?.length > 0 && L(`DNS de la red ${testResult.dns.join(", ")}`,
+                  `network DNS ${testResult.dns.join(", ")}`),
                 `${testResult.latency_ms} ms`,
                 testResult.proxy_auth &&
                   (testResult.proxy_auth === "none"
@@ -356,9 +358,45 @@ export default function EgressFields({
           )}
         </div>
       )}
+      {testResult?.fix && <RouteFix fix={testResult.fix} onDone={onTest} />}
       {/* S2S-128: certificado de la conexión (confiar, dejar de confiar, importar) */}
       <TlsTrustBlock connId={connId} tls={testResult?.tls ?? null} trusted={trusted} onChanged={onTrustChanged} />
     </fieldset>
+  );
+}
+
+/** S2S-134: la red elegida no tiene camino fuera de su subred (VPN de túnel completo): qué pasa y, en macOS, el
+ *  botón que añade su ruta propia (diálogo de administrador una vez) y vuelve a probar. */
+function RouteFix({ fix, onDone }) {
+  const { L } = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const info = routeFix(fix, L);
+  if (!info) return null;
+  const allow = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api.post("/api/integrations/network/routes", { interface: fix.interface });
+      onDone?.();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div data-testid="egress-route-fix" style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(210,153,34,.45)",
+      background: "rgba(210,153,34,.08)", color: "#D29922", fontSize: 12, lineHeight: 1.5, display: "flex",
+      flexDirection: "column", gap: 8 }}>
+      <span>{info.text}</span>
+      {info.action && (
+        <div>
+          <Btn type="button" onClick={allow} loading={busy} disabled={busy}>{info.action}</Btn>
+        </div>
+      )}
+      {error && <span role="alert" style={{ color: "#F05252" }}>{error}</span>}
+    </div>
   );
 }
 

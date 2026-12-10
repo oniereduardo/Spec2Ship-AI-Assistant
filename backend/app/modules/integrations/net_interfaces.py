@@ -170,18 +170,39 @@ def bind_socket(sock: socket.socket, iface: NetInterface, family: int, dst_ip: s
     return "source-ip"
 
 
-def connect(host: str, port: int, iface_id: str, timeout: float = 15.0) -> tuple[socket.socket, dict[str, Any]]:
-    """Conexión TCP a host:port que sale solo por la interfaz `iface_id`. Nunca prueba otra salida."""
-    iface = find_interface(iface_id)
+def _addresses(host: str, port: int, iface: NetInterface, families: list[int]) -> tuple[list[tuple], list[str]]:
+    """Direcciones de host con el DNS de la red de la interfaz, preguntando por ella (S2S-134). Si la red no tiene DNS
+    conocido, las del sistema. Devuelve (candidatos para connect, servidores DNS usados)."""
+    from app.modules.integrations import iface_dns
+
+    def bind(s: socket.socket, fam: int, dst: str) -> None:
+        bind_socket(s, iface, fam, dst)
+
+    try:
+        found = iface_dns.resolve(host, iface.id, families, bind)
+    except iface_dns.DnsError as e:
+        code = {"dns-unreachable": "interface-no-route"}.get(e.code, e.code)
+        raise EgressError(code, e.detail) from None
+    if found is not None:
+        servers = [] if all(ip == host.strip("[]") for _f, ip in found) else iface_dns.dns_servers(iface.id)[0]
+        return [(fam, socket.SOCK_STREAM, 0, "", (ip, port) if fam == socket.AF_INET else (ip, port, 0, 0))
+                for fam, ip in found], servers
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as e:
         raise EgressError("dns", f"{host}: {e.strerror or e}") from None
+    return [i for i in infos if i[0] in families], []
+
+
+def connect(host: str, port: int, iface_id: str, timeout: float = 15.0) -> tuple[socket.socket, dict[str, Any]]:
+    """Conexión TCP a host:port que sale solo por la interfaz `iface_id`. Nunca prueba otra salida."""
+    iface = find_interface(iface_id)
     families = [f for f, ips in ((socket.AF_INET, iface.ipv4), (socket.AF_INET6, iface.ipv6)) if ips]
-    candidates = [i for i in infos if i[0] in families]
+    candidates, dns = _addresses(host, port, iface, families)
     if not candidates:
         raise EgressError("interface-family", f"{host} no tiene direcciones de la familia de {iface.id}")
     last: Exception | None = None
+    unreachable = 0
     for fam, stype, proto, _, sa in candidates:
         sock = socket.socket(fam, stype, proto)
         try:
@@ -190,11 +211,15 @@ def connect(host: str, port: int, iface_id: str, timeout: float = 15.0) -> tuple
             sock.connect(sa)
             local = sock.getsockname()[0]
             return sock, {"interface": iface.id, "label": iface.label, "local_ip": local, "remote_ip": sa[0],
-                          "method": method}
+                          "method": method, "dns": dns}
         except EgressError:
             sock.close()
             raise
         except OSError as e:
             sock.close()
             last = e
+            unreachable += getattr(e, "errno", None) in (51, 101, 10051)  # ENETUNREACH: macOS, Linux, Windows
+    if unreachable == len(candidates):
+        # Atado a la interfaz no hay camino fuera de su subred: una VPN de túnel completo se lleva el tráfico
+        raise EgressError("interface-no-route", f"{host}:{port} por {iface.id}")
     raise EgressError("connect", f"{host}:{port} por {iface.id}: {getattr(last, 'strerror', None) or last}")

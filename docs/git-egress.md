@@ -41,8 +41,30 @@ Si la ruta elegida no está disponible, la operación falla con un mensaje que n
 - **NTLM** (proxies de empresa con Active Directory) tampoco envía la contraseña: responde al desafío del proxy con NTLMv2, nunca con NTLMv1 ni LM. Escribe el usuario como `DOMINIO\usuario` o `usuario@dominio`. Los tres pasos de NTLM van por la misma conexión con el proxy. Si el desafío trae la hora, la respuesta lleva además el MIC, la firma que impide alterar los mensajes. Kerberos (`Negotiate`) y usar la sesión de Windows sin escribir la contraseña no están soportados: si el proxy solo ofrece `Negotiate`, el error lo dice.
 - **Política de la VPN.** Elegir una red distinta de la VPN activa saca ese tráfico del túnel, lo que puede ir contra la política de tu empresa. Además, algunos clientes VPN (con «bloquear el tráfico fuera del túnel») lo impiden, y entonces la ruta falla.
 - **DNS.**
-  - Con **Red concreta**, el nombre del servidor lo resuelve el sistema, igual que hoy. Si el servidor solo existe en el DNS de la VPN y la VPN está desconectada, el error es «no se pudo resolver el servidor».
-  - Con **Proxy**, el nombre lo resuelve el proxy: el backend envía `CONNECT servidor:443`.
+  - Con **Red concreta**, el nombre del servidor se pregunta al **DNS de esa red**, por esa red (`S2S-134`). Así un servidor que solo conoce el DNS de la oficina funciona aunque una VPN haya puesto el suyo como DNS del sistema. Spec2Ship lee el DNS de cada red así:
+    - macOS: lo que dio el DHCP (`ipconfig getpacket`) o, si no, el resolver de esa interfaz (`scutil --dns`);
+    - Linux: `resolvectl` o `nmcli`;
+    - Windows: `Get-DnsClientServerAddress`.
+
+    Usa también los dominios de búsqueda de la red para los nombres cortos. Si la red no tiene DNS propio (una VPN que usa el del sistema, por ejemplo), lo resuelve el sistema. Nunca se pregunta a otro DNS si el de la red no conoce el nombre: el error lo dice, con el nombre y el DNS consultado.
+  - Con **Proxy**, el nombre lo resuelve el proxy: el backend envía `CONNECT servidor:443`. Si el proxy se alcanza «por la red…», el nombre del proxy se resuelve con el DNS de esa red.
+
+## VPN de túnel completo
+
+Algunas VPN se llevan todo el tráfico: instalan las rutas `0/1` y `128.0/1` por su túnel. Con ellas, en **macOS** un socket atado a la Wi-Fi no tiene camino fuera de la subred de la Wi-Fi. La conexión falla con «una VPN se lleva todo el tráfico y esa red no tiene ruta propia para salir de su subred».
+
+«Probar ruta» lo detecta y ofrece **Permitir salir por en0 aunque haya VPN**:
+
+1. macOS pide tu contraseña de administrador, una sola vez por red.
+2. Se instala un servicio de sistema (`/Library/LaunchDaemons/com.spec2ship.egress-routes.plist`). Mantiene una ruta `route -ifscope en0 default <puerta de enlace>`.
+   - Esa ruta solo la usan los sockets atados a en0, es decir, las conexiones de Spec2Ship con «red concreta». La VPN y el resto de programas siguen igual.
+   - La ruta se rehace al cambiar de red o de puerta de enlace y al reconectar la VPN; el servicio lo revisa también cada 30 s.
+3. El servicio solo toca las redes que permitiste y que usa ahora alguna conexión, y solo quita las rutas que añadió él.
+4. Si ninguna conexión usa ya «red concreta», o si Spec2Ship se desinstala, quita sus rutas y se desinstala solo.
+
+Si la ruta está activa y aun así no hay camino, el cliente VPN bloquea con su cortafuegos el tráfico fuera del túnel. Entonces queda pedir acceso a la red local (túnel dividido) o usar un proxy alcanzable desde esa red.
+
+En **Linux** no hace falta nada: con `SO_BINDTODEVICE` el kernel ya busca solo las rutas de esa interfaz, incluida su ruta por defecto. En **Windows**, si el cliente VPN no deja salir por otra red, el mensaje lo explica y no se ofrece la ruta.
 - La contraseña del proxy, la cabecera `Proxy-Authorization` y los tokens de la pasarela no aparecen en la API, los eventos, los mensajes de error, las exportaciones ni los registros.
 
 ## Diagnóstico
@@ -51,6 +73,9 @@ Si la ruta elegida no está disponible, la operación falla con un mensaje que n
 2. Lee el resultado:
    - **Red e IP local:** confirma que la conexión salió por la interfaz que elegiste. Si la IP no es la esperada, revisa qué red está seleccionada y pulsa «Actualizar redes».
    - **«esa red no está en este equipo»:** la VPN está desconectada o el adaptador cambió de nombre. Conéctala o elige la red otra vez.
+   - **«esa red no conoce el servidor: su DNS no lo encuentra (nombre, DNS …)»:** el servidor no existe en el DNS de la red elegida. Suele pasar si solo existe en el DNS de la VPN: elige la VPN como red.
+   - **«el DNS de esa red no responde»:** el DNS de la red elegida no contesta por esa red.
+   - **«una VPN se lleva todo el tráfico…»:** ver [VPN de túnel completo](#vpn-de-túnel-completo).
    - **«el proxy pide usuario y contraseña» o «rechaza el usuario o la contraseña»:** activa «Requiere autenticación» o revisa las credenciales. El problema no es el token de GitLab o GitHub.
    - **«el proxy pide otro método de autenticación (ofrece: …)»:** elige uno de los que ofrece: Basic, Digest o NTLM. Si solo ofrece `Negotiate` (Kerberos), pide a tu equipo de sistemas que el proxy admita también NTLM o Basic.
    - **«el proxy cortó la conexión durante la autenticación NTLM»:** el proxy cerró la conexión entre el desafío y la respuesta. Suele ser un balanceador entre el equipo y el proxy que no mantiene la conexión.
@@ -118,7 +143,7 @@ flowchart LR
   - Linux: `SO_BINDTODEVICE`, o la IP de origen con la comprobación de `ip route get`;
   - Windows: la IP de origen de la interfaz.
 
-  La IP se resuelve en cada conexión, así que un cambio por DHCP no rompe la ruta.
+  La IP y el DNS de la red se leen en cada conexión (el DNS, con 30 s de caché), así que un cambio por DHCP no rompe la ruta.
 - **git**: sin rutas configuradas, `git fetch --all --prune`, como siempre. Si algún remoto tiene ruta, cada remoto se descarga por separado (`git fetch --prune <remoto>`) con la de su conexión.
   - El token va en el entorno de ese proceso (`https_proxy` y `GIT_CONFIG_PARAMETERS`), nunca en `argv`.
   - Los remotos SSH usan `GIT_SSH_COMMAND` con `-o ProxyCommand=…`, respetando el `core.sshCommand` o el `GIT_SSH_COMMAND` del usuario.
@@ -135,6 +160,11 @@ flowchart LR
 | `POST` | `/api/integrations/{id}/tls/trust` | `{sha256}`: confía en el certificado del servidor con esa huella. 409 si el servidor presenta ahora otro y 400 si con él tampoco se acepta. Solo desde un navegador emparejado. |
 | `POST` | `/api/integrations/{id}/tls/import` | `{data}`: certificado en PEM, o DER en base64. Solo desde un navegador emparejado. |
 | `DELETE` | `/api/integrations/{id}/tls/trust` | Deja de confiar en el certificado. Solo desde un navegador emparejado. |
+| `GET` | `/api/integrations/network/routes` | Servicio de rutas propias (macOS): `supported`, `installed`, `allowed`, `active` (red → puerta de enlace) y `wanted`. |
+| `POST` | `/api/integrations/network/routes` | `{interface}`: permite salir por esa red aunque haya una VPN (diálogo de administrador de macOS). Solo desde un navegador emparejado. |
+| `DELETE` | `/api/integrations/network/routes` | Quita las rutas y el servicio. Solo desde un navegador emparejado. |
+
+Con una VPN de túnel completo, «Probar ruta» devuelve `code: "interface-no-route"` y `fix` (`kind: "route"`, `interface`, `supported`, `installed`, `allowed` y `active`). Si el nombre se resolvió con el DNS de la red, `dns` trae sus servidores.
 
 Una ruta no válida devuelve **422** con un error por campo (`detail: [{field, loc, msg}]`) y no cambia nada. Puede ser:
 - un host con esquema, ruta o usuario;

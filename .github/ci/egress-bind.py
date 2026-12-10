@@ -2,6 +2,8 @@
 
     python egress-bind.py linux     # con dos caminos al mismo destino (s2sA y s2sB) preparados por el job
     python egress-bind.py <otro>    # macOS / Windows: atado a la interfaz principal y fallo cerrado
+    python egress-bind.py vpn       # S2S-134: VPN de túnel completo simulada en un namespace (ver el job)
+    python egress-bind.py serve-dns <ip> <respuesta>   # DNS mínimo: responde <respuesta> a cualquier pregunta A
 
 Linux: el destino 10.96.0.1:8899 (un eco en un namespace que devuelve la IP de origen) es alcanzable por s2sA (ruta
 preferida, métrica 10) y por s2sB (métrica 500). Atado a s2sB debe salir por s2sB aunque la tabla prefiera s2sA.
@@ -82,7 +84,55 @@ def fail_closed() -> None:
     fail("una interfaz inexistente no debería conectar")
 
 
+def vpn() -> None:
+    """S2S-134: en el namespace s2scli la «VPN» (dummy s2svpn) instala 0/1 y 128.0/1 y la LAN (lanC) tiene su puerta de
+    enlace por defecto, como en macOS con una VPN de túnel completo. El servidor 10.95.0.1 y su nombre solo los conoce
+    la LAN (DNS 10.95.0.53). Atado a lanC, con el DNS de lanC, debe llegar sin ninguna ruta añadida (Linux no necesita
+    el servicio de rutas de macOS)."""
+    from app.modules.integrations import iface_dns
+
+    if os.geteuid() == 0:
+        fail("la comprobación debe ejecutarse sin root")
+    try:
+        socket.create_connection(("10.95.0.1", 8899), timeout=3).close()
+        fail("sin atar, la VPN debería llevarse la conexión (y no llegar)")
+    except OSError as e:
+        print(f"Sin atar: la VPN se lleva el tráfico ({e})")
+    iface_dns.dns_servers = lambda iface: (["10.95.0.53"], []) if iface == "lanC" else ([], [])
+    real_gai = socket.getaddrinfo
+
+    def no_system_dns(host, *a, **k):
+        if host == "gitlab.lan.test":
+            fail("el nombre no debe resolverse con el DNS del sistema")
+        return real_gai(host, *a, **k)
+    socket.getaddrinfo = no_system_dns
+    sock, info = ni.connect("gitlab.lan.test", 8899, "lanC", timeout=5)
+    seen = echo_peer(sock)
+    print(f"Atado a lanC con su DNS: {info} · el destino ve {seen}")
+    if seen != "10.94.0.2" or info.get("dns") != ["10.95.0.53"] or info["remote_ip"] != "10.95.0.1":
+        fail(f"atado a lanC debía llegar a 10.95.0.1 con 10.94.0.2 y el DNS de la LAN: {info} · {seen}")
+
+
+def serve_dns(ip: str, answer: str) -> None:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((ip, 53))
+    while True:
+        q, addr = s.recvfrom(512)
+        end = q.index(b"\0", 12) + 5
+        qtype = q[end - 4:end - 2]
+        head = q[:2] + b"\x81\x80" + b"\x00\x01" + (b"\x00\x01" if qtype == b"\x00\x01" else b"\x00\x00") + b"\0\0\0\0"
+        rr = b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + socket.inet_aton(answer)
+        s.sendto(head + q[12:end] + (rr if qtype == b"\x00\x01" else b""), addr)
+
+
 if __name__ == "__main__":
-    linux() if (sys.argv[1:] or [""])[0] == "linux" else other()
+    mode = (sys.argv[1:] or [""])[0]
+    if mode == "serve-dns":
+        serve_dns(sys.argv[2], sys.argv[3])
+    if mode == "vpn":
+        vpn()
+        print("OK: con la VPN de túnel completo, la conexión sale por la red elegida y con su DNS")
+        sys.exit(0)
+    linux() if mode == "linux" else other()
     fail_closed()
     print("OK: cada conexión sale por la interfaz elegida")

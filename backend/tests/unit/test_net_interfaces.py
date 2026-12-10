@@ -154,3 +154,10 @@ def test_connect_dns_error(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ni.EgressError) as e:
         ni.connect("no-existe.example", 443, "en0")
     assert e.value.code == "dns"
+
+
+@pytest.fixture(autouse=True)
+def _system_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Estas pruebas simulan getaddrinfo: la red simulada no tiene DNS propio (S2S-134), como sin DHCP."""
+    from app.modules.integrations import iface_dns
+    monkeypatch.setattr(iface_dns, "dns_servers", lambda iface: ([], []))

@@ -120,3 +120,44 @@ export const INTERFACE_KIND = {
   vpn: ['VPN', 'VPN'],
   other: ['Otra', 'Other'],
 }
+
+// S2S-134: qué decir (y si ofrecer el botón) cuando la red elegida no tiene camino fuera de su subred porque una VPN
+// de túnel completo se lleva todo el tráfico. `fix` viene de «Probar ruta».
+export function routeFix(fix, L = (es) => es) {
+  if (!fix || fix.kind !== "route") return null;
+  const i = fix.interface;
+  if (!fix.supported) {
+    return {
+      text: L(
+        `Tu VPN se lleva todo el tráfico y el sistema no deja salir por ${i} fuera de su subred. Lo decide el cliente VPN: revisa si permite el acceso a la red local (túnel dividido) o usa un proxy alcanzable desde ${i}.`,
+        `Your VPN takes all the traffic and the system does not let ${i} leave its subnet. The VPN client decides this: check whether it allows local network access (split tunnel) or use a proxy reachable from ${i}.`,
+      ),
+      action: null,
+    };
+  }
+  if (fix.active) {
+    return {
+      text: L(
+        `La ruta propia de ${i} está activa y aun así no hay camino: puede que la VPN bloquee con su cortafuegos el tráfico fuera del túnel.`,
+        `The route of its own for ${i} is active and there is still no way out: the VPN may block traffic outside the tunnel with its firewall.`,
+      ),
+      action: null,
+    };
+  }
+  if (fix.allowed) {
+    return {
+      text: L(
+        `Ya permitiste salir por ${i}, pero su ruta propia no está activa (¿la red no tiene puerta de enlace?). Puedes volver a aplicarla.`,
+        `You already allowed ${i}, but its route of its own is not active (does the network have no gateway?). You can apply it again.`,
+      ),
+      action: L("Volver a aplicar", "Apply again"),
+    };
+  }
+  return {
+    text: L(
+      `Tu VPN manda todo el tráfico por su túnel y ${i} no tiene camino propio fuera de su subred. Spec2Ship puede añadir una ruta que solo usan sus conexiones por ${i}: la VPN y el resto de programas siguen igual. macOS pedirá tu contraseña de administrador una vez.`,
+      `Your VPN sends all traffic through its tunnel and ${i} has no way out of its subnet. Spec2Ship can add a route used only by its connections through ${i}: the VPN and other programs stay the same. macOS will ask for your administrator password once.`,
+    ),
+    action: L(`Permitir salir por ${i} aunque haya VPN`, `Allow ${i} even with the VPN on`),
+  };
+}

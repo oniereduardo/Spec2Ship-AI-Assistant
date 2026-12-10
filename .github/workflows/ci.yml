@@ -210,6 +210,33 @@ jobs:
           " &
           sleep 1
           python .github/ci/egress-bind.py linux
+      # S2S-134: VPN de túnel completo (0/1 y 128.0/1 por un dummy) en un namespace propio, para no tocar las rutas del
+      # runner. La LAN (lanC) tiene su puerta de enlace y su DNS; el proceso de Spec2Ship va sin root.
+      - name: Con una VPN de túnel completo sale por la red elegida y con su DNS (Linux, sin privilegios)
+        if: runner.os == 'Linux'
+        run: |
+          set -eux
+          PY="$(command -v python)"
+          sudo ip netns add s2scli
+          sudo ip netns add s2ssrv
+          sudo ip link add lanC type veth peer name lanS
+          sudo ip link set lanC netns s2scli
+          sudo ip link set lanS netns s2ssrv
+          sudo ip netns exec s2ssrv sh -c 'ip link set lo up; ip addr add 10.94.0.1/24 dev lanS; ip link set lanS up
+            ip addr add 10.95.0.1/32 dev lo; ip addr add 10.95.0.53/32 dev lo'
+          sudo ip netns exec s2scli sh -c 'ip link set lo up; ip addr add 10.94.0.2/24 dev lanC; ip link set lanC up
+            ip route add default via 10.94.0.1 dev lanC
+            ip link add s2svpn type dummy; ip addr add 10.93.0.2/24 dev s2svpn; ip link set s2svpn up
+            ip route add 0.0.0.0/1 dev s2svpn; ip route add 128.0.0.0/1 dev s2svpn; ip route'
+          sudo ip netns exec s2ssrv "$PY" .github/ci/egress-bind.py serve-dns 10.95.0.53 10.95.0.1 &
+          sudo ip netns exec s2ssrv "$PY" -c "
+          import socket
+          s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('10.95.0.1', 8899)); s.listen()
+          while True:
+              c, a = s.accept(); c.sendall((a[0] + '\n').encode()); c.close()
+          " &
+          sleep 1
+          sudo ip netns exec s2scli sudo -u "$USER" "$PY" .github/ci/egress-bind.py vpn
       - name: La conexión sale por la interfaz elegida (sin privilegios)
         if: runner.os != 'Linux'
         shell: bash

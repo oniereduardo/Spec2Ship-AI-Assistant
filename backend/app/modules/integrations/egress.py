@@ -30,6 +30,10 @@ MESSAGES = {
     "interface-family": "el servidor no tiene direcciones alcanzables por esa red",
     "interface-route": "el sistema no deja salir por esa red hacia ese servidor",
     "dns": "no se pudo resolver el servidor",
+    # S2S-134: el nombre se pregunta al DNS de la red elegida, por esa red
+    "dns-name": "esa red no conoce el servidor: su DNS no lo encuentra",
+    "dns-timeout": "el DNS de esa red no responde",
+    "interface-no-route": "una VPN se lleva todo el tráfico y esa red no tiene ruta propia para salir de su subred",
     "connect": "no se pudo conectar con el servidor",
     "proxy-unreachable": "el proxy no responde",
     "proxy-auth-required": "el proxy pide usuario y contraseña",
@@ -53,6 +57,8 @@ class EgressRouteError(OSError):
             reason += f" (ofrece: {detail})"
         elif code == "proxy-connect" and detail:
             reason = connect_refused_reason(detail)
+        elif code in ("dns-name", "dns-timeout") and detail:   # el nombre y el DNS de la red al que se preguntó
+            reason += f" ({detail})"
         self.message = f"Conexión «{conn.get('name') or conn_id}», salida por {route_label(conn_id)}: {reason}"
         super().__init__(self.message)
 

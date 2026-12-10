@@ -20,6 +20,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
     - la conexión se cortó;
     - el nombre no se resuelve.
   - El campo de la contraseña del proxy tiene un botón para verla mientras la escribes.
+- **«Red concreta» con una VPN de túnel completo (`S2S-134`):**
+  - El nombre del servidor se pregunta al DNS de la red elegida, por esa red: un GitLab que solo conoce el DNS de la oficina funciona aunque la VPN haya puesto el suyo. Si ese DNS no lo conoce, el error lo dice con el nombre y el DNS consultado, y nunca se usa otro DNS.
+  - En macOS, si la VPN se lleva todo el tráfico, «Probar ruta» lo explica y ofrece «Permitir salir por en0 aunque haya VPN». Con la contraseña de administrador, una sola vez, un servicio de sistema mantiene una ruta que solo usan las conexiones de Spec2Ship por esa red. La VPN y el resto de programas siguen igual.
+  - El servicio rehace la ruta al cambiar de red o reconectar la VPN, y se desinstala solo cuando ya no hace falta. Detalles en `docs/git-egress.md`.
 - **Certificados de confianza y permisos del token en las conexiones GitLab/GitHub (`S2S-128`):**
   - Spec2Ship confía en los certificados del sistema (llavero de macOS, almacén de Windows, OpenSSL en Linux): con el raíz del proxy de la empresa instalado en el equipo, la API y el `git fetch` funcionan sin hacer nada más.
   - Si el certificado no se acepta, «Probar ruta» lo muestra (emisor, sujeto, validez y huella SHA-256) con «Confiar en este certificado», «Importar certificado raíz (.pem/.cer)» y «Dejar de confiar». La confianza es de una sola conexión, solo se da desde un navegador emparejado y nunca desactiva la verificación del certificado ni del nombre del servidor.

@@ -276,11 +276,20 @@ def set_egress(conn_id: str, data: dict, password: str | None = None,
         secrets.put(proxy_password_key(conn_id), "")
     elif password is not None:
         secrets.put(proxy_password_key(conn_id), password)
+    _sync_route_service()
     return egress_public(conn_id)
+
+
+def _sync_route_service() -> None:
+    """S2S-134: el servicio de rutas propias de macOS sigue las redes que usan ahora las conexiones."""
+    from app.modules.integrations import egress_routes  # importa este módulo: aquí, no arriba
+
+    egress_routes.sync_wanted()
 
 
 def clear_egress(conn_id: str) -> None:
     routes = dict(settings.load().get("git_egress") or {})
     if routes.pop(conn_id, None) is not None:
         settings.update({"git_egress": routes})
+        _sync_route_service()
     secrets.put(proxy_password_key(conn_id), "")

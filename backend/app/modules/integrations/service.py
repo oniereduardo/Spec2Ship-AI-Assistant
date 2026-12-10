@@ -440,6 +440,49 @@ def list_network_interfaces():
     return {"interfaces": [i.as_dict() for i in ni.list_interfaces()], "platform": sys.platform}
 
 
+class RouteAllowIn(BaseModel):
+    interface: str = Field(min_length=1, max_length=16)
+
+
+ROUTE_ONLY_PANEL = "Cambiar las rutas del sistema solo se puede desde un navegador emparejado con el panel"
+
+
+def network_routes():
+    """S2S-134: estado del servicio de rutas propias por red (macOS)."""
+    from app.modules.integrations import egress_routes
+    return egress_routes.status()
+
+
+def allow_network_route(body: RouteAllowIn, request: Request):
+    """S2S-134: permitir (con la contraseña de administrador) salir por una red aunque una VPN se lleve el tráfico."""
+    from app.modules.integrations import egress_routes
+    _only_paired_panel(request, ROUTE_ONLY_PANEL)
+    try:
+        return egress_routes.allow(body.interface)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+def remove_network_routes(request: Request):
+    from app.modules.integrations import egress_routes
+    _only_paired_panel(request, ROUTE_ONLY_PANEL)
+    try:
+        return egress_routes.remove()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+def _route_fix(route: dict) -> dict | None:
+    """S2S-134: qué ofrecer cuando la red elegida no tiene camino fuera de su subred (VPN de túnel completo)."""
+    from app.modules.integrations import egress_routes
+    iface = route.get("interface") if route["mode"] == "interface" else (route.get("proxy") or {}).get("via_interface")
+    if not iface:
+        return None
+    st = egress_routes.status()
+    return {"kind": "route", "interface": iface, "supported": st["supported"], "installed": st["installed"],
+            "allowed": iface in st["allowed"], "active": iface in st["active"]}
+
+
 def test_egress(iid: str, request: Request):
     """Prueba la ruta guardada de una conexión: abre una conexión con su servidor por esa ruta (interfaz e IP local,
     latencia, proxy y su autenticación) y, si hay token, llama a la API por la misma ruta."""
@@ -460,10 +503,12 @@ def test_egress(iid: str, request: Request):
         err = egress.EgressRouteError(iid, code, getattr(e, "detail", ""))
         _last_test[iid] = {"ok": False, "detail": err.message, "at": out["at"]}  # la tarjeta pasa a «Con error»
         publish("integration.tested", {"id": iid, "ok": False})
-        return {**out, "ok": False, "stage": "route", "code": code, "error": localize(err.message, request.headers)}
+        fix = _route_fix(route) if code == "interface-no-route" else None
+        return {**out, "ok": False, "stage": "route", "code": code, "error": localize(err.message, request.headers),
+                **({"fix": fix} if fix else {})}
     out.update(latency_ms=round((time.monotonic() - t0) * 1000), local_ip=info.get("local_ip", ""),
                remote_ip=info.get("remote_ip", ""), interface=info.get("interface", ""),
-               interface_label=info.get("label", ""))
+               interface_label=info.get("label", ""), dns=info.get("dns") or [])
     if route["mode"] == "proxy":
         out["proxy_auth"] = route["proxy"]["auth"]
     if u.scheme != "https":
@@ -515,12 +560,14 @@ def _tls_report(iid: str, host: str, port: int, status: str, reason: str) -> dic
     return out
 
 
-def _only_paired_panel(request: Request) -> None:
-    """Confiar en un certificado cambia a quién se envía el token: solo desde un navegador emparejado (un agente tiene
-    el token Bearer, pero no la cookie HttpOnly del panel)."""
+def _only_paired_panel(request: Request,
+                       what: str = "Confiar en un certificado solo se puede desde un navegador emparejado con el panel"
+                       ) -> None:
+    """Confiar en un certificado cambia a quién se envía el token, y una ruta propia toca el sistema: solo desde un
+    navegador emparejado (un agente tiene el token Bearer, pero no la cookie HttpOnly del panel)."""
     from app.core import panel_session
     if not panel_session.valid(request.cookies.get(panel_session.COOKIE)):
-        raise HTTPException(403, "Confiar en un certificado solo se puede desde un navegador emparejado con el panel")
+        raise HTTPException(403, what)
 
 
 def _https_target(iid: str) -> tuple[dict, str, int]:
