@@ -43,10 +43,13 @@ def status() -> dict[str, Any]:
     from app.db import is_postgresql
     state = autoselect.read_state(ORCH_ROOT)
     engine = "postgresql" if is_postgresql() else "sqlite"
+    switch = autoselect.read_switch(ORCH_ROOT)
+    if engine == "postgresql" and switch.get("status") == "error":
+        switch = {}  # S2S-120: el error de un intento anterior ya no aplica (p. ej. se arregló con el comando manual)
     return {
         "engine": engine,
         "state": {k: v for k, v in state.items() if k != "url"},
-        "switch": autoselect.read_switch(ORCH_ROOT),
+        "switch": switch,
         "sqlite_path": str(DB_PATH),
         "platform": "windows" if _is_windows() else sys.platform,
         "can_reset": _postgres_installed() and engine == "sqlite",

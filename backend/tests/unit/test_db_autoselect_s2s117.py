@@ -326,3 +326,16 @@ def test_switch_scripts_exist_and_reset_mode_in_installer() -> None:
     assert "[switch]$ResetPassword" in inst
     assert "if ($ResetPassword) { Invoke-ResetPostgresUnattended; return }" in inst
     assert "if ($ResetPassword) { $argList += '-ResetPassword' }" in inst
+
+
+@pytest.mark.parametrize("engine_pg, shown", [(True, False), (False, True)])
+def test_status_hides_an_old_switch_error_once_on_postgresql(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                             engine_pg: bool, shown: bool) -> None:
+    """S2S-120 CA-05: tras ejecutar a mano el comando que mostró el panel y reiniciar, el panel no sigue en rojo."""
+    import app.db as db
+    monkeypatch.setattr(db, "is_postgresql", lambda *a, **k: engine_pg)
+    monkeypatch.setattr(database_switch, "ORCH_ROOT", tmp_path)
+    monkeypatch.setattr(database_switch, "_postgres_installed", lambda: True)
+    autoselect.write_switch(tmp_path, "error", error="No hay un diálogo de administrador disponible.",
+                            command="install.sh --configure-postgres")
+    assert (database_switch.status()["switch"].get("status") == "error") is shown
