@@ -438,3 +438,89 @@ def test_api_error_explains_how_to_trust_the_certificate(client, servers, conn_f
         _get(iid, srv.port)
     reason = service.net_reason(e.value, "localhost")
     assert "instala su certificado raíz en el sistema o confía en él en esta conexión" in reason
+
+
+# ── git real por HTTPS (protocolo «dumb» sobre un servidor HTTPS estático) ──────────────────────────────────────
+
+@pytest.fixture()
+def git_https(tmp_path: Path, pki):
+    """Repositorio desnudo servido por HTTPS con el certificado de prueba (cadena: servidor + raíz)."""
+    import functools
+    import http.server
+    import os
+    import shutil
+    import subprocess
+
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git no disponible")
+    env = {**os.environ, "GIT_AUTHOR_NAME": "QA", "GIT_AUTHOR_EMAIL": "qa@example.com", "GIT_COMMITTER_NAME": "QA",
+           "GIT_COMMITTER_EMAIL": "qa@example.com"}
+    srv_root, work = tmp_path / "srv", tmp_path / "work"
+    bare = srv_root / "repo.git"
+    run = lambda *a, cwd=None: subprocess.run([git, *a], cwd=cwd, env=env, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "--bare", str(bare))
+    run("init", "-q", "-b", "main", str(work))
+    (work / "README.md").write_text("hola\n")
+    run("add", ".", cwd=work)
+    run("commit", "-q", "-m", "inicio", cwd=work)
+    run("push", "-q", str(bare), "main", cwd=work)
+    run("--git-dir", str(bare), "update-server-info")
+
+    crt, key = tmp_path / "git-srv.pem", tmp_path / "git-srv.key"
+    crt.write_text(pki["leaf"].pem + pki["root"].pem)
+    key.write_bytes(pki["leaf"].key_pem())
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(crt), str(key))
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a) -> None:  # noqa: D401
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(srv_root)))
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield git, f"https://localhost:{httpd.server_address[1]}/repo.git"
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _ls_remote(git: str, url: str, conn_id: str):
+    import os
+    import subprocess
+
+    base = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_SSL", "GIT_CONFIG_PARAMETERS"))}
+    env = egress.git_env(conn_id, {**base, "GIT_TERMINAL_PROMPT": "0"})
+    return subprocess.run([git, "ls-remote", url], env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_git_over_https_works_only_with_the_trusted_certificate(git_https, pki) -> None:
+    """CA-09: git real por HTTPS: sin confianza falla por el certificado; confiando en el raíz, funciona (en Windows,
+    con OpenSSL y el archivo de raíces del sistema + el de confianza)."""
+    git, url = git_https
+    r = _ls_remote(git, url, "gitlab")
+    assert r.returncode != 0 and ("certificate" in r.stderr.lower() or "ssl" in r.stderr.lower()), r.stderr
+    tls_trust.save("gitlab", pki["root"].der)
+    r = _ls_remote(git, url, "gitlab")
+    assert r.returncode == 0, r.stderr
+    assert "refs/heads/main" in r.stdout
+    assert _ls_remote(git, url, "github").returncode != 0                      # solo la conexión que confía
+    tls_trust.save("gitlab", pki["other_root"].der)                             # otro raíz: vuelve a fallar
+    assert _ls_remote(git, url, "gitlab").returncode != 0
+
+
+def test_git_over_https_through_the_route_gateway(git_https, pki, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CA-09 por la pasarela: git sale por la ruta (proxy local) y verifica el certificado de extremo a extremo."""
+    git, url = git_https
+    used: list[str] = []
+
+    def fake_connect(host, port, iface_id, timeout=15.0):
+        used.append(iface_id)
+        return socket.create_connection((host, port)), {"interface": iface_id}
+    monkeypatch.setattr(ni, "connect", fake_connect)
+    gc.set_egress("gitlab", {"mode": "interface", "interface": "utun4"})
+    assert _ls_remote(git, url, "gitlab").returncode != 0
+    tls_trust.save("gitlab", pki["root"].der)
+    r = _ls_remote(git, url, "gitlab")
+    assert r.returncode == 0 and "refs/heads/main" in r.stdout, r.stderr
+    assert used and set(used) == {"utun4"}
