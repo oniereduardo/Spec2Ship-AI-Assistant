@@ -80,6 +80,11 @@ class _ToGateway(urllib.request.BaseHandler):
 
     def _apply(self, req: urllib.request.Request) -> urllib.request.Request:
         if not req.has_proxy():
+            # Host del servidor ANTES de desviar a la pasarela: este paso va antes que el de urllib que pone Host y,
+            # con el proxy ya puesto, urllib ponía el de la pasarela (127.0.0.1:<puerto>). Un nginx que cierra las
+            # peticiones a hosts desconocidos (444) cortaba la conexión sin responder (prueba real, S2S-126).
+            if not req.has_header("Host"):
+                req.add_unredirected_header("Host", req.host)
             req.add_header("Proxy-Authorization", self.auth)
             req.set_proxy(f"127.0.0.1:{self.port}", req.type)
         return req

@@ -64,7 +64,7 @@ def _read_head(c: socket.socket) -> tuple[str, dict[str, str]]:
 
 def _origin(c: socket.socket, addr) -> None:
     line, headers = _read_head(c)
-    body = json.dumps({"line": line, "auth": headers.get("authorization", ""),
+    body = json.dumps({"line": line, "host": headers.get("host", ""), "auth": headers.get("authorization", ""),
                        "proxy_auth": headers.get("proxy-authorization", "")}).encode()
     c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
               % len(body) + body)
@@ -268,6 +268,7 @@ def test_https_end_to_end_through_the_gateway(tmp_path: Path) -> None:
     client_ctx = ssl.create_default_context(cafile=str(crt))
     out = _get("gitlab", f"https://localhost:{port}/api/v4/user", context=client_ctx)
     assert out["line"] == "GET /api/v4/user HTTP/1.1"
+    assert out["host"] == f"localhost:{port}"                         # el del servidor, no el de la pasarela
     assert proxy.requests[-1][0] == f"CONNECT localhost:{port} HTTP/1.1"
     # Sin la CA de prueba, la verificación falla: no hay intercepción ni verificación desactivada
     with pytest.raises((urllib.error.URLError, ssl.SSLError)):
@@ -297,3 +298,55 @@ def test_git_env_routes_git_without_the_token_in_argv() -> None:
     assert "NO_PROXY" not in env
     assert env["GIT_CONFIG_PARAMETERS"] == f"'core.quotepath=false' 'http.proxy=http://s2s:{tok}@127.0.0.1:{gw.running_port()}'"
     assert base["NO_PROXY"] == "*"                                   # el entorno original no se toca
+
+
+def _strict_origin(expected_host: str):
+    """Como el nginx de la prueba real: a un Host que no es el suyo le cierra la conexión sin responder (444)."""
+    def handle(c: socket.socket, addr) -> None:
+        line, headers = _read_head(c)
+        if headers.get("host", "") != expected_host:
+            c.close()
+            return
+        body = json.dumps({"line": line, "host": headers["host"]}).encode()
+        c.sendall(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
+                  b"Connection: close\r\n\r\n" % len(body) + body)
+        c.close()
+    return handle
+
+
+@pytest.mark.parametrize("mode", ["proxy", "interface"])
+@pytest.mark.parametrize("scheme", ["https", "http"])
+def test_server_gets_its_own_host_through_the_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
+                                                      scheme: str) -> None:
+    """Prueba real S2S-126: por la pasarela el servidor recibía «Host: 127.0.0.1:<puerto de la pasarela>» y un nginx
+    estricto cortaba sin responder («el servidor o el proxy cortaron la conexión»), en cualquier red y proxy."""
+    ctx = None
+    if scheme == "https":
+        if not shutil.which("openssl"):
+            pytest.skip("openssl no disponible")
+        key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
+        r = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out",
+                            str(crt), "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            pytest.skip(f"openssl sin -addext: {r.stderr[-200:]}")
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.load_cert_chain(str(crt), str(key))
+    port_holder: dict[str, int] = {}
+    port, srv = _serve(lambda c, a: _strict_origin(f"localhost:{port_holder['port']}")(c, a), ssl_ctx=ctx)
+    port_holder["port"] = port
+    proxy = None
+    if mode == "proxy":
+        proxy = FakeProxy("basic")
+        _proxy_route(proxy, "basic", PW)
+    else:
+        monkeypatch.setattr(ni, "connect", lambda host, p, iface, timeout=15.0: (socket.create_connection((host, p)), {}))
+        gc.set_egress("gitlab", {"mode": "interface", "interface": "en0"})
+    kw = {"context": ssl.create_default_context(cafile=str(tmp_path / "c.pem"))} if scheme == "https" else {}
+    with pytest.raises(urllib.error.HTTPError) as e:                   # 401: el servidor respondió (no cortó)
+        _get("gitlab", f"{scheme}://localhost:{port}/api/v4/version", **kw)
+    assert e.value.code == 401
+    assert json.loads(e.value.read())["host"] == f"localhost:{port}"
+    srv.close()
+    if proxy:
+        proxy.sock.close()
