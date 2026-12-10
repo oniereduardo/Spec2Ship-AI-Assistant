@@ -5,7 +5,7 @@ import { useT } from "@/core/i18n";
 import { useConfirm } from "@/shared/components/Confirm";
 import { Btn, Field, Modal, inputStyle } from "@/shared/components/Form";
 import InfoNote from "@/shared/components/InfoNote";
-import EgressFields from "./EgressFields";
+import EgressFields, { TokenHint } from "./EgressFields";
 import { apiFieldErrors, routeForm, routePayload, validateRoute } from "../utils/egress";
 
 const HELP = {
@@ -477,6 +477,12 @@ export default function ConnectorModal({
                 onTest={testRoute}
                 testing={busy === "route"}
                 testResult={routeTest}
+                connId={item.id}
+                trusted={item.tls_trusted}
+                onTrustChanged={(trusted) => {
+                  setItem((it) => ({ ...it, tls_trusted: trusted }));
+                  testRoute(); // la siguiente prueba ya usa (o deja de usar) el certificado
+                }}
               />
             )}
           </>
@@ -566,6 +572,7 @@ export default function ConnectorModal({
         >
           {testState.ok ? "✓ " : "✕ "}
           {testState.detail}
+          {testState.token && <TokenHint token={testState.token} />}
         </div>
       )}
 

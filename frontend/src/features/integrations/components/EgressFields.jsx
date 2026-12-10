@@ -3,6 +3,8 @@ import { api } from "@/core/api";
 import { useT } from "@/core/i18n";
 import { Btn, Field, PasswordInput, Seg, inputStyle } from "@/shared/components/Form";
 import { INTERFACE_KIND, interfaceStatus, vpnBypass } from "../utils/egress";
+import { safeLink, tokenHint } from "../utils/tls";
+import TlsTrustBlock from "./TlsTrustBlock";
 
 const box = (ok) => ({
   padding: "9px 12px",
@@ -39,6 +41,9 @@ export default function EgressFields({
   testing = false,
   testResult = null,
   initialInterfaces = null,
+  connId = "",
+  trusted = null,
+  onTrustChanged,
 }) {
   const { L } = useT();
   const [interfaces, setInterfaces] = useState(initialInterfaces);
@@ -341,6 +346,9 @@ export default function EgressFields({
               {testResult.api.detail}
             </div>
           )}
+          {testResult.api?.token && (
+            <TokenHint token={testResult.api.token} />
+          )}
           {!testResult.error && !testResult.api && testResult.stage === "route" && (
             <div style={{ marginTop: 4, color: "var(--muted)" }}>
               {L("Añade la clave para probar también la API.", "Add the token to also test the API.")}
@@ -348,6 +356,26 @@ export default function EgressFields({
           )}
         </div>
       )}
+      {/* S2S-128: certificado de la conexión (confiar, dejar de confiar, importar) */}
+      <TlsTrustBlock connId={connId} tls={testResult?.tls ?? null} trusted={trusted} onChanged={onTrustChanged} />
     </fieldset>
+  );
+}
+
+/** S2S-128: permiso que le falta al token y enlace para crear uno con los permisos marcados. */
+export function TokenHint({ token }) {
+  const { L } = useT();
+  const text = tokenHint(token, L);
+  if (!text) return null;
+  const href = safeLink(token.create_url);
+  return (
+    <div data-testid="token-hint" style={{ ...warnBox, marginTop: 6 }}>
+      {text}{" "}
+      {href && (
+        <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: "inherit", textDecoration: "underline" }}>
+          {L("Crear token con los permisos correctos", "Create a token with the right permissions")}
+        </a>
+      )}
+    </div>
   );
 }
