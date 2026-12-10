@@ -215,6 +215,25 @@ def test_old_git_on_ubuntu_adds_the_git_core_ppa(tmp_path: Path) -> None:
                     "SUDO apt-get update -qq", "SUDO apt-get install -y git"]
 
 
+@pytest.mark.parametrize("fails, ok", [(2, True), (3, False)])
+def test_git_ppa_retries_when_launchpad_fails(tmp_path: Path, fails: int, ok: bool) -> None:
+    """Launchpad a veces responde «'~git-core' user or team does not exist»: se reintenta hasta 3 veces."""
+    log, env = _fakes(tmp_path, git="2.25.1", codename="focal")
+    _exe(tmp_path / "fakebin" / "sudo",
+         '#!/usr/bin/env bash\n[[ "$1" == "-n" ]] && shift\necho "SUDO $*" >> "$FAKE_LOG"\n'
+         'if [[ "$1" == "add-apt-repository" ]]; then n=$(($(cat "$FAKE_N" 2>/dev/null || echo 0) + 1)); echo "$n" > "$FAKE_N"\n'
+         '  [[ "$n" -gt "$FAKE_FAILS" ]] || { echo "ERROR: \'~git-core\' user or team does not exist." >&2; exit 1; }; fi\nexit 0\n')
+    env.update(FAKE_N=str(tmp_path / "n"), FAKE_FAILS=str(fails), S2S_RETRY_SLEEP="0")
+    r = _run(env, "apt_git_ppa_if_old && echo rc=0 || echo rc=$?")
+    sudo = [c for c in _calls(log) if c.startswith("SUDO ")]
+    assert sudo.count("SUDO add-apt-repository -y ppa:git-core/ppa") == min(fails + 1, 3)
+    if ok:
+        assert "rc=0" in r.stdout and sudo[-1] == "SUDO apt-get install -y git", r.stdout + r.stderr
+    else:
+        assert "rc=1" in r.stdout and "Launchpad no respondió" in r.stdout + r.stderr
+        assert "SUDO apt-get install -y git" not in sudo
+
+
 @pytest.mark.parametrize("git, os_id", [("2.34.1", "ubuntu"), ("2.25.1", "debian")])
 def test_git_ppa_only_for_old_git_on_ubuntu(tmp_path: Path, git: str, os_id: str) -> None:
     log, env = _fakes(tmp_path, git=git, os_id=os_id)

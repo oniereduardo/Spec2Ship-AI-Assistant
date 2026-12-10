@@ -766,10 +766,17 @@ apt_git_ppa_if_old() {
   if [[ "$raw" =~ ([0-9]+\.[0-9]+(\.[0-9]+)?) ]] && version_gte "${BASH_REMATCH[1]}" "$MIN_GIT"; then return 0; fi
   [[ "$(os_release_field ID)" == "ubuntu" ]] || return 0
   say "→ Git del sistema anterior a ${MIN_GIT}: añadiendo el PPA oficial ppa:git-core/ppa…"
-  $SUDO apt-get install -y software-properties-common &&
-    $SUDO add-apt-repository -y ppa:git-core/ppa &&
-    $SUDO apt-get update -qq &&
-    $SUDO apt-get install -y git
+  $SUDO apt-get install -y software-properties-common || return 1
+  # add-apt-repository consulta la API de Launchpad, que a veces falla un momento («user or team does not exist»)
+  local i wait
+  for i in 1 2 3; do
+    $SUDO add-apt-repository -y ppa:git-core/ppa && break
+    if [[ "$i" == "3" ]]; then warn "Launchpad no respondió: no se pudo añadir ppa:git-core/ppa. Vuelve a intentarlo más tarde."; return 1; fi
+    wait=$((i * ${S2S_RETRY_SLEEP:-10}))
+    say "  Launchpad no respondió; reintento en ${wait} s…"
+    sleep "$wait"
+  done
+  $SUDO apt-get update -qq && $SUDO apt-get install -y git
 }
 
 install_tool_pkg() {
