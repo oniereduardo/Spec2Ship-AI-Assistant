@@ -489,7 +489,7 @@ def _scan() -> list[dict]:
                 "doc_path": skill_md.relative_to(ORCH_ROOT).as_posix() if str(skill_md).startswith(str(ORCH_ROOT)) else None,
             })
     lock_file = SKILLS_DIR / "skills-lock.json"
-    lock = json.loads(lock_file.read_text()).get("skills", {}) if lock_file.exists() else {}
+    lock = json.loads(lock_file.read_text(encoding="utf-8")).get("skills", {}) if lock_file.exists() else {}
     for s in out:
         s["origin"] = lock.get(s["name"], {}).get("source", "local")
     return out

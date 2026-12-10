@@ -86,6 +86,45 @@ export function Modal({ title, kicker, onClose, children, footer, width = 620, l
   )
 }
 
+/** Contraseña con el «ojo» para verla mientras se escribe. El botón solo aparece si el campo tiene texto: una
+ *  contraseña ya guardada (en el llavero del sistema) nunca llega al panel y no hay nada que mostrar. */
+export function PasswordInput({ value, onChange, style, ...rest }) {
+  const { L } = useT()
+  const [shown, setShown] = useState(false)
+  const typed = Boolean(value)
+  useEffect(() => {
+    if (!typed) setShown(false)
+  }, [typed])
+  return (
+    <div style={{ position: 'relative' }}>
+      <input
+        {...rest}
+        type={typed && shown ? 'text' : 'password'}
+        value={value}
+        onChange={onChange}
+        spellCheck={false}
+        style={{ ...inputStyle, ...style, ...(typed ? { paddingRight: 34 } : null) }}
+      />
+      {typed && (
+        <button
+          type="button"
+          onClick={() => setShown((v) => !v)}
+          aria-label={shown ? L('Ocultar contraseña', 'Hide password') : L('Mostrar contraseña', 'Show password')}
+          aria-pressed={shown}
+          title={shown ? L('Ocultar contraseña', 'Hide password') : L('Mostrar contraseña', 'Show password')}
+          style={{
+            position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', display: 'grid',
+            placeItems: 'center', width: 26, height: 26, padding: 0, border: 0, borderRadius: 6,
+            background: 'transparent', color: 'var(--muted)', cursor: 'pointer',
+          }}
+        >
+          <Icon name={shown ? 'eyeOff' : 'eye'} size={15} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function Field({ label, hint, children, error, errorKey = 0, style, group = false }) {
   const Tag = group ? 'div' : 'label'
   const shake = useShake(error, errorKey)

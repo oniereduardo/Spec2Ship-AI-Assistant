@@ -10,6 +10,15 @@ import re
 from ..core import settings
 
 EXACT = {
+    "el servidor o el proxy cortaron la conexión": "the server or the proxy closed the connection",
+    "Confiar en un certificado solo se puede desde un navegador emparejado con el panel":
+        "Trusting a certificate is only possible from a browser paired with the panel",
+    "La conexión no usa HTTPS": "The connection does not use HTTPS",
+    "El servidor presenta ahora otro certificado: vuelve a probar la ruta y revísalo":
+        "The server now presents a different certificate: test the route again and review it",
+    "El archivo no contiene ningún certificado (PEM o DER)": "The file does not contain any certificate (PEM or DER)",
+    "rechazó la conexión": "refused the connection",
+    "no se encuentra el nombre del servidor": "cannot resolve the server name",
     "Emisión de sesiones desactivada: Enterprise está en vista previa sin validación OIDC del proveedor de identidad (ORCH_ENTERPRISE_PREVIEW=1 solo para pruebas)":
         "Session issuing is disabled: Enterprise is in preview without identity provider OIDC validation (ORCH_ENTERPRISE_PREVIEW=1 for testing only)",
     "No se pudo copiar PostgreSQL: falta pg_dump (instala las herramientas cliente de PostgreSQL 16 o añade su carpeta bin al PATH)":
@@ -30,19 +39,65 @@ EXACT = {
     "Archivo de papelera no reconocible": "Unrecognised trash file",
     "Escribe la contraseña de PostgreSQL": "Enter the PostgreSQL password",
     "No se encuentra PostgreSQL en este equipo": "PostgreSQL was not found on this computer",
-    "Restablecer la contraseña desde el panel solo está disponible en Windows":
-        "Resetting the password from the panel is only available on Windows",
+    "faltan «id» o «path»": "“id” or “path” is missing",
     "Spec2Ship ya usa PostgreSQL": "Spec2Ship already uses PostgreSQL",
     "Ya hay un cambio de base de datos en curso": "A database switch is already in progress",
+    "Confirma en el panel que quieres restablecer el acceso a PostgreSQL y pasar tus datos a él":
+        "Confirm in the panel that you want to reset PostgreSQL access and move your data to it",
     "Cambiar la base de datos solo se puede desde un navegador emparejado con el panel":
         "The database can only be changed from a browser paired with the panel",
-    "PostgreSQL no responde en localhost:5432: comprueba que su servicio está arrancado":
-        "PostgreSQL is not responding on localhost:5432: check that its service is running",
     "No se pudo entrar en PostgreSQL": "Could not sign in to PostgreSQL",
     "Arista no existe": "Edge does not exist",
     "Basecamp no está configurado: añade sus credenciales en Ajustes › Integraciones":
         "Basecamp is not configured: add its credentials in Settings › Integrations",
     "Basecamp no respondió en 3 minutos": "Basecamp did not respond within 3 minutes",
+    # S2S-126: motivos de fallo de la ruta de salida y validación
+    "el sistema": "the system",
+    "esa red no está en este equipo (¿VPN desconectada?)": "that network is not on this computer (VPN disconnected?)",
+    "esa red está desactivada": "that network is down",
+    "esa red no tiene dirección IP": "that network has no IP address",
+    "el servidor no tiene direcciones alcanzables por esa red": "the server has no addresses reachable through that network",
+    "el sistema no deja salir por esa red hacia ese servidor": "the system does not allow reaching that server through that network",
+    "no se pudo resolver el servidor": "the server name could not be resolved",
+    "no se pudo conectar con el servidor": "could not connect to the server",
+    "el proxy no responde": "the proxy is not responding",
+    "el proxy pide usuario y contraseña": "the proxy requires a username and password",
+    "el proxy pide otro método de autenticación": "the proxy requires another authentication method",
+    "el proxy cortó la conexión durante la autenticación NTLM": "the proxy closed the connection during NTLM authentication",
+    "Escribe el usuario como DOMINIO\\usuario o usuario@dominio": "Write the username as DOMAIN\\user or user@domain",
+    "el proxy rechaza el usuario o la contraseña": "the proxy rejected the username or password",
+    "el proxy no abrió la conexión con el servidor": "the proxy did not open the connection to the server",
+    "No se concedió el permiso de administrador a tiempo": "Administrator permission was not granted in time",
+    "Se canceló el permiso de administrador: no se cambió nada": "Administrator permission was cancelled: nothing changed",
+    "La ruta propia por red solo hace falta y solo existe en macOS":
+        "A per-network route of its own is only needed, and only exists, on macOS",
+    "Cambiar las rutas del sistema solo se puede desde un navegador emparejado con el panel":
+        "Changing the system routes is only possible from a browser paired with the panel",
+    "la VPN bloquea las consultas DNS fuera de su túnel: indica la IP del servidor en esta conexión":
+        "the VPN blocks DNS queries outside its tunnel: enter the server IP in this connection",
+    "Escribe solo una IP (por ejemplo 10.50.0.204), sin nombre ni puerto":
+        "Enter only an IP (for example 10.50.0.204), without a name or port",
+    "esa red no conoce el servidor: su DNS no lo encuentra": "that network does not know the server: its DNS cannot find it",
+    "el DNS de esa red no responde": "that network's DNS does not answer",
+    "una VPN se lleva todo el tráfico y esa red no tiene ruta propia para salir de su subred":
+        "a VPN takes all the traffic and that network has no route of its own to leave its subnet",
+    "la pasarela de salida no respondió": "the outbound gateway did not respond",
+    "el cliente SSH configurado no admite ProxyCommand (usa OpenSSH, no plink ni GIT_SSH)":
+        "the configured SSH client does not support ProxyCommand (use OpenSSH, not plink or GIT_SSH)",
+    "el servidor git no respondió en 45 s": "the git server did not respond within 45 s",
+    "La clave no es válida o caducó": "The token is invalid or has expired",
+    "La clave no tiene permiso suficiente": "The token does not have enough permissions",
+    "No se encontró la cuenta o la dirección": "The account or the address was not found",
+    "git fetch falló": "git fetch failed",
+    "Ruta de salida no válida": "Invalid route",
+    "Elige una red del equipo": "Choose a network on this computer",
+    "Escribe solo el nombre o la IP del proxy, sin http://, ruta ni usuario":
+        "Enter only the proxy name or IP, without http://, path or user",
+    "El puerto del proxy va de 1 a 65535": "The proxy port must be between 1 and 65535",
+    "Escribe el usuario del proxy": "Enter the proxy username",
+    "Escribe el usuario del proxy (sin «:»)": "Enter the proxy username (without “:”)",
+    "Escribe la contraseña del proxy": "Enter the proxy password",
+    "La contraseña del proxy tiene caracteres no válidos": "The proxy password has invalid characters",
     "Cambiar el arranque automático exige confirmación explícita": "Changing start at login requires explicit confirmation",
     "El artefacto no está en la papelera": "The artifact is not in the trash",
     "El agente indicado no está configurado": "The selected agent is not configured",
@@ -185,9 +240,13 @@ TEMPLATES = [
      "{0} can only be confirmed from a browser paired with the panel (Actions › Run); an agent cannot confirm it by itself"),
     ("Código incorrecto; quedan {} intentos", "Wrong code; {0} attempts left"),
     ("PostgreSQL rechaza la contraseña de «{}»", "PostgreSQL rejected the password for “{0}”"),
+    ("PostgreSQL no responde en localhost:{}: comprueba que su servicio está arrancado",
+     "PostgreSQL is not responding on localhost:{0}: check that its service is running"),
     ("El usuario «{}» no existe en PostgreSQL", "The user “{0}” does not exist in PostgreSQL"),
     ("Hay cambios locales sin guardar en el repositorio de Spec2Ship: {}",
      "There are unsaved local changes in the Spec2Ship repository: {0}"),
+    ("Git {} es anterior a {} y no puede descargar las actualizaciones de Spec2Ship: actualiza Git",
+     "Git {0} is older than {1} and cannot download Spec2Ship updates: update Git"),
     ("«{}» no puede empezar por «-» (se interpretaría como una opción del comando)",
      "“{0}” cannot start with “-” (it would be read as a command option)"),
     ("No existe la conexión «{}»: créala en Ajustes › Integraciones",
@@ -336,19 +395,81 @@ TEMPLATES = [
     # S2S-108: rol requerido y hook pre-commit
     ("Rol «{}» desconocido. Roles válidos: {}", "Unknown role «{0}». Valid roles: {1}"),
     ("Nombre de base no válido: {}", "Invalid database name: {0}"),  # S2S-114
+    # S2S-126: ruta de salida por conexión (los valores se traducen a su vez: ruta y motivo)
+    ("Remoto «{}»: {}", "Remote “{0}”: {1}"),
+    ("Conectado como {}", "Connected as {0}"),
+    ("El servicio respondió {}", "The service responded {0}"),
+    ("No se pudo conectar con {}. Revisa la dirección o tu conexión.",
+     "Could not connect to {0}. Check the address or your connection."),
+    ("Conexión «{}», salida por {}: {}", "Connection “{0}”, route {1}: {2}"),
+    # Motivo concreto de un fallo de red al llamar a la API (net_reason)
+    ("su certificado no es válido ({}). Si la ruta pasa por un proxy que inspecciona HTTPS, instala su certificado "
+     "raíz en el sistema o confía en él en esta conexión (Probar ruta)",
+     "its certificate is not valid ({0}). If the route goes through a proxy that inspects HTTPS, install its root "
+     "certificate on the system or trust it in this connection (Test route)"),
+    # S2S-128: certificado de confianza por conexión
+    ("Conexión «{}»: el servidor presenta un certificado que no es de confianza ({})",
+     "Connection “{0}”: the server presents a certificate that is not trusted ({1})"),
+    ("No se pudo leer el certificado de {}: {}", "Could not read the certificate of {0}: {1}"),
+    ("Confiar en ese certificado no basta: {}", "Trusting that certificate is not enough: {0}"),
+    ("La clave no tiene permiso suficiente: le falta «{}»", "The token does not have enough permissions: it lacks “{0}”"),
+    ("Al token de «{}» le falta el permiso «{}»", "The token of “{0}” lacks the “{1}” permission"),
+    ("Al token le falta el permiso «{}»: no podrá leer merge requests ni pipelines",
+     "The token lacks the “{0}” permission: it will not be able to read merge requests or pipelines"),
+    ("El token no tiene el permiso «{}»: solo verá repositorios públicos",
+     "The token does not have the “{0}” permission: it will only see public repositories"),
+    ("la conexión se abrió, pero el servidor no completó el saludo TLS en {} s (suele ser la red de destino: VPN o "
+     "cortafuegos)",
+     "the connection opened, but the server did not complete the TLS handshake within {0} s (usually the "
+     "destination network: VPN or firewall)"),
+    ("no respondió en {} s", "did not answer within {0} s"),
+    ("el proxy no permite conectar con ese servidor (respondió {}): pide que lo autoricen en el proxy o usa otra ruta "
+     "para esta conexión",
+     "the proxy does not allow connecting to that server (it answered {0}): ask for it to be allowed on the proxy or "
+     "use another route for this connection"),
+    ("el proxy no encuentra ese servidor (respondió {}): su nombre no se resuelve desde el proxy; puede que solo exista "
+     "en otra red",
+     "the proxy cannot find that server (it answered {0}): its name does not resolve from the proxy; it may only exist "
+     "on another network"),
+    ("el proxy no llega a ese servidor (respondió {}): puede que solo sea accesible desde otra red",
+     "the proxy cannot reach that server (it answered {0}): it may only be reachable from another network"),
+    ("el proxy no abrió la conexión con el servidor (respondió {})",
+     "the proxy did not open the connection to the server (it answered {0})"),
+    ("el proxy no abrió la conexión con el servidor ({})", "the proxy did not open the connection to the server ({0})"),
+    ("esa red no conoce el servidor: su DNS no lo encuentra ({})",
+     "that network does not know the server: its DNS cannot find it ({0})"),
+    ("el DNS de esa red no responde ({})", "that network's DNS does not answer ({0})"),
+    ("la VPN bloquea las consultas DNS fuera de su túnel: indica la IP del servidor en esta conexión ({})",
+     "the VPN blocks DNS queries outside its tunnel: enter the server IP in this connection ({0})"),
+    ("el proxy pide otro método de autenticación (ofrece: {})", "the proxy requires another authentication method (it offers: {0})"),
+    ("el proxy pide usuario y contraseña (ofrece: {})", "the proxy requires a username and password (it offers: {0})"),
+    ("falló el TLS ({})", "TLS failed ({0})"),
+    ("no se encuentra el nombre {}", "cannot resolve the name {0}"),
+    ("el proxy {} (por la red {})", "proxy {0} (through network {1})"),
+    ("el proxy {}", "proxy {0}"),
+    ("la red {}", "network {0}"),
+    ("No se pudo pedir el permiso de administrador: {}", "Could not ask for administrator permission: {0}"),
+    ("No se pudo preparar la ruta propia: {}", "Could not set up the route of its own: {0}"),
+    ("La red «{}» no está en este equipo", "Network “{0}” is not on this computer"),
+    ("La red «{}» no está en este equipo (¿VPN desconectada?)", "Network “{0}” is not on this computer (VPN disconnected?)"),
+    ("Modo de salida desconocido: {}", "Unknown route mode: {0}"),
+    ("Autenticación desconocida: {}", "Unknown authentication: {0}"),
 ]
 
 _COMPILED = [(re.compile("^" + "(.+?)".join(re.escape(p) for p in es.split("{}")) + "$", re.S), en) for es, en in TEMPLATES]
 
 
 def to_en(msg: str) -> str:
-    """Traducción al inglés; si el mensaje no está en el catálogo se devuelve tal cual."""
+    """Traducción al inglés; si el mensaje no está en el catálogo se devuelve tal cual. Los valores de una plantilla
+    se traducen también (p. ej. la ruta y el motivo de un fallo de salida), y los tramos unidos por « · », cada uno."""
     if msg in EXACT:
         return EXACT[msg]
     for rx, en in _COMPILED:
         m = rx.match(msg)
-        if m:
-            return en.format(*m.groups())
+        if m and not any(" · " in g for g in m.groups()):
+            return en.format(*(to_en(g) for g in m.groups()))
+    if " · " in msg:
+        return " · ".join(to_en(part) for part in msg.split(" · "))
     return msg
 
 
@@ -364,4 +485,11 @@ def lang_of(headers) -> str:
 
 
 def localize(msg, headers):
-    return to_en(msg) if isinstance(msg, str) and lang_of(headers) == "en" else msg
+    if lang_of(headers) != "en":
+        return msg
+    if isinstance(msg, str):
+        return to_en(msg)
+    if isinstance(msg, list):  # errores por campo (422): se traduce cada «msg»
+        return [{**d, "msg": to_en(d["msg"])} if isinstance(d, dict) and isinstance(d.get("msg"), str) else d
+                for d in msg]
+    return msg

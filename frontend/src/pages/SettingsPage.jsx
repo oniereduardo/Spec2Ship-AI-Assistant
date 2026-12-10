@@ -12,6 +12,14 @@ import { Isotype } from "@/shared/components/Brand";
 import Icon, { PlayIcon } from "@/shared/components/Icons";
 import InfoNote from "@/shared/components/InfoNote";
 import ConnectorModal from "@/features/integrations/components/ConnectorModal";
+import EgressFields, { TokenHint } from "@/features/integrations/components/EgressFields";
+import {
+  apiFieldErrors,
+  routeForm,
+  routePayload,
+  routeSummary,
+  validateRoute,
+} from "@/features/integrations/utils/egress";
 import ApiManagersPanel from "@/features/integrations/components/ApiManagersPanel";
 import AddProjectModal from "@/features/projects/components/AddProjectModal";
 import DeleteProjectModal from "@/features/projects/components/DeleteProjectModal";
@@ -3664,6 +3672,18 @@ function GitConnectionConfigCard({
   );
   const [saving, setSaving] = useState(false);
   const [saved, flash] = useFlashSuccess();
+  // S2S-126: ruta de salida de esta conexión
+  const egressKey = JSON.stringify(item.egress ?? null);
+  const [route, setRoute] = useState(() => routeForm(item.egress));
+  const [proxyPassword, setProxyPassword] = useState("");
+  const [routeErr, setRouteErr] = useState({});
+  const [routeTest, setRouteTest] = useState(null);
+  const [testingRoute, setTestingRoute] = useState(false);
+  const hasProxyPassword = !!item.egress?.proxy?.has_password;
+
+  useEffect(() => {
+    setRoute(routeForm(JSON.parse(egressKey)));
+  }, [egressKey]);
 
   useEffect(() => {
     setName(item.name ?? "");
@@ -3681,7 +3701,8 @@ function GitConnectionConfigCard({
     item.options?.publish_issues,
   ]);
 
-  const save = async () => {
+  // Guarda la conexión (con su ruta). Devuelve true si se guardó.
+  const persist = async ({ quiet = false } = {}) => {
     if (!url.trim().startsWith("https://")) {
       toast(
         L("URL inválida", "Invalid URL"),
@@ -3691,8 +3712,11 @@ function GitConnectionConfigCard({
         ),
         true,
       );
-      return;
+      return false;
     }
+    const rErr = validateRoute(route, { password: proxyPassword, hasPassword: hasProxyPassword }, L);
+    setRouteErr(rErr);
+    if (Object.keys(rErr).length) return false;
     setSaving(true);
     try {
       const body = {
@@ -3706,20 +3730,43 @@ function GitConnectionConfigCard({
       };
       if (!item.primary && name.trim()) body.name = name.trim();
       if (token.trim()) body.token = token.trim();
+      body.egress = routePayload(route);
+      if (proxyPassword) body.proxy_password = proxyPassword;
       await api.put(`/api/integrations/${item.id}`, body);
       setToken("");
-      flash();
-      toast(
-        L(
-          `Configuración de ${item.name} guardada`,
-          `${item.name} settings saved`,
-        ),
-      );
+      setProxyPassword("");
+      if (!quiet) {
+        flash();
+        toast(
+          L(
+            `Configuración de ${item.name} guardada`,
+            `${item.name} settings saved`,
+          ),
+        );
+      }
       onSaved?.();
+      return true;
     } catch (e) {
+      const fields = apiFieldErrors(e.detail);
+      if (Object.keys(fields).length) setRouteErr(fields);
       toast(L("No se pudo guardar", "Could not save"), e.message, true);
+      return false;
     } finally {
       setSaving(false);
+    }
+  };
+  const save = () => persist();
+
+  const testRoute = async () => {
+    setRouteTest(null);
+    if (!(await persist({ quiet: true }))) return;
+    setTestingRoute(true);
+    try {
+      setRouteTest(await api.post(`/api/integrations/${item.id}/egress/test`, {}));
+    } catch (e) {
+      setRouteTest({ ok: false, error: e.message });
+    } finally {
+      setTestingRoute(false);
     }
   };
 
@@ -3727,7 +3774,11 @@ function GitConnectionConfigCard({
     <CollapsibleIntegrationCard
       item={item}
       defaultOpen={defaultOpen}
-      sub={item.url}
+      sub={
+        item.egress && item.egress.mode !== "system"
+          ? `${item.url} · ${routeSummary(item.egress, L)}`
+          : item.url
+      }
       right={
         <>
           <button
@@ -3804,6 +3855,29 @@ function GitConnectionConfigCard({
             />
           </label>
         </div>
+
+        {/* S2S-128: el aviso del token; tras «Probar ruta» ya va en su resultado */}
+        {item.last_test?.token && !routeTest?.api && <TokenHint token={item.last_test.token} />}
+        <EgressFields
+          value={route}
+          onChange={(r) => {
+            setRoute(r);
+            setRouteTest(null); // el resultado era de la ruta anterior
+          }}
+          errors={routeErr}
+          password={proxyPassword}
+          onPassword={setProxyPassword}
+          hasPassword={hasProxyPassword}
+          onTest={testRoute}
+          testing={testingRoute || saving}
+          testResult={routeTest}
+          connId={item.id}
+          trusted={item.tls_trusted}
+          onTrustChanged={() => {
+            onSaved?.(); // la tarjeta recibe el certificado de confianza nuevo
+            testRoute();
+          }}
+        />
 
         <div
           style={{

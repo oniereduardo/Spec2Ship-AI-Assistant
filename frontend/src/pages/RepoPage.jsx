@@ -7,6 +7,7 @@ import { splitCommitSubject } from '@/shared/utils/commitTasks'
 import Icon, { Spinner } from '@/shared/components/Icons'
 import { GlassTabs } from '@/shared/components/Form'
 import { ErrorLine } from '@/shared/components/Shared'
+import { safeLink } from '@/features/integrations/utils/tls'
 
 const PIPE = {
   success: ['correcto', 'passed', '#2FB67C'],
@@ -262,6 +263,11 @@ function HostingPanel({ host, pm, isInvalidKey, card, listCard, H, go, onRefresh
       <div style={{ ...card, borderColor: 'rgba(240,82,82,.45)' }}>
         <H>{pm.name}</H>
         <span style={{ fontSize: 12.5, color: '#F05252', lineHeight: 1.5 }}>{host.error}</span>
+        {safeLink(host.token_url) && (
+          <a data-testid="repo-token-link" href={safeLink(host.token_url)} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12.5, color: 'var(--acc)' }}>
+            {L('Crear token con los permisos correctos', 'Create a token with the right permissions')} ↗
+          </a>
+        )}
         <button type="button" className="btnp" onClick={() => go('settings', 'integrations')} style={{ alignSelf: 'flex-start', padding: '6px 12px', borderRadius: 7, background: 'var(--acc)', color: 'var(--accfg)', fontWeight: 500, fontSize: 12.5 }}>
           {L('Configurar', 'Configure')}
         </button>
