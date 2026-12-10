@@ -156,8 +156,10 @@ start_server() {
   if [[ "$started" == "0" ]] && command -v service >/dev/null 2>&1; then
     service postgresql start && started=1 || true
   fi
-  # Fedora y Arch sin systemd: pg_ctl como postgres. La carpeta del socket la crearía systemd-tmpfiles
-  if [[ "$started" == "0" && -n "$data" && -f "$data/PG_VERSION" && ! -f "$data/postmaster.pid" ]] && command -v pg_ctl >/dev/null 2>&1; then
+  # Fedora y Arch sin systemd: pg_ctl como postgres. No basta con lo que devuelva systemctl: en un contenedor,
+  # «enable --now» crea el enlace, ignora el arranque y devuelve 0. Sin postmaster.pid, el servidor no está en marcha.
+  # La carpeta del socket la crearía systemd-tmpfiles.
+  if [[ -n "$data" && -f "$data/PG_VERSION" && ! -f "$data/postmaster.pid" ]] && command -v pg_ctl >/dev/null 2>&1; then
     [[ -n "$PG_ROOT" ]] || install -d -o postgres -g postgres -m 2775 /run/postgresql 2>/dev/null || true
     as_postgres pg_ctl -D "$data" -l "$(dirname "$data")/s2s-start.log" -w start || true
   fi

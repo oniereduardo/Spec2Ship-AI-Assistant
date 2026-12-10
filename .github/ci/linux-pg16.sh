@@ -20,7 +20,10 @@ annotate() {
 ci_fail() {
   local msg="$1" log="${2:-}"
   [[ -n "$log" && -s "$log" ]] && msg+=$'\n'"── $log ──"$'\n'"$(tail -n 40 "$log")"
-  msg+=$'\n'"── puerto de Spec2Ship: ${PG_PORT:-?} · clústeres ──"$'\n'"$(pg_lsclusters 2>&1 || true)"
+  msg+=$'\n'"── puerto de Spec2Ship: ${PG_PORT:-?} · clústeres ──"$'\n'
+  # pg_lsclusters solo existe en Debian/Ubuntu; en Fedora y Arch, los procesos de PostgreSQL
+  if command -v pg_lsclusters >/dev/null 2>&1; then msg+="$(pg_lsclusters 2>&1 || true)"
+  else msg+="$(ps -eo pid,user,args 2>/dev/null | grep -E '[p]ostgres|[p]ostmaster' || echo 'ningún proceso de PostgreSQL')"; fi
   annotate "$msg"
   exit 1
 }

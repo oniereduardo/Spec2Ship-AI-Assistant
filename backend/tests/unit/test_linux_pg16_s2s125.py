@@ -368,12 +368,26 @@ def test_admin_arch_without_systemd_initdb_and_pg_ctl(tmp_path: Path) -> None:
     assert f"PG_CTL -D {data} -l {data.parent}/s2s-start.log -w start" in calls
 
 
+def test_admin_container_systemctl_that_ignores_start_falls_back_to_pg_ctl(tmp_path: Path) -> None:
+    """Contenedor Fedora/Arch: «systemctl enable --now» devuelve 0 pero no arranca nada (no hay postmaster.pid)."""
+    env, pwfile, root = _distro_admin_env(tmp_path, systemd=True)  # systemctl falso que siempre devuelve 0
+    (root / "var" / "lib" / "postgres").mkdir(parents=True)
+    r = s119._run_admin(env, pwfile)
+    assert r.returncode == 0, r.stdout + r.stderr
+    data = root / "var" / "lib" / "postgres" / "data"
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+    assert "SYSTEMCTL enable --now postgresql" in calls
+    assert f"PG_CTL -D {data} -l {data.parent}/s2s-start.log -w start" in calls
+
+
 def test_admin_fedora_with_systemd_does_not_use_pg_ctl(tmp_path: Path) -> None:
-    """Con systemd en marcha, postgresql-setup inicializa y systemctl arranca: nada de pg_ctl."""
+    """Con systemd en marcha, postgresql-setup inicializa y systemctl arranca (hay postmaster.pid): nada de pg_ctl."""
     env, pwfile, root = _distro_admin_env(tmp_path, systemd=True)
     data = root / "var" / "lib" / "pgsql" / "data"
     _exe(tmp_path / "fakebin" / "postgresql-setup",
          f'#!/usr/bin/env bash\necho "PGSETUP $*" >> "$FAKE_LOG"\nmkdir -p "{data}"\necho 16 > "{data}/PG_VERSION"\n')
+    _exe(tmp_path / "fakebin" / "systemctl",
+         f'#!/usr/bin/env bash\necho "SYSTEMCTL $*" >> "$FAKE_LOG"\n[[ "$1" == "enable" ]] && echo 1 > "{data}/postmaster.pid"\nexit 0\n')
     r = s119._run_admin(env, pwfile)
     assert r.returncode == 0, r.stdout + r.stderr
     calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
