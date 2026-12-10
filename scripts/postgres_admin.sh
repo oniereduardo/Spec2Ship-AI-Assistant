@@ -182,13 +182,16 @@ wait_ready() {
 }
 
 # --- 2. Acceso de administración -----------------------------------------------------------------------------------
+# El clúster en marcha en el puerto de Spec2Ship (línea 4 de postmaster.pid), no el primero que aparezca: con otro
+# PostgreSQL en el 5432 (Homebrew, otra versión) se tocaría su pg_hba.conf en lugar del de Spec2Ship.
 find_data_dir() {
   local d
-  d="$(ps -axo command 2>/dev/null | sed -n 's/.*postgres.* -D *"\{0,1\}\([^" ]*\).*/\1/p' | head -n 1)"
-  [[ -n "$d" && -f "$d/postmaster.pid" ]] && { printf '%s' "$d"; return 0; }
-  for d in /Library/PostgreSQL/*/data /var/lib/pgsql/*/data /var/lib/pgsql/data /var/lib/postgres/data /var/lib/postgresql/*/main; do
-    [[ -f "$d/postmaster.pid" ]] && { printf '%s' "$d"; return 0; }
-  done
+  while IFS= read -r d; do
+    [[ -n "$d" && -f "$d/postmaster.pid" && "$(sed -n 4p "$d/postmaster.pid" 2>/dev/null | tr -d '[:space:]')" == "$PORT" ]] \
+      && { printf '%s' "$d"; return 0; }
+  done < <(ps -axo command 2>/dev/null | sed -n 's/.*postgres.* -D *"\{0,1\}\([^" ]*\).*/\1/p'
+           printf '%s\n' "$PG_ROOT"/Library/PostgreSQL/*/data "$PG_ROOT"/var/lib/pgsql/*/data "$PG_ROOT"/var/lib/pgsql/data \
+             "$PG_ROOT"/var/lib/postgres/data "$PG_ROOT"/var/lib/postgresql/*/main)
   return 1
 }
 

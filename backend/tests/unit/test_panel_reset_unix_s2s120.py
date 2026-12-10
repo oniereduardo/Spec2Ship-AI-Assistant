@@ -115,3 +115,41 @@ def test_switch_macos_uses_admin_dialog(tmp_path: Path) -> None:
     assert "OSASCRIPT" in calls and "ADMIN setup" in calls and "START --api" in calls
     script = SWITCH.read_text(encoding="utf-8")
     assert "with administrator privileges" in script and "quoted form of" in script
+
+
+# ── postgres_admin.sh: acceso temporal («trust») en el clúster del puerto de Spec2Ship ────────────────────────────
+
+def test_admin_trust_mode_touches_only_the_cluster_on_spec2ships_port(tmp_path: Path) -> None:
+    """macOS con Homebrew en el 5432 y Spec2Ship en un PostgreSQL de sistema (55434): el acceso temporal va al
+    pg_hba.conf del 55434. Antes se tomaba el primer «postgres -D» de ps, que podía ser el de Homebrew."""
+    import time
+    from tests.unit import test_unix_postgres_s2s119 as s119
+    env, pwfile = s119._admin_env(tmp_path, FAKE_TCP_OK="1")
+    fb = tmp_path / "fakebin"
+    # Sin usuario «postgres» (macOS: _postgres): modo de acceso temporal
+    _exe(fb / "id", '#!/usr/bin/env bash\ncase "$1" in -u) echo 0 ;; -un) echo "$FAKE_USER" ;; postgres) exit 1 ;; *) /usr/bin/id "$@" ;; esac\n')
+    procs, hbas = {}, {}
+    for name, port in (("brew", 5432), ("system", 55434)):
+        d = tmp_path / name / "data"
+        d.mkdir(parents=True)
+        procs[name] = subprocess.Popen(["sleep", "60"])
+        (d / "postmaster.pid").write_text(f"{procs[name].pid}\n{d}\n1700000000\n{port}\n/tmp\n", encoding="utf-8")
+        hbas[name] = d / "pg_hba.conf"
+        hbas[name].write_text(f"# {name}\nhost all all 127.0.0.1/32 scram-sha-256\n", encoding="utf-8")
+    # ps: el de Homebrew aparece primero
+    _exe(fb / "ps", f'#!/usr/bin/env bash\necho "/opt/homebrew/opt/postgresql@16/bin/postgres -D {hbas["brew"].parent}"\n'
+                    f'echo "/opt/homebrew/opt/postgresql@16/bin/postgres -D {hbas["system"].parent} -p 55434"\n')
+    env["FAKE_HBA"] = str(hbas["system"])
+    before = {k: v.read_text(encoding="utf-8") for k, v in hbas.items()}
+    try:
+        r = subprocess.run(["bash", str(APP / "scripts" / "postgres_admin.sh"), "setup", "ana", str(pwfile), "55434"],
+                           env=env, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stdout + r.stderr
+        time.sleep(0.3)
+        # La señal de recarga fue al servidor del 55434, no al de Homebrew
+        assert procs["system"].poll() is not None and procs["brew"].poll() is None
+        assert {k: v.read_text(encoding="utf-8") for k, v in hbas.items()} == before  # pg_hba.conf como estaba
+        assert not list(tmp_path.glob("*/data/*.s2s-trust-bak"))
+    finally:
+        for p in procs.values():
+            p.kill()
