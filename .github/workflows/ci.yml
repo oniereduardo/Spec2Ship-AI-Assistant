@@ -122,6 +122,44 @@ jobs:
           "$ORCH_ROOT/stop.sh"
           test "$engine" = postgresql
 
+      # S2S-114: en un macOS y un Ubuntu limpios, uninstall.sh quita lo que dejó la instalación (con el arranque
+      # automático activado) y nada más: Python, Node.js, Git y PostgreSQL siguen.
+      - name: uninstall.sh deja el equipo limpio
+        env:
+          ORCH_ROOT: ${{ runner.temp }}/orch
+          ORCH_PORT: "8123"
+        run: |
+          set -u
+          "$ORCH_ROOT/start.sh"
+          curl -fsS "http://127.0.0.1:8123/api/health"
+          TOKEN="$(python3 -c 'import json,os; print(json.load(open(os.environ["ORCH_ROOT"] + "/config.json"))["token"])')"
+          curl -fsS -X POST "http://127.0.0.1:8123/api/system/autostart" -H "Authorization: Bearer $TOKEN" \
+            -H "X-Orchestrator-Client: ci" -H "Content-Type: application/json" -d '{"enabled": true, "confirm": true}'
+          echo
+          if [ "$RUNNER_OS" = macOS ]; then AUTO="$HOME/Library/LaunchAgents/com.ai-orchestrator.backend.plist"
+            LAUNCHER="$HOME/Applications/Spec2Ship Project Assistant.app"
+          else AUTO="$HOME/.config/systemd/user/ai-orchestrator.service"
+            LAUNCHER="$HOME/.local/share/applications/spec2ship.desktop"; fi
+          test -e "$AUTO" || { echo "::error title=s2s-114::no se activó el arranque automático ($AUTO)"; exit 1; }
+          ls -d "$LAUNCHER" || echo "(sin lanzador visual)"
+          "$ORCH_ROOT/app/uninstall.sh" --dry-run
+          test -d "$ORCH_ROOT" || { echo "::error title=s2s-114::--dry-run borró la carpeta de datos"; exit 1; }
+          "$ORCH_ROOT/app/uninstall.sh" --yes
+          sleep 3
+          fail=0
+          chk() { if eval "$2"; then echo "✓ $1"; else echo "::error title=s2s-114::$1"; fail=1; fi; }
+          chk "sin carpeta de datos" '[ ! -e "$ORCH_ROOT" ]'
+          chk "backend parado" '! curl -fsS http://127.0.0.1:8123/api/health >/dev/null 2>&1'
+          chk "sin arranque automático" '[ ! -e "$AUTO" ]'
+          chk "sin lanzador" '[ ! -e "$LAUNCHER" ]'
+          chk "sin enlaces org/orch hacia Spec2Ship" '! readlink /usr/local/bin/org 2>/dev/null | grep -q "$ORCH_ROOT"'
+          chk "sin líneas en el perfil" '! grep -qs "$ORCH_ROOT" ~/.zshrc ~/.bashrc ~/.profile'
+          if [ "$RUNNER_OS" = macOS ]; then
+            chk "LaunchAgent descargado" '! launchctl list | grep -q com.ai-orchestrator.backend'
+          fi
+          chk "Python, Node.js y Git siguen" 'command -v python3 >/dev/null && command -v node >/dev/null && command -v git >/dev/null'
+          exit $fail
+
   # S2S-125: el repositorio del sistema trae un PostgreSQL anterior al 16 (o un Git anterior al 2.29); install.sh añade
   # el oficial y deja Spec2Ship en PostgreSQL 16. Contenedores limpios como root y sin systemd.
   linux-postgres16:
