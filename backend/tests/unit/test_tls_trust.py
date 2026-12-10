@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import socket
 import ssl
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -185,8 +186,17 @@ def test_trust_does_not_skip_the_host_name_check(servers) -> None:
     with pytest.raises(urllib.error.URLError) as e:
         _get("gitlab", wrong.port)
     assert isinstance(e.value.reason, ssl.SSLCertVerificationError)
-    assert "otro.test" in str(e.value.reason) or "hostname" in str(e.value.reason).lower() \
-        or "name" in str(e.value.reason).lower()
+    # Lo que lo rechaza es el nombre: el mismo contexto sin comprobar el nombre sí acepta ese servidor.
+    ctx = tls_trust.context_for("gitlab")
+    ctx.check_hostname = False
+    with socket.create_connection(("localhost", wrong.port), timeout=10) as raw, \
+            ctx.wrap_socket(raw, server_hostname="localhost"):
+        pass
+    if sys.platform != "win32":
+        # En Windows, truststore relanza el error de la primera verificación («raíz no de confianza») aunque la
+        # segunda, con el certificado de confianza, falle por el nombre: el texto no lo menciona.
+        assert "otro.test" in str(e.value.reason) or "hostname" in str(e.value.reason).lower() \
+            or "name" in str(e.value.reason).lower()
 
 
 def test_trust_is_per_connection_and_a_new_certificate_fails_again(servers, pki) -> None:
@@ -245,13 +255,14 @@ def test_git_env_points_git_to_a_bundle_with_the_trusted_certificate(pki, monkey
     """Con «system» y sin confianza, el mismo entorno; con confianza, `http.sslCAInfo` a raíces del sistema + el suyo
     (y OpenSSL en Windows, cuyo schannel ignora sslCAInfo)."""
     monkeypatch.setattr(tls_trust, "system_roots_pem", lambda: "# raíces del sistema\n")
+    monkeypatch.setattr(egress.sys, "platform", "linux")                         # en Windows añade sslBackend
     base = {"PATH": "/usr/bin", "GIT_CONFIG_PARAMETERS": "'core.quotepath=false'"}
     assert egress.git_env("gitlab", base) == base
     tls_trust.save("gitlab", pki["root"].der)
     env = egress.git_env("gitlab", base)
     bundle = tls_trust.git_ca_bundle("gitlab")
     assert env["GIT_CONFIG_PARAMETERS"] == f"'core.quotepath=false' 'http.sslCAInfo={bundle}'"
-    text = bundle.read_text()
+    text = bundle.read_text(encoding="utf-8")
     assert text.startswith("# raíces del sistema") and pki["root"].pem.strip() in text
     assert egress.git_env("github", base) == base                               # solo la conexión que confía
     monkeypatch.setattr(egress.sys, "platform", "win32")
@@ -261,6 +272,7 @@ def test_git_env_points_git_to_a_bundle_with_the_trusted_certificate(pki, monkey
 
 def test_git_env_with_route_and_trust_keeps_the_proxy(pki, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tls_trust, "system_roots_pem", lambda: "")
+    monkeypatch.setattr(egress.sys, "platform", "linux")                         # en Windows añade sslBackend
     gc.set_egress("gitlab", {"mode": "interface", "interface": "en0"})
     tls_trust.save("gitlab", pki["root"].der)
     env = egress.git_env("gitlab", {})
@@ -275,7 +287,7 @@ def test_a_new_trusted_certificate_gets_a_new_bundle(pki, monkeypatch: pytest.Mo
     first = tls_trust.git_ca_bundle("gitlab")
     tls_trust.save("gitlab", pki["other_root"].der)
     second = tls_trust.git_ca_bundle("gitlab")
-    assert first != second and not first.exists() and pki["other_root"].pem.strip() in second.read_text()
+    assert first != second and not first.exists() and pki["other_root"].pem.strip() in second.read_text(encoding="utf-8")
 
 
 def test_system_roots_pem_is_not_empty_on_this_machine() -> None:
