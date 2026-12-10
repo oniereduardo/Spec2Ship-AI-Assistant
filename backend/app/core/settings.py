@@ -36,6 +36,7 @@ DEFAULTS: dict[str, Any] = {
     # S2S-126: ruta de salida por conexión git {conn_id: {mode: system|interface|proxy, interface, proxy: {host, port,
     # auth: none|basic|digest, user, via_interface}}}. La contraseña del proxy va en el llavero: conn_<id>_proxy_password
     "git_egress": {},
+    "git_tls": {},  # S2S-128: certificado de confianza por conexión {conn_id: {pem, sha256, trusted_at}}
     "notifications": {"enabled": False, "questions": True, "reviews": True, "tests": True, "done": True},
     "basecamp": {"project_id": None, "vault_id": None,
                  "todoset_id": None, "lista_id": None, "sprint_todosets": {},

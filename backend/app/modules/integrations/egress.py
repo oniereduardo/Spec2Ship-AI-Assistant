@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import base64
 import ssl
+import sys
 import urllib.error
 import urllib.request
 from typing import Any
 
 from app.modules.integrations import egress_gateway as gw
 from app.modules.integrations import git_connections as gc
+from app.modules.integrations import tls_trust
 
 # Motivo tras «Conexión «X», salida por <ruta>: …» (la ruta ya va en el prefijo; frases fijas, traducidas en errors_i18n)
 MESSAGES = {
@@ -102,7 +104,10 @@ def _translate(conn_id: str, err: BaseException) -> EgressRouteError | None:
 
 def open_url(conn_id: str | None, req: urllib.request.Request | str, timeout: float = 10,
              context: ssl.SSLContext | None = None) -> Any:
-    """`urlopen` por la ruta de la conexión."""
+    """`urlopen` por la ruta de la conexión. Verifica con los certificados del sistema más el de confianza de la
+    conexión (S2S-128), salvo que se pase otro contexto."""
+    if context is None and conn_id:
+        context = tls_trust.context_for(conn_id)
     if not uses_gateway(conn_id):
         if context is not None:
             return urllib.request.urlopen(req, timeout=timeout, context=context)
@@ -125,22 +130,35 @@ def open_url(conn_id: str | None, req: urllib.request.Request | str, timeout: fl
         raise
 
 
-def git_env(conn_id: str | None, env: dict[str, str]) -> dict[str, str]:
-    """Entorno de un git para que salga por la ruta de la conexión. Con «system», el mismo entorno."""
-    out = dict(env)
-    if not uses_gateway(conn_id):
-        return out
-    assert conn_id
-    url = gw.proxy_url(conn_id)
-    for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
-        out[k] = url
-    for k in ("no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY"):
-        out.pop(k, None)
-    # http.proxy del usuario (~/.gitconfig) mandaría sobre el entorno: se fija para este proceso, también por entorno
+def _git_param(entry: str) -> str:
     # git solo admite entradas entre comillas simples en GIT_CONFIG_PARAMETERS (shlex.quote no siempre las pone)
-    param = "'" + f"http.proxy={url}".replace("'", "'\\''") + "'"
-    prev = out.get("GIT_CONFIG_PARAMETERS", "").strip()
-    out["GIT_CONFIG_PARAMETERS"] = f"{prev} {param}".strip()
+    return "'" + entry.replace("'", "'\\''") + "'"
+
+
+def git_env(conn_id: str | None, env: dict[str, str]) -> dict[str, str]:
+    """Entorno de un git para que salga por la ruta de la conexión y confíe en su certificado (S2S-128). Con «system» y
+    sin certificado de confianza, el mismo entorno."""
+    out = dict(env)
+    params: list[str] = []
+    if uses_gateway(conn_id):
+        assert conn_id
+        url = gw.proxy_url(conn_id)
+        for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+            out[k] = url
+        for k in ("no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY"):
+            out.pop(k, None)
+        # http.proxy del usuario (~/.gitconfig) mandaría sobre el entorno: se fija para este proceso, también por entorno
+        params.append(f"http.proxy={url}")
+    bundle = tls_trust.git_ca_bundle(conn_id)
+    if bundle is not None:
+        # sslCAInfo sustituye los certificados de git: el archivo lleva los raíz del sistema más el de confianza.
+        # En Windows git usa schannel por defecto, que ignora sslCAInfo: se pide OpenSSL para esta orden.
+        if sys.platform == "win32":
+            params.append("http.sslBackend=openssl")
+        params.append(f"http.sslCAInfo={bundle}")
+    if params:
+        prev = out.get("GIT_CONFIG_PARAMETERS", "").strip()
+        out["GIT_CONFIG_PARAMETERS"] = " ".join([prev, *map(_git_param, params)]).strip()
     return out
 
 

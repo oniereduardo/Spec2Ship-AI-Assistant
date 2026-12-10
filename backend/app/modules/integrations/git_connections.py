@@ -108,13 +108,16 @@ def update(conn_id: str, **fields) -> dict:
 
 
 def remove(conn_id: str) -> None:
-    """Borra el token, la ruta de salida y la contraseña de su proxy; una conexión adicional desaparece por completo
-    (la principal solo se queda sin token)."""
+    """Borra el token, la ruta de salida, la contraseña de su proxy y su certificado de confianza; una conexión adicional
+    desaparece por completo (la principal solo se queda sin token)."""
     conn = get(conn_id)
     if conn is None:
         return
     secrets.put(conn["token_key"], "")
     clear_egress(conn_id)
+    from app.modules.integrations import tls_trust  # tls_trust importa este módulo: aquí, no arriba
+
+    tls_trust.forget(conn_id)
     if not conn["primary"]:
         settings.update({"git_connections": [c for c in _extras() if c["id"] != conn_id]})
 

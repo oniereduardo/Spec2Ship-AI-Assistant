@@ -1,0 +1,334 @@
+"""S2S-128: confianza TLS por conexión, con una CA y servidores HTTPS de prueba en 127.0.0.1 (sin Internet).
+
+Los certificados se generan con `cryptography` (solo en las pruebas). La verificación nunca se desactiva: lo que se
+prueba es que sin confianza falla, que con el certificado correcto pasa y que el nombre del servidor se sigue
+comprobando.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import socket
+import ssl
+import threading
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+x509 = pytest.importorskip("cryptography.x509")
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID  # noqa: E402
+
+from app.core import settings  # noqa: E402
+from app.modules.integrations import egress, egress_gateway as gw, git_connections as gc  # noqa: E402
+from app.modules.integrations import net_interfaces as ni, tls_trust  # noqa: E402
+
+NOW = dt.datetime.now(dt.timezone.utc)
+
+
+# ── PKI de prueba ───────────────────────────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class Cert:
+    cert: object
+    key: object
+
+    @property
+    def der(self) -> bytes:
+        return self.cert.public_bytes(serialization.Encoding.DER)
+
+    @property
+    def pem(self) -> str:
+        return self.cert.public_bytes(serialization.Encoding.PEM).decode()
+
+    def key_pem(self) -> bytes:
+        return self.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                      serialization.NoEncryption())
+
+
+def _name(cn: str) -> object:
+    return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "QA")])
+
+
+def make_ca(cn: str) -> Cert:
+    k = ec.generate_private_key(ec.SECP256R1())
+    c = (x509.CertificateBuilder().subject_name(_name(cn)).issuer_name(_name(cn)).public_key(k.public_key())
+         .serial_number(x509.random_serial_number())
+         .not_valid_before(NOW - dt.timedelta(days=1)).not_valid_after(NOW + dt.timedelta(days=30))
+         .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+         .add_extension(x509.KeyUsage(True, False, False, False, False, True, True, False, False), True)
+         .add_extension(x509.SubjectKeyIdentifier.from_public_key(k.public_key()), False)
+         .sign(k, hashes.SHA256()))
+    return Cert(c, k)
+
+
+def make_leaf(ca: Cert, host: str = "localhost") -> Cert:
+    k = ec.generate_private_key(ec.SECP256R1())
+    c = (x509.CertificateBuilder().subject_name(_name(host)).issuer_name(ca.cert.subject).public_key(k.public_key())
+         .serial_number(x509.random_serial_number())
+         .not_valid_before(NOW - dt.timedelta(days=1)).not_valid_after(NOW + dt.timedelta(days=20))
+         .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), False)
+         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
+         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.key.public_key()), False)
+         .sign(ca.key, hashes.SHA256()))
+    return Cert(c, k)
+
+
+class TlsServer:
+    """HTTPS de prueba que responde JSON con la línea de la petición. `chain`: lo que envía tras su certificado."""
+
+    def __init__(self, tmp: Path, leaf: Cert, chain: list[Cert] = ()) -> None:
+        crt, key = tmp / f"srv-{id(self)}.pem", tmp / f"srv-{id(self)}.key"
+        crt.write_text(leaf.pem + "".join(c.pem for c in chain))
+        key.write_bytes(leaf.key_pem())
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.load_cert_chain(str(crt), str(key))
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(c,), daemon=True).start()
+
+    def _handle(self, raw: socket.socket) -> None:
+        try:
+            c = self.ctx.wrap_socket(raw, server_side=True)
+        except (ssl.SSLError, OSError):
+            raw.close()
+            return
+        try:
+            c.settimeout(5)
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                d = c.recv(4096)
+                if not d:
+                    break
+                buf += d
+            body = json.dumps({"line": buf.split(b"\r\n")[0].decode(errors="replace")}).encode()
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
+                      b"Connection: close\r\n\r\n" % len(body) + body)
+        except (ssl.SSLError, OSError):
+            pass
+        finally:
+            c.close()
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+@pytest.fixture(scope="module")
+def pki() -> dict[str, Cert]:
+    root = make_ca("Proxy QA Root")
+    other = make_ca("Otra Root")
+    return {"root": root, "leaf": make_leaf(root), "wrong_host": make_leaf(root, "otro.test"),
+            "other_root": other, "other_leaf": make_leaf(other)}
+
+
+@pytest.fixture()
+def servers(tmp_path: Path, pki):
+    made: list[TlsServer] = []
+
+    def start(leaf: str = "leaf", chain: tuple[str, ...] = ("root",)) -> TlsServer:
+        s = TlsServer(tmp_path, pki[leaf], [pki[c] for c in chain])
+        made.append(s)
+        return s
+    yield start
+    for s in made:
+        s.close()
+
+
+@pytest.fixture(autouse=True)
+def _clean(client):
+    gw._reset_for_tests()
+    yield
+    gw._reset_for_tests()
+    for c in gc.all_connections():
+        gc.clear_egress(c["id"])
+        tls_trust.forget(c["id"])
+
+
+def _get(conn_id: str, port: int, path: str = "/api/v4/user") -> str:
+    with egress.open_url(conn_id, urllib.request.Request(f"https://localhost:{port}{path}"), timeout=10) as r:
+        return json.loads(r.read())["line"]
+
+
+def _untrusted(conn_id: str, port: int) -> None:
+    with pytest.raises(urllib.error.URLError) as e:
+        _get(conn_id, port)
+    assert isinstance(e.value.reason, ssl.SSLCertVerificationError)
+
+
+# ── certificados ────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_cert_info_and_fingerprint(pki) -> None:
+    root, leaf = pki["root"], pki["leaf"]
+    info = tls_trust.cert_info(root.der)
+    assert info["subject"] == info["issuer"] == "CN=Proxy QA Root, O=QA" and info["self_signed"] is True
+    assert info["sha256"] == root.cert.fingerprint(hashes.SHA256()).hex(":").upper()
+    assert info["not_after"][:10] == (NOW + dt.timedelta(days=30)).date().isoformat()
+    leaf_info = tls_trust.cert_info(leaf.der)
+    assert leaf_info["subject"] == "CN=localhost, O=QA" and leaf_info["self_signed"] is False
+    assert tls_trust.same_fingerprint(info["sha256"], info["sha256"].replace(":", "").lower())
+    assert not tls_trust.same_fingerprint(info["sha256"], leaf_info["sha256"])
+    assert not tls_trust.same_fingerprint("", "")
+
+
+def test_parse_certificates_pem_der_and_garbage(pki) -> None:
+    root, leaf = pki["root"], pki["leaf"]
+    assert tls_trust.parse_certificates(leaf.pem + root.pem) == [leaf.der, root.der]
+    assert tls_trust.parse_certificates(root.der) == [root.der]
+    assert tls_trust.parse_certificates(b"no es un certificado") == []
+    assert tls_trust.parse_certificates("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n") == []
+    with pytest.raises(tls_trust.TrustInvalid):
+        tls_trust.cert_info(b"\x30\x03\x02\x01\x00")
+
+
+# ── conexiones HTTPS ────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_untrusted_server_fails_and_trusting_its_root_fixes_it(servers, pki) -> None:
+    """CA-01/02: sin confianza falla (no se desactiva la verificación); con el raíz que propone, funciona."""
+    srv = servers()
+    _untrusted("gitlab", srv.port)
+    assert tls_trust.check("gitlab", "localhost", srv.port)                     # el motivo, no vacío
+    chain = tls_trust.peer_chain("gitlab", "localhost", srv.port)
+    assert chain == [pki["leaf"].der, pki["root"].der]
+    assert tls_trust.proposed(chain) == pki["root"].der
+    saved = tls_trust.save("gitlab", tls_trust.proposed(chain))
+    assert saved["sha256"] == tls_trust.fingerprint(pki["root"].der) and "pem" not in saved
+    assert _get("gitlab", srv.port) == "GET /api/v4/user HTTP/1.1"
+    assert tls_trust.check("gitlab", "localhost", srv.port) == ""
+    stored = settings.load()["git_tls"]["gitlab"]
+    assert set(stored) == {"pem", "sha256", "trusted_at"}                       # sin la clave privada ni nada más
+
+
+def test_server_that_only_sends_its_certificate_can_be_trusted(servers, pki) -> None:
+    """Un servidor que no envía su raíz: se confía en su certificado (cadena parcial) y el nombre se sigue verificando."""
+    srv = servers(chain=())
+    chain = tls_trust.peer_chain("gitlab", "localhost", srv.port)
+    assert chain == [pki["leaf"].der]
+    _untrusted("gitlab", srv.port)
+    tls_trust.save("gitlab", chain[-1])
+    assert _get("gitlab", srv.port) == "GET /api/v4/user HTTP/1.1"
+    other = servers(leaf="wrong_host", chain=())                                # otro certificado del mismo raíz
+    _untrusted("gitlab", other.port)
+
+
+def test_trust_does_not_skip_the_host_name_check(servers) -> None:
+    """CA-03: aunque el raíz sea de confianza, un certificado para otro nombre sigue fallando."""
+    srv = servers()
+    tls_trust.save("gitlab", tls_trust.peer_chain("gitlab", "localhost", srv.port)[-1])
+    assert _get("gitlab", srv.port)
+    wrong = servers(leaf="wrong_host")
+    with pytest.raises(urllib.error.URLError) as e:
+        _get("gitlab", wrong.port)
+    assert isinstance(e.value.reason, ssl.SSLCertVerificationError)
+    assert "otro.test" in str(e.value.reason) or "hostname" in str(e.value.reason).lower() \
+        or "name" in str(e.value.reason).lower()
+
+
+def test_trust_is_per_connection_and_a_new_certificate_fails_again(servers, pki) -> None:
+    """CA-04: la confianza es de una conexión; si el servidor cambia de raíz, vuelve a fallar y propone el nuevo."""
+    srv = servers()
+    tls_trust.save("gitlab", pki["root"].der)
+    assert _get("gitlab", srv.port) == "GET /api/v4/user HTTP/1.1"
+    _untrusted("github", srv.port)                                              # GitHub no hereda la confianza
+    rotated = servers(leaf="other_leaf", chain=("other_root",))
+    _untrusted("gitlab", rotated.port)
+    assert tls_trust.proposed(tls_trust.peer_chain("gitlab", "localhost", rotated.port)) == pki["other_root"].der
+
+
+def test_trusted_server_through_the_route_gateway(servers, pki, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CA-05: con ruta por una red, la cadena se lee y el HTTPS se verifica por esa misma ruta (TLS de extremo a
+    extremo por la pasarela)."""
+    used: list[str] = []
+
+    def fake_connect(host, port, iface_id, timeout=15.0):
+        used.append(iface_id)
+        return socket.create_connection((host, port)), {"interface": iface_id}
+    monkeypatch.setattr(ni, "connect", fake_connect)
+    gc.set_egress("gitlab", {"mode": "interface", "interface": "utun4"})
+    srv = servers()
+    _untrusted("gitlab", srv.port)
+    chain = tls_trust.peer_chain("gitlab", "localhost", srv.port)
+    assert chain[-1] == pki["root"].der
+    tls_trust.save("gitlab", chain[-1])
+    assert _get("gitlab", srv.port) == "GET /api/v4/user HTTP/1.1"
+    assert used and set(used) == {"utun4"}                                      # nunca salió por otra red
+
+
+def test_forget_and_removing_the_connection_clear_the_trust(client, servers, pki) -> None:
+    """Dejar de confiar vuelve a fallar; borrar la conexión borra su certificado y su archivo para git."""
+    srv = servers()
+    tls_trust.save("gitlab", pki["root"].der)
+    assert _get("gitlab", srv.port)
+    tls_trust.forget("gitlab")
+    _untrusted("gitlab", srv.port)
+    assert tls_trust.trusted("gitlab") is None
+
+    c = client.post("/api/integrations", json={"provider": "gitlab", "name": "GitLab QA",
+                                               "url": "https://gitlab.qa.test"}).json()
+    tls_trust.save(c["id"], pki["root"].der)
+    bundle = tls_trust.git_ca_bundle(c["id"])
+    assert bundle and bundle.is_file()
+    client.delete(f"/api/integrations/{c['id']}")
+    assert c["id"] not in (settings.load().get("git_tls") or {}) and not bundle.exists()
+    with pytest.raises(KeyError):
+        tls_trust.save("no-existe", pki["root"].der)
+
+
+# ── git ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_git_env_points_git_to_a_bundle_with_the_trusted_certificate(pki, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Con «system» y sin confianza, el mismo entorno; con confianza, `http.sslCAInfo` a raíces del sistema + el suyo
+    (y OpenSSL en Windows, cuyo schannel ignora sslCAInfo)."""
+    monkeypatch.setattr(tls_trust, "system_roots_pem", lambda: "# raíces del sistema\n")
+    base = {"PATH": "/usr/bin", "GIT_CONFIG_PARAMETERS": "'core.quotepath=false'"}
+    assert egress.git_env("gitlab", base) == base
+    tls_trust.save("gitlab", pki["root"].der)
+    env = egress.git_env("gitlab", base)
+    bundle = tls_trust.git_ca_bundle("gitlab")
+    assert env["GIT_CONFIG_PARAMETERS"] == f"'core.quotepath=false' 'http.sslCAInfo={bundle}'"
+    text = bundle.read_text()
+    assert text.startswith("# raíces del sistema") and pki["root"].pem.strip() in text
+    assert egress.git_env("github", base) == base                               # solo la conexión que confía
+    monkeypatch.setattr(egress.sys, "platform", "win32")
+    env = egress.git_env("gitlab", base)
+    assert env["GIT_CONFIG_PARAMETERS"].endswith(f"'http.sslBackend=openssl' 'http.sslCAInfo={bundle}'")
+
+
+def test_git_env_with_route_and_trust_keeps_the_proxy(pki, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tls_trust, "system_roots_pem", lambda: "")
+    gc.set_egress("gitlab", {"mode": "interface", "interface": "en0"})
+    tls_trust.save("gitlab", pki["root"].der)
+    env = egress.git_env("gitlab", {})
+    url = gw.proxy_url("gitlab")
+    assert env["GIT_CONFIG_PARAMETERS"] == f"'http.proxy={url}' 'http.sslCAInfo={tls_trust.git_ca_bundle('gitlab')}'"
+    assert env["https_proxy"] == url
+
+
+def test_a_new_trusted_certificate_gets_a_new_bundle(pki, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tls_trust, "system_roots_pem", lambda: "")
+    tls_trust.save("gitlab", pki["root"].der)
+    first = tls_trust.git_ca_bundle("gitlab")
+    tls_trust.save("gitlab", pki["other_root"].der)
+    second = tls_trust.git_ca_bundle("gitlab")
+    assert first != second and not first.exists() and pki["other_root"].pem.strip() in second.read_text()
+
+
+def test_system_roots_pem_is_not_empty_on_this_machine() -> None:
+    """git deja de usar sus certificados con sslCAInfo: el archivo debe llevar los raíz del sistema."""
+    tls_trust._roots_cache.clear()
+    pem = tls_trust.system_roots_pem()
+    assert len(tls_trust.parse_certificates(pem)) >= 5
