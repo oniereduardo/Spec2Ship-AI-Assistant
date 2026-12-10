@@ -176,6 +176,25 @@ export default function EgressFields({
             </select>
           </Field>
           {statusNote(value.interface)}
+          {/* S2S-135: si la VPN bloquea el DNS fuera del túnel, la IP del servidor evita preguntarlo */}
+          <Field label={L("IP del servidor (opcional)", "Server IP (optional)")} error={errors.server_ip}>
+            <input
+              className="mono"
+              aria-label={L("IP del servidor", "Server IP")}
+              data-testid="egress-server-ip"
+              value={value.serverIp || ""}
+              onChange={(e) => set({ serverIp: e.target.value })}
+              placeholder="10.50.0.204"
+              autoComplete="off"
+              style={inputStyle}
+            />
+          </Field>
+          <span style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.45 }}>
+            {L(
+              "Solo si tu VPN bloquea el DNS fuera de su túnel. Con ella no se pregunta el nombre; el certificado se sigue comprobando con el nombre del servidor.",
+              "Only if your VPN blocks DNS outside its tunnel. With it the name is not looked up; the certificate is still checked against the server name.",
+            )}
+          </span>
         </>
       )}
 
@@ -328,6 +347,8 @@ export default function EgressFields({
                 testResult.local_ip && L(`IP local ${testResult.local_ip}`, `local IP ${testResult.local_ip}`),
                 testResult.dns?.length > 0 && L(`DNS de la red ${testResult.dns.join(", ")}`,
                   `network DNS ${testResult.dns.join(", ")}`),
+                testResult.server_ip && L(`IP fija ${testResult.server_ip} (sin DNS)`,
+                  `fixed IP ${testResult.server_ip} (no DNS)`),
                 `${testResult.latency_ms} ms`,
                 testResult.proxy_auth &&
                   (testResult.proxy_auth === "none"

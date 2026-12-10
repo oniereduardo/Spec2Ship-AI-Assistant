@@ -32,7 +32,8 @@ DNS_TIMEOUT = 5.0          # por servidor y consulta, repartido en tres envíos 
 RETRY_SHARES = (0.2, 0.3, 0.5)   # un DNS de oficina pierde a veces una consulta UDP: se repite, como el sistema
 CACHE_SECONDS = 30.0       # servidores DNS de una interfaz (cambian al cambiar de red) y respuestas buenas
 QTYPE = {socket.AF_INET: 1, socket.AF_INET6: 28}
-ENETUNREACH = {51, 101, 10051}   # macOS, Linux, Windows
+ENETUNREACH = {51, 101, 10051}
+BLOCKED = {13, 10013}      # EACCES / WSAEACCES: un cortafuegos lo impide (OpenVPN «block-outside-dns» en Windows)   # macOS, Linux, Windows
 
 _cache: dict[str, tuple[float, tuple[list[str], list[str]]]] = {}
 _answers: dict[tuple, tuple[float, list[tuple[int, str]]]] = {}
@@ -266,7 +267,7 @@ def resolve(host: str, iface: str, families: list[int], bind: Callable[[socket.s
     if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
         return list(hit[1])
     names = [host] if "." in host.rstrip(".") else [f"{host}.{d}" for d in (search or [])] + [host]
-    unreachable = timeouts = 0
+    unreachable = timeouts = blocked = 0
     not_found = False
     for name in names:
         found: list[tuple[int, str]] = []
@@ -275,8 +276,11 @@ def resolve(host: str, iface: str, families: list[int], bind: Callable[[socket.s
                 try:
                     rcode, ips = _ask(server, name, QTYPE[fam], bind)
                 except OSError as e:
-                    if getattr(e, "errno", None) in ENETUNREACH:
+                    err = getattr(e, "winerror", None) or getattr(e, "errno", None)
+                    if err in ENETUNREACH:
                         unreachable += 1
+                    elif err in BLOCKED:
+                        blocked += 1
                     else:
                         timeouts += 1
                     continue
@@ -294,11 +298,30 @@ def resolve(host: str, iface: str, families: list[int], bind: Callable[[socket.s
             _answers[key] = (time.monotonic(), found)
             return found
     who = "/".join(servers)
-    if not_found or (not unreachable and not timeouts):
+    if not_found or (not unreachable and not timeouts and not blocked):
         raise DnsError("dns-name", f"{host}, DNS {who}")
-    if unreachable and not timeouts:
+    if unreachable and not timeouts and not blocked:
         raise DnsError("dns-unreachable", f"DNS {who}, {iface}")
+    if blocked or _tcp_blocked(servers[0], bind):
+        raise DnsError("dns-blocked", f"DNS {who}, {iface}")
     raise DnsError("dns-timeout", f"DNS {who}, {iface}")
+
+
+def _tcp_blocked(server: str, bind: Callable[[socket.socket, int, str], Any]) -> bool:
+    """S2S-135: el UDP no tuvo respuesta. Si una conexión TCP al 53 por la misma red la rechaza el propio equipo
+    (EACCES), lo bloquea un cortafuegos local, no es que el DNS no responda. Con OpenVPN en Windows
+    (`block-outside-dns`) el UDP se pierde en silencio y el TCP da 10013 al instante."""
+    fam = _family_of(server)
+    t = socket.socket(fam, socket.SOCK_STREAM)
+    try:
+        bind(t, fam, server)
+        t.settimeout(min(2.0, DNS_TIMEOUT * 0.4))
+        t.connect((server, DNS_PORT))
+    except OSError as e:
+        return (getattr(e, "winerror", None) or getattr(e, "errno", None)) in BLOCKED
+    finally:
+        t.close()
+    return False
 
 
 def _reset_for_tests() -> None:

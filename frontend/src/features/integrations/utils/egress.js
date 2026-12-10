@@ -15,6 +15,7 @@ export function routeForm(egress) {
   return {
     mode: e.mode,
     interface: e.interface || '',
+    serverIp: e.server_ip || '',
     host: p.host || '',
     port: p.port ? String(p.port) : '',
     auth: PROXY_AUTH.includes(p.auth) ? p.auth : 'none',
@@ -25,7 +26,10 @@ export function routeForm(egress) {
 
 /** Ruta para la API (PUT/POST /api/integrations). */
 export function routePayload(f) {
-  if (f.mode === 'interface') return { mode: 'interface', interface: f.interface }
+  if (f.mode === 'interface') {
+    const ip = (f.serverIp || '').trim()
+    return { mode: 'interface', interface: f.interface, ...(ip ? { server_ip: ip } : {}) }
+  }
   if (f.mode === 'proxy') {
     return {
       mode: 'proxy',
@@ -41,6 +45,12 @@ export function routePayload(f) {
   return { mode: 'system' }
 }
 
+/** S2S-135: IP fija del servidor (opcional): solo una IPv4 o IPv6, sin nombre ni puerto. */
+export function validIp(value) {
+  const v = (value || '').trim().replace(/^\[(.*)\]$/, '$1')
+  return IPV4_RE.test(v) || ((v.match(/:/g) || []).length >= 2 && IPV6_RE.test(v))   // «ip:puerto» no es IPv6
+}
+
 export function validHost(host) {
   const h = host.trim()
   if (!h || /:\/\/|\/|@/.test(h)) return false
@@ -51,6 +61,10 @@ export function validHost(host) {
 export function validateRoute(f, { password = '', hasPassword = false } = {}, L = (es) => es) {
   const e = {}
   if (f.mode === 'interface' && !f.interface) e.interface = L('Elige una red del equipo', 'Choose a network on this computer')
+  if (f.mode === 'interface' && (f.serverIp || '').trim() && !validIp(f.serverIp)) {
+    e.server_ip = L('Escribe solo una IP (por ejemplo 10.50.0.204), sin nombre ni puerto',
+      'Enter only an IP (for example 10.50.0.204), without a name or port')
+  }
   if (f.mode !== 'proxy') return e
   if (!validHost(f.host)) {
     e['proxy.host'] = L('Escribe solo el nombre o la IP del proxy, sin http://, ruta ni usuario',
@@ -124,6 +138,16 @@ export const INTERFACE_KIND = {
 // S2S-134: qué decir (y si ofrecer el botón) cuando la red elegida no tiene camino fuera de su subred porque una VPN
 // de túnel completo se lleva todo el tráfico. `fix` viene de «Probar ruta».
 export function routeFix(fix, L = (es) => es) {
+  if (fix?.kind === "server-ip") {   // S2S-135: la VPN bloquea el DNS fuera del túnel (OpenVPN en Windows)
+    return {
+      text: L(
+        `Tu VPN no deja preguntar al DNS por ${fix.interface} (en Windows, OpenVPN con «block-outside-dns»), pero el resto del tráfico sí puede salir por esa red. Escribe la IP del servidor en «IP del servidor», guarda y prueba otra vez: el certificado se sigue comprobando con su nombre.`,
+        `Your VPN does not let DNS queries go through ${fix.interface} (on Windows, OpenVPN with “block-outside-dns”), but other traffic can still leave through that network. Enter the server IP in “Server IP”, save and test again: the certificate is still checked against its name.`,
+      ),
+      action: null,
+      field: "server_ip",
+    };
+  }
   if (!fix || fix.kind !== "route") return null;
   const i = fix.interface;
   if (!fix.supported) {

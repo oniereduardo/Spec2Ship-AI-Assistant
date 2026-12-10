@@ -194,11 +194,19 @@ def _addresses(host: str, port: int, iface: NetInterface, families: list[int]) -
     return [i for i in infos if i[0] in families], []
 
 
-def connect(host: str, port: int, iface_id: str, timeout: float = 15.0) -> tuple[socket.socket, dict[str, Any]]:
-    """Conexión TCP a host:port que sale solo por la interfaz `iface_id`. Nunca prueba otra salida."""
+def connect(host: str, port: int, iface_id: str, timeout: float = 15.0,
+            server_ip: str | None = None) -> tuple[socket.socket, dict[str, Any]]:
+    """Conexión TCP a host:port que sale solo por la interfaz `iface_id`. Nunca prueba otra salida. Con `server_ip`
+    (S2S-135) se conecta a esa IP sin preguntar al DNS; el nombre sigue siendo `host` para TLS."""
     iface = find_interface(iface_id)
     families = [f for f, ips in ((socket.AF_INET, iface.ipv4), (socket.AF_INET6, iface.ipv6)) if ips]
-    candidates, dns = _addresses(host, port, iface, families)
+    if server_ip:
+        fam = socket.AF_INET6 if ":" in server_ip else socket.AF_INET
+        candidates = [(fam, socket.SOCK_STREAM, 0, "", (server_ip, port) if fam == socket.AF_INET
+                       else (server_ip, port, 0, 0))] if fam in families else []
+        dns: list[str] = []
+    else:
+        candidates, dns = _addresses(host, port, iface, families)
     if not candidates:
         raise EgressError("interface-family", f"{host} no tiene direcciones de la familia de {iface.id}")
     last: Exception | None = None
@@ -211,7 +219,7 @@ def connect(host: str, port: int, iface_id: str, timeout: float = 15.0) -> tuple
             sock.connect(sa)
             local = sock.getsockname()[0]
             return sock, {"interface": iface.id, "label": iface.label, "local_ip": local, "remote_ip": sa[0],
-                          "method": method, "dns": dns}
+                          "method": method, "dns": dns, **({"server_ip": server_ip} if server_ip else {})}
         except EgressError:
             sock.close()
             raise

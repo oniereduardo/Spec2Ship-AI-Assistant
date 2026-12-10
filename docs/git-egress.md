@@ -64,7 +64,20 @@ Algunas VPN se llevan todo el tráfico: instalan las rutas `0/1` y `128.0/1` por
 
 Si la ruta está activa y aun así no hay camino, el cliente VPN bloquea con su cortafuegos el tráfico fuera del túnel. Entonces queda pedir acceso a la red local (túnel dividido) o usar un proxy alcanzable desde esa red.
 
-En **Linux** no hace falta nada: con `SO_BINDTODEVICE` el kernel ya busca solo las rutas de esa interfaz, incluida su ruta por defecto. En **Windows**, si el cliente VPN no deja salir por otra red, el mensaje lo explica y no se ofrece la ruta.
+En **Linux** no hace falta nada: con `SO_BINDTODEVICE` el kernel ya busca solo las rutas de esa interfaz, incluida su ruta por defecto. En **Windows** tampoco hace falta ruta: el socket va atado a la IP de la red y Windows usa la ruta por defecto de esa red.
+
+### La VPN bloquea el DNS fuera del túnel (OpenVPN en Windows)
+
+OpenVPN en Windows suele aplicar `block-outside-dns`. Es un filtro del cortafuegos de Windows (WFP) que bloquea cualquier consulta al puerto 53 que no vaya por el túnel. El resto del tráfico sí puede salir por la Wi-Fi, pero el nombre del servidor no se puede preguntar al DNS de la red. «Probar ruta» lo dice: «la VPN bloquea las consultas DNS fuera de su túnel» (`S2S-135`).
+
+Tienes dos salidas:
+
+- **IP del servidor.** En «Red concreta», escribe la IP del servidor en **IP del servidor (opcional)**, por ejemplo `10.50.0.204`, guarda y prueba otra vez.
+  - La conexión va a esa IP por la red elegida, sin preguntar el nombre.
+  - El certificado TLS se sigue comprobando con el nombre del servidor: la IP fija no salta esa verificación.
+  - Solo vale para el servidor de la conexión. Un remoto SSH con otro nombre sigue usando el DNS de la red.
+  - Si el servidor cambia de IP, actualízala.
+- **Configuración de la VPN.** Quitar esa opción en el perfil de OpenVPN, por ejemplo con `pull-filter ignore "block-outside-dns"`, si tu cliente lo admite y la política de tu empresa lo permite.
 - La contraseña del proxy, la cabecera `Proxy-Authorization` y los tokens de la pasarela no aparecen en la API, los eventos, los mensajes de error, las exportaciones ni los registros.
 
 ## Diagnóstico
@@ -76,6 +89,7 @@ En **Linux** no hace falta nada: con `SO_BINDTODEVICE` el kernel ya busca solo l
    - **«esa red no conoce el servidor: su DNS no lo encuentra (nombre, DNS …)»:** el servidor no existe en el DNS de la red elegida. Suele pasar si solo existe en el DNS de la VPN: elige la VPN como red.
    - **«el DNS de esa red no responde»:** el DNS de la red elegida no contesta por esa red.
    - **«una VPN se lleva todo el tráfico…»:** ver [VPN de túnel completo](#vpn-de-túnel-completo).
+   - **«la VPN bloquea las consultas DNS fuera de su túnel»:** escribe la IP del servidor en la conexión (ver [La VPN bloquea el DNS fuera del túnel](#la-vpn-bloquea-el-dns-fuera-del-túnel-openvpn-en-windows)).
    - **«el proxy pide usuario y contraseña» o «rechaza el usuario o la contraseña»:** activa «Requiere autenticación» o revisa las credenciales. El problema no es el token de GitLab o GitHub.
    - **«el proxy pide otro método de autenticación (ofrece: …)»:** elige uno de los que ofrece: Basic, Digest o NTLM. Si solo ofrece `Negotiate` (Kerberos), pide a tu equipo de sistemas que el proxy admita también NTLM o Basic.
    - **«el proxy cortó la conexión durante la autenticación NTLM»:** el proxy cerró la conexión entre el desafío y la respuesta. Suele ser un balanceador entre el equipo y el proxy que no mantiene la conexión.
@@ -154,7 +168,7 @@ flowchart LR
 | Método | Ruta | Uso |
 |---|---|---|
 | `GET` | `/api/integrations/network/interfaces` | Redes del equipo: `id`, `label`, `kind` (wifi, ethernet, vpn u other), `up`, `ipv4` e `ipv6`. |
-| `PUT` | `/api/integrations/{id}` | `egress` (`{mode:"system"}`, `{mode:"interface", interface}` o `{mode:"proxy", proxy:{host, port, auth, user, via_interface}}`) y `proxy_password`. |
+| `PUT` | `/api/integrations/{id}` | `egress` (`{mode:"system"}`, `{mode:"interface", interface, server_ip?}` o `{mode:"proxy", proxy:{host, port, auth, user, via_interface}}`) y `proxy_password`. |
 | `POST` | `/api/integrations` | Lo mismo al crear la conexión. |
 | `POST` | `/api/integrations/{id}/egress/test` | Prueba la ruta guardada: `ok`, `stage` (route, tls o api), `interface`, `local_ip`, `latency_ms`, `proxy_auth`, `tls`, `api` y `error`. `tls` trae `status` (ok, untrusted o error), `trusted` y, si no se acepta, `chain` y `proposed` (sujeto, emisor, validez y `sha256`). `api.token` trae el permiso que falta (`missing`) y `create_url`. |
 | `POST` | `/api/integrations/{id}/tls/trust` | `{sha256}`: confía en el certificado del servidor con esa huella. 409 si el servidor presenta ahora otro y 400 si con él tampoco se acepta. Solo desde un navegador emparejado. |
@@ -163,6 +177,8 @@ flowchart LR
 | `GET` | `/api/integrations/network/routes` | Servicio de rutas propias (macOS): `supported`, `installed`, `allowed`, `active` (red → puerta de enlace) y `wanted`. |
 | `POST` | `/api/integrations/network/routes` | `{interface}`: permite salir por esa red aunque haya una VPN (diálogo de administrador de macOS). Solo desde un navegador emparejado. |
 | `DELETE` | `/api/integrations/network/routes` | Quita las rutas y el servicio. Solo desde un navegador emparejado. |
+
+Si la VPN bloquea el DNS fuera del túnel, «Probar ruta» devuelve `code: "dns-blocked"` y `fix: {kind: "server-ip", interface}`; con IP fija, `server_ip`.
 
 Con una VPN de túnel completo, «Probar ruta» devuelve `code: "interface-no-route"` y `fix` (`kind: "route"`, `interface`, `supported`, `installed`, `allowed` y `active`). Si el nombre se resolvió con el DNS de la red, `dns` trae sus servidores.
 

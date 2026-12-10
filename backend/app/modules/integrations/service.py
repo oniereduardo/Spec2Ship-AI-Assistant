@@ -504,11 +504,14 @@ def test_egress(iid: str, request: Request):
         _last_test[iid] = {"ok": False, "detail": err.message, "at": out["at"]}  # la tarjeta pasa a «Con error»
         publish("integration.tested", {"id": iid, "ok": False})
         fix = _route_fix(route) if code == "interface-no-route" else None
+        if code == "dns-blocked" and route["mode"] == "interface":  # S2S-135: la VPN bloquea el DNS fuera del túnel
+            fix = {"kind": "server-ip", "interface": route["interface"]}
         return {**out, "ok": False, "stage": "route", "code": code, "error": localize(err.message, request.headers),
                 **({"fix": fix} if fix else {})}
     out.update(latency_ms=round((time.monotonic() - t0) * 1000), local_ip=info.get("local_ip", ""),
                remote_ip=info.get("remote_ip", ""), interface=info.get("interface", ""),
-               interface_label=info.get("label", ""), dns=info.get("dns") or [])
+               interface_label=info.get("label", ""), dns=info.get("dns") or [],
+               **({"server_ip": info["server_ip"]} if info.get("server_ip") else {}))
     if route["mode"] == "proxy":
         out["proxy_auth"] = route["proxy"]["auth"]
     if u.scheme != "https":

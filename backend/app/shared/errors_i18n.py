@@ -73,6 +73,10 @@ EXACT = {
         "A per-network route of its own is only needed, and only exists, on macOS",
     "Cambiar las rutas del sistema solo se puede desde un navegador emparejado con el panel":
         "Changing the system routes is only possible from a browser paired with the panel",
+    "la VPN bloquea las consultas DNS fuera de su túnel: indica la IP del servidor en esta conexión":
+        "the VPN blocks DNS queries outside its tunnel: enter the server IP in this connection",
+    "Escribe solo una IP (por ejemplo 10.50.0.204), sin nombre ni puerto":
+        "Enter only an IP (for example 10.50.0.204), without a name or port",
     "esa red no conoce el servidor: su DNS no lo encuentra": "that network does not know the server: its DNS cannot find it",
     "el DNS de esa red no responde": "that network's DNS does not answer",
     "una VPN se lleva todo el tráfico y esa red no tiene ruta propia para salir de su subred":
@@ -435,6 +439,8 @@ TEMPLATES = [
     ("esa red no conoce el servidor: su DNS no lo encuentra ({})",
      "that network does not know the server: its DNS cannot find it ({0})"),
     ("el DNS de esa red no responde ({})", "that network's DNS does not answer ({0})"),
+    ("la VPN bloquea las consultas DNS fuera de su túnel: indica la IP del servidor en esta conexión ({})",
+     "the VPN blocks DNS queries outside its tunnel: enter the server IP in this connection ({0})"),
     ("el proxy pide otro método de autenticación (ofrece: {})", "the proxy requires another authentication method (it offers: {0})"),
     ("el proxy pide usuario y contraseña (ofrece: {})", "the proxy requires a username and password (it offers: {0})"),
     ("falló el TLS ({})", "TLS failed ({0})"),

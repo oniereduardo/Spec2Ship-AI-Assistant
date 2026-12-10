@@ -180,7 +180,10 @@ def egress(conn_id: str) -> dict:
     if not isinstance(raw, dict) or raw.get("mode") not in EGRESS_MODES or raw.get("mode") == "system":
         return {"mode": "system"}
     if raw["mode"] == "interface":
-        return {"mode": "interface", "interface": str(raw.get("interface") or "")}
+        out = {"mode": "interface", "interface": str(raw.get("interface") or "")}
+        if raw.get("server_ip"):  # S2S-135: IP fija del servidor (la VPN bloquea el DNS fuera de su túnel)
+            out["server_ip"] = str(raw["server_ip"])
+        return out
     p = raw.get("proxy") if isinstance(raw.get("proxy"), dict) else {}
     return {"mode": "proxy", "proxy": {"host": str(p.get("host") or ""), "port": int(p.get("port") or 0),
                                        "auth": p.get("auth") if p.get("auth") in PROXY_AUTH else "none",
@@ -209,6 +212,17 @@ def _valid_host(host: str) -> bool:
         return bool(_HOST.match(host))
 
 
+def _check_server_ip(value: object) -> str:
+    """S2S-135: IP fija del servidor, opcional. Solo una IP literal: el nombre sigue siendo el de la conexión (TLS)."""
+    v = str(value or "").strip()
+    if not v:
+        return ""
+    try:
+        return str(ipaddress.ip_address(v[1:-1] if v.startswith("[") and v.endswith("]") else v))
+    except ValueError:
+        raise EgressInvalid("server_ip", "Escribe solo una IP (por ejemplo 10.50.0.204), sin nombre ni puerto") from None
+
+
 def _check_interface(value: str, field: str, known: set[str] | None) -> str:
     v = (value or "").strip()
     if not v or not _IFACE.match(v):
@@ -229,7 +243,11 @@ def validate_egress(conn_id: str, data: dict, password: str | None, known_interf
     if mode == "system":
         return {"mode": "system"}
     if mode == "interface":
-        return {"mode": "interface", "interface": _check_interface(data.get("interface", ""), "interface", known_interfaces)}
+        out = {"mode": "interface", "interface": _check_interface(data.get("interface", ""), "interface", known_interfaces)}
+        server_ip = _check_server_ip(data.get("server_ip"))
+        if server_ip:
+            out["server_ip"] = server_ip
+        return out
     p = data.get("proxy") if isinstance(data.get("proxy"), dict) else {}
     host = str(p.get("host") or "").strip()
     if not host or "://" in host or "/" in host or "@" in host or not _valid_host(host):

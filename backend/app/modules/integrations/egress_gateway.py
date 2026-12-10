@@ -377,11 +377,23 @@ def proxy_tunnel(conn_id: str, p: dict[str, Any], host: str, port: int) -> socke
     return sock
 
 
+def _pinned_ip(conn_id: str, route: dict, host: str) -> str | None:
+    """S2S-135: la IP fija vale solo para el servidor de la conexión (un remoto SSH con otro nombre usa el DNS)."""
+    ip = route.get("server_ip")
+    if not ip:
+        return None
+    conn = gc.get(conn_id) or {}
+    own = (urllib.parse.urlsplit(conn.get("url") or "").hostname or conn.get("host") or "").lower()
+    return ip if host.strip("[]").lower().rstrip(".") == own.rstrip(".") else None
+
+
 def dial_info(conn_id: str, host: str, port: int) -> tuple[socket.socket, dict[str, Any]]:
     """Conexión TCP con host:port por la ruta de la conexión, y por dónde salió. Nunca usa otra salida."""
     route = gc.egress(conn_id)
     if route["mode"] == "interface":
-        return ni.connect(host, port, route["interface"], timeout=CONNECT_TIMEOUT)
+        pinned = _pinned_ip(conn_id, route, host)
+        return ni.connect(host, port, route["interface"], timeout=CONNECT_TIMEOUT,
+                          **({"server_ip": pinned} if pinned else {}))
     if route["mode"] == "proxy":
         sock = proxy_tunnel(conn_id, route["proxy"], host, port)
         return sock, {"local_ip": sock.getsockname()[0], "remote_ip": sock.getpeername()[0], "via": "proxy",
