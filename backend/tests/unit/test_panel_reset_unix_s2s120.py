@@ -40,7 +40,7 @@ def _switch_env(tmp_path: Path, **extra: str) -> tuple[dict[str, str], Path]:
     fb = tmp_path / "fb"
     _exe(fb / "uname", '#!/usr/bin/env bash\necho "${FAKE_UNAME:-Linux}"\n')
     _exe(fb / "osascript", '#!/usr/bin/env bash\necho "OSASCRIPT ${@: -4}" >> "$FAKE_LOG"\nif [[ "${FAKE_CANCEL:-0}" == "1" ]]; then echo "User canceled. (-128)" >&2; exit 1; fi\nbash "${@: -4:1}" setup "${@: -3:1}" "${@: -2:1}" "${@: -1}"\n')
-    _exe(fb / "pkexec", '#!/usr/bin/env bash\necho "PKEXEC $*" >> "$FAKE_LOG"\n[[ "${FAKE_CANCEL:-0}" == "1" ]] && exit 126\nshift\nexec /bin/bash "$@"\n')
+    _exe(fb / "pkexec", '#!/usr/bin/env bash\necho "PKEXEC $*" >> "$FAKE_LOG"\n[[ "${FAKE_CANCEL:-0}" == "1" ]] && exit 126\nif [[ "${FAKE_NO_AGENT:-0}" == "1" ]]; then echo "Error executing command as another user: No authentication agent found." >&2; exit 127; fi\nshift\nexec /bin/bash "$@"\n')
     env = {**os.environ, "PATH": f"{fb}{os.pathsep}{os.environ['PATH']}", "FAKE_LOG": str(tmp_path / "calls.log"),
            "S2S_BREW_PG_DIRS": str(tmp_path / "no-brew"), **extra}
     env.pop("DISPLAY", None)
@@ -85,6 +85,18 @@ def test_switch_cancelled_stays_on_sqlite(tmp_path: Path) -> None:
     assert r.returncode == 1
     assert "Se canceló" in _state(app)["error"]
 
+
+
+def test_switch_linux_desktop_without_polkit_agent_gives_command(tmp_path: Path) -> None:
+    """CA-03/CA-05: hay escritorio pero polkit no tiene a quién preguntar (p. ej. backend como servicio): comando manual."""
+    env, app = _switch_env(tmp_path, DISPLAY=":0", FAKE_NO_AGENT="1")
+    r = _switch(env, app)
+    assert r.returncode == 1
+    st = _state(app)
+    assert st["status"] == "error" and "No hay un diálogo de administrador" in st["error"]
+    assert st["command"].endswith("install.sh --configure-postgres")
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
+    assert "PKEXEC" in calls and "SAVE" not in calls and "START" not in calls
 
 def _brew_dir(tmp_path: Path, port: int | None) -> Path:
     d = tmp_path / "brew-pg"
