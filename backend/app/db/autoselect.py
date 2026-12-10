@@ -298,7 +298,10 @@ def decide(
                 return _sqlite("pending-migration")
             _log(f"→ Copiando {src['projects']} proyectos y {src['tasks']} tareas de SQLite a PostgreSQL "
                  "(SQLite se conserva como copia)…")
-            rep = migrate_sqlite_to_postgres(sqlite_path, url, config_path=config_path)
+            try:
+                rep = migrate_sqlite_to_postgres(sqlite_path, url, config_path=config_path)
+            except Exception as e:  # noqa: BLE001 — p. ej. una base de solo lectura: es la copia la que falla
+                return _sqlite("migration-failed", f"{type(e).__name__}: {e}")
             if not rep.ok:
                 return _sqlite("migration-failed", "; ".join(rep.errors[:3]))
             res["migrated"] = {

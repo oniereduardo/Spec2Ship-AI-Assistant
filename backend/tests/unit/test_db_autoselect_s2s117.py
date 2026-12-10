@@ -98,6 +98,25 @@ def test_decide_auth_needs_credentials(tmp_path: Path, monkeypatch: pytest.Monke
     assert "contraseña" in res["message"] and "postgres" in res["message"]
 
 
+def test_decide_copy_that_raises_is_a_migration_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CA-03: si la copia lanza (p. ej. base de solo lectura), el motivo es «falló la copia», no «no se pudo
+    comprobar PostgreSQL», y Spec2Ship sigue en SQLite con el detalle del error."""
+    from app.db import migration
+    monkeypatch.delenv("ORCH_USE_SQLITE", raising=False)
+    monkeypatch.setattr(autoselect, "check_login", lambda *a, **k: "")
+    monkeypatch.setattr(autoselect, "ensure_database", lambda *a, **k: False)
+    monkeypatch.setattr(migration, "sqlite_counts", lambda *a, **k: {"projects": 2, "tasks": 3})
+    monkeypatch.setattr(migration, "postgres_project_count", lambda *a, **k: 0)
+
+    def boom(*a, **k):
+        raise RuntimeError("cannot execute CREATE TABLE in a read-only transaction")
+    monkeypatch.setattr(migration, "migrate_sqlite_to_postgres", boom)
+    res = autoselect.decide(tmp_path / "x.db", orch_root=tmp_path)
+    assert res["engine"] == "sqlite" and res["reason"] == "migration-failed"
+    assert res["message"] == "falló la copia de los datos de SQLite a PostgreSQL"
+    assert "read-only transaction" in res["detail"]
+
+
 def test_decide_keeps_previous_migration_and_notice_mark(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ORCH_USE_SQLITE", raising=False)
     prev = {"migrated": {"projects": 2, "tasks": 5, "at": "2026-12-08T00:00:00+00:00"}, "notified": "k"}
