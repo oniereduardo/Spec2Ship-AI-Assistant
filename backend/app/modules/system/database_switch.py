@@ -24,6 +24,18 @@ def _is_windows() -> bool:
     return sys.platform == "win32"
 
 
+def _is_elevated() -> bool:
+    """Spec2Ship corre como administrador: Windows no muestra UAC (ni macOS/Linux su diálogo) y la confirmación del
+    panel es la única ocasión de cancelar el restablecimiento."""
+    try:
+        if _is_windows():
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())  # type: ignore[attr-defined]
+        return os.geteuid() == 0
+    except (AttributeError, OSError):
+        return False
+
+
 POSIX_PG_DIRS = (
     "/opt/homebrew/opt/postgresql@16/bin", "/usr/local/opt/postgresql@16/bin", "/Library/PostgreSQL",
     "/Applications/Postgres.app", "/usr/lib/postgresql", "/usr/pgsql-16/bin",
@@ -53,6 +65,7 @@ def status() -> dict[str, Any]:
         "sqlite_path": str(DB_PATH),
         "platform": "windows" if _is_windows() else sys.platform,
         "can_reset": _postgres_installed() and engine == "sqlite",
+        "elevated": _is_elevated(),
         "pg_port": autoselect.pg_port(),
         "pid": os.getpid(),
     }
@@ -109,6 +122,8 @@ def save_password_and_restart(password: str, user: str = "postgres") -> dict[str
 
 
 def _waiting_admin_step() -> str:
+    if _is_elevated():
+        return "Restableciendo el acceso a PostgreSQL…"
     if _is_windows():
         return "Acepta el aviso de Windows (UAC) para restablecer la contraseña de PostgreSQL…"
     if sys.platform == "darwin":
@@ -116,8 +131,11 @@ def _waiting_admin_step() -> str:
     return "Autoriza en el diálogo del sistema para preparar PostgreSQL…"
 
 
-def reset_and_restart() -> dict[str, Any]:
-    """Restablece el acceso con permiso de administrador (UAC, diálogo de macOS o pkexec) y reinicia."""
+def reset_and_restart(confirm: bool = False) -> dict[str, Any]:
+    """Restablece el acceso con permiso de administrador (UAC, diálogo de macOS o pkexec) y reinicia. Solo con la
+    confirmación del panel: si Spec2Ship ya es administrador el sistema no pregunta nada."""
+    if not confirm:
+        raise ValueError("Confirma en el panel que quieres restablecer el acceso a PostgreSQL y pasar tus datos a él")
     _require_sqlite()
     if not _postgres_installed():
         raise ValueError("No se encuentra PostgreSQL en este equipo")

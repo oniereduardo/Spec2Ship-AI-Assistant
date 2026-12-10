@@ -5,6 +5,8 @@ import { useT } from "@/core/i18n";
 import { Btn, inputStyle } from "@/shared/components/Form";
 import { Spinner } from "@/shared/components/Icons";
 import { Card, CardHead } from "@/shared/components/Shared";
+import { useConfirm } from "@/shared/components/Confirm";
+import { resetConfirmation } from "../utils/databaseReset";
 import { usePanelSession } from "@/shared/components/PairBrowser";
 
 const NEEDS_PASSWORD = ["auth", "role"];
@@ -40,6 +42,7 @@ export function DatabaseCard() {
   const { L } = useT();
   const toast = useToast();
   const session = usePanelSession();
+  const confirm = useConfirm();
   const { data: st, reload } = useData("/api/system/database", ["database"]);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState("");
@@ -213,7 +216,14 @@ export function DatabaseCard() {
               )}
             </span>
             <Btn type="button" loading={busy === "reset"} disabled={Boolean(busy)}
-              onClick={() => run("reset", "/api/system/database/reset-postgres")}>
+              onClick={async () => {
+                const { steps, ...opts } = resetConfirmation(st.platform, st.elevated, L);
+                const detail = steps.map((t, i) => (
+                  <span key={i} style={{ display: "block", marginTop: i ? 6 : 0 }}>{`${i + 1}. ${t}`}</span>
+                ));
+                if (await confirm({ ...opts, detail }))
+                  run("reset", "/api/system/database/reset-postgres", { confirm: true });
+              }}>
               {st.platform === "windows"
                 ? L("Restablecer la contraseña", "Reset the password")
                 : L("Preparar el acceso", "Set up access")}

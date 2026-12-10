@@ -256,14 +256,42 @@ def test_reset_on_every_platform(client, panel, on_sqlite, monkeypatch: pytest.M
     """S2S-120: también en macOS y Linux (diálogo de administrador o pkexec)."""
     monkeypatch.setattr(database_switch, "_is_windows", lambda: windows)
     monkeypatch.setattr(database_switch, "_postgres_installed", lambda: True)
-    r = client.post("/api/system/database/reset-postgres", headers=panel)
+    r = client.post("/api/system/database/reset-postgres", json={"confirm": True}, headers=panel)
     assert r.status_code == 200, r.text
     assert on_sqlite == [True]
 
 
+@pytest.mark.parametrize("body", [None, {}, {"confirm": False}])
+def test_reset_needs_the_panel_confirmation(client, panel, on_sqlite, monkeypatch: pytest.MonkeyPatch, body) -> None:
+    """CA-05 en Windows real: Spec2Ship como administrador no recibe UAC; sin confirmar en el panel no se toca nada."""
+    monkeypatch.setattr(database_switch, "_postgres_installed", lambda: True)
+    kw = {} if body is None else {"json": body}
+    r = client.post("/api/system/database/reset-postgres", headers=panel, **kw)
+    assert r.status_code == 400 and "Confirma en el panel" in r.json()["detail"]
+    assert on_sqlite == []
+    assert not (database_switch.ORCH_ROOT / autoselect.SWITCH_NAME).exists()
+
+
+@pytest.mark.parametrize("elevated", [True, False])
+def test_status_says_whether_the_system_will_ask(client, panel, on_sqlite, monkeypatch: pytest.MonkeyPatch,
+                                                 elevated: bool) -> None:
+    """El panel avisa de que no habrá UAC; el paso en curso no pide aceptar un aviso que no va a salir."""
+    monkeypatch.setattr(database_switch, "_is_windows", lambda: True)
+    monkeypatch.setattr(database_switch, "_is_elevated", lambda: elevated)
+    monkeypatch.setattr(database_switch, "_postgres_installed", lambda: True)
+    assert client.get("/api/system/database").json()["elevated"] is elevated
+    r = client.post("/api/system/database/reset-postgres", json={"confirm": True}, headers=panel)
+    assert r.status_code == 200, r.text
+    assert ("UAC" in r.json()["switch"]["step"]) is (not elevated)
+
+
+def test_is_elevated_answers_on_this_machine() -> None:
+    assert database_switch._is_elevated() in (True, False)
+
+
 def test_reset_without_postgres(client, panel, on_sqlite, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(database_switch, "_postgres_installed", lambda: False)
-    r = client.post("/api/system/database/reset-postgres", headers=panel)
+    r = client.post("/api/system/database/reset-postgres", json={"confirm": True}, headers=panel)
     assert r.status_code == 400 and "No se encuentra PostgreSQL" in r.json()["detail"]
     assert on_sqlite == []
 

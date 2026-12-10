@@ -115,12 +115,16 @@ def database_credentials(body: PostgresPasswordIn, request: Request):
         raise HTTPException(400, str(e))
 
 
+class ResetPostgresIn(BaseModel):
+    confirm: bool = False  # S2S-117 CA-05: el usuario lo aceptó en el panel (sin UAC si Spec2Ship es administrador)
+
+
 @router.post("/database/reset-postgres")
-def database_reset_postgres(request: Request):
+def database_reset_postgres(request: Request, body: ResetPostgresIn | None = None):
     from app.modules.system import database_switch
     _only_paired_panel(request)
     try:
-        return database_switch.reset_and_restart()
+        return database_switch.reset_and_restart(bool(body and body.confirm))
     except ValueError as e:
         raise HTTPException(400, str(e))
 

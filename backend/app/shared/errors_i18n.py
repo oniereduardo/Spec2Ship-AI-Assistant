@@ -41,6 +41,8 @@ EXACT = {
     "No se encuentra PostgreSQL en este equipo": "PostgreSQL was not found on this computer",
     "Spec2Ship ya usa PostgreSQL": "Spec2Ship already uses PostgreSQL",
     "Ya hay un cambio de base de datos en curso": "A database switch is already in progress",
+    "Confirma en el panel que quieres restablecer el acceso a PostgreSQL y pasar tus datos a él":
+        "Confirm in the panel that you want to reset PostgreSQL access and move your data to it",
     "Cambiar la base de datos solo se puede desde un navegador emparejado con el panel":
         "The database can only be changed from a browser paired with the panel",
     "No se pudo entrar en PostgreSQL": "Could not sign in to PostgreSQL",
