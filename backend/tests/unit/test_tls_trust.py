@@ -201,14 +201,15 @@ def test_untrusted_server_fails_and_trusting_its_root_fixes_it(servers, pki) -> 
     """CA-01/02: sin confianza falla (no se desactiva la verificación); con el raíz que propone, funciona."""
     srv = servers()
     _untrusted("gitlab", srv.port)
-    assert tls_trust.check("gitlab", "localhost", srv.port)                     # el motivo, no vacío
+    status, reason = tls_trust.check("gitlab", "localhost", srv.port)
+    assert status == "untrusted" and reason                                     # con el motivo
     chain = tls_trust.peer_chain("gitlab", "localhost", srv.port)
     assert chain == [pki["leaf"].der, pki["root"].der]
     assert tls_trust.proposed(chain) == pki["root"].der
     saved = tls_trust.save("gitlab", tls_trust.proposed(chain))
     assert saved["sha256"] == tls_trust.fingerprint(pki["root"].der) and "pem" not in saved
     assert _get("gitlab", srv.port) == "GET /api/v4/user HTTP/1.1"
-    assert tls_trust.check("gitlab", "localhost", srv.port) == ""
+    assert tls_trust.check("gitlab", "localhost", srv.port) == ("ok", "")
     stored = settings.load()["git_tls"]["gitlab"]
     assert set(stored) == {"pem", "sha256", "trusted_at"}                       # sin la clave privada ni nada más
 
@@ -332,3 +333,108 @@ def test_system_roots_pem_is_not_empty_on_this_machine() -> None:
     tls_trust._roots_cache.clear()
     pem = tls_trust.system_roots_pem()
     assert len(tls_trust.parse_certificates(pem)) >= 5
+
+
+# ── API: «Probar ruta», confiar, importar y dejar de confiar ────────────────────────────────────────────────────
+
+@pytest.fixture()
+def conn_for(client):
+    made: list[str] = []
+
+    def make(port: int) -> str:
+        c = client.post("/api/integrations", json={"provider": "gitlab", "name": "GitLab QA",
+                                                   "url": f"https://localhost:{port}"}).json()
+        made.append(c["id"])
+        return c["id"]
+    yield make
+    for iid in made:
+        client.delete(f"/api/integrations/{iid}")
+
+
+def _item(client, iid: str) -> dict:
+    return next(i for i in client.get("/api/integrations").json()["integrations"] if i["id"] == iid)
+
+
+def test_route_test_shows_the_certificate_and_only_the_paired_panel_trusts_it(client, panel, servers, pki,
+                                                                              conn_for) -> None:
+    """CA-06/07: «Probar ruta» enseña la cadena y el certificado propuesto; confiar exige la huella que se vio y el
+    navegador emparejado (un agente con el token Bearer no puede)."""
+    srv = servers()
+    iid = conn_for(srv.port)
+    r = client.post(f"/api/integrations/{iid}/egress/test").json()
+    assert r["ok"] is False and r["stage"] == "tls" and r["code"] == "tls-untrusted"
+    assert "no es de confianza" in r["error"]
+    assert [c["subject"] for c in r["tls"]["chain"]] == ["CN=localhost, O=QA", "CN=Proxy QA Root, O=QA"]
+    sha = r["tls"]["proposed"]["sha256"]
+    assert sha == tls_trust.fingerprint(pki["root"].der) and r["tls"]["proposed"]["self_signed"] is True
+    assert "pem" not in json.dumps(r).lower()
+    assert _item(client, iid)["last_test"]["ok"] is False                       # sin token: «off», con la prueba fallida
+
+    assert client.post(f"/api/integrations/{iid}/tls/trust", json={"sha256": sha}).status_code == 403
+    assert tls_trust.trusted(iid) is None
+    other = tls_trust.fingerprint(pki["other_root"].der)
+    assert client.post(f"/api/integrations/{iid}/tls/trust", json={"sha256": other}, headers=panel).status_code == 409
+    t = client.post(f"/api/integrations/{iid}/tls/trust", json={"sha256": sha.replace(":", "").lower()}, headers=panel)
+    assert t.status_code == 200 and t.json()["trusted"]["sha256"] == sha and t.json()["tls"]["ok"] is True
+
+    r = client.post(f"/api/integrations/{iid}/egress/test").json()
+    assert r["ok"] is True and r["stage"] == "route" and r["tls"]["ok"] is True
+    assert r["tls"]["trusted"]["subject"] == "CN=Proxy QA Root, O=QA"
+    assert _item(client, iid)["tls_trusted"]["sha256"] == sha
+
+    assert client.delete(f"/api/integrations/{iid}/tls/trust").status_code == 403
+    assert client.delete(f"/api/integrations/{iid}/tls/trust", headers=panel).json() == {"trusted": None}
+    assert client.post(f"/api/integrations/{iid}/egress/test").json()["stage"] == "tls"
+    assert _item(client, iid)["tls_trusted"] is None
+
+
+def test_trusting_a_certificate_for_another_name_is_undone(client, panel, servers, pki, conn_for) -> None:
+    """CA-03: si el certificado es para otro nombre, confiar no basta: se explica y no queda guardado."""
+    srv = servers(leaf="wrong_host", chain=())
+    iid = conn_for(srv.port)
+    r = client.post(f"/api/integrations/{iid}/egress/test").json()
+    sha = r["tls"]["proposed"]["sha256"]
+    t = client.post(f"/api/integrations/{iid}/tls/trust", json={"sha256": sha}, headers=panel)
+    assert t.status_code == 400 and t.json()["detail"].startswith("Confiar en ese certificado no basta")
+    assert tls_trust.trusted(iid) is None
+
+
+def test_import_certificate_file_pem_der_and_bundle(client, panel, servers, pki, conn_for) -> None:
+    """CA-08: el raíz del proxy desde un archivo (PEM, DER o varios certificados: se toma el raíz)."""
+    import base64
+
+    srv = servers()
+    iid = conn_for(srv.port)
+    url = f"/api/integrations/{iid}/tls/import"
+    assert client.post(url, json={"data": pki["root"].pem}).status_code == 403
+    r = client.post(url, json={"data": pki["root"].pem}, headers=panel).json()
+    assert r["trusted"]["subject"] == "CN=Proxy QA Root, O=QA" and r["tls"]["ok"] is True
+    r = client.post(url, json={"data": base64.b64encode(pki["other_root"].der).decode()}, headers=panel).json()
+    assert r["trusted"]["subject"] == "CN=Otra Root, O=QA" and r["tls"]["status"] == "untrusted"
+    r = client.post(url, json={"data": pki["leaf"].pem + pki["root"].pem}, headers=panel).json()
+    assert r["trusted"]["sha256"] == tls_trust.fingerprint(pki["root"].der) and r["tls"]["ok"] is True
+    for bad in ("no es un certificado", base64.b64encode(b"nada").decode()):
+        e = client.post(url, json={"data": bad}, headers=panel)
+        assert e.status_code == 400 and "ningún certificado" in e.json()["detail"]
+
+
+def test_tls_messages_follow_the_language(client, panel, servers, conn_for) -> None:
+    srv = servers()
+    iid = conn_for(srv.port)
+    en = {"X-Orchestrator-Lang": "en"}
+    r = client.post(f"/api/integrations/{iid}/egress/test", headers=en).json()
+    assert r["error"].startswith("Connection “GitLab QA”: the server presents a certificate that is not trusted (")
+    e = client.post(f"/api/integrations/{iid}/tls/trust", json={"sha256": "AB" * 32}, headers=en)
+    assert e.json()["detail"] == "Trusting a certificate is only possible from a browser paired with the panel"
+
+
+def test_api_error_explains_how_to_trust_the_certificate(client, servers, conn_for) -> None:
+    """La llamada a la API con un certificado no aceptado nombra las dos salidas: el sistema o esta conexión."""
+    from app.modules.integrations import service
+
+    srv = servers()
+    iid = conn_for(srv.port)
+    with pytest.raises(urllib.error.URLError) as e:
+        _get(iid, srv.port)
+    reason = service.net_reason(e.value, "localhost")
+    assert "instala su certificado raíz en el sistema o confía en él en esta conexión" in reason

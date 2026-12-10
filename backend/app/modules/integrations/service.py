@@ -2,6 +2,8 @@
 
 Los tokens y credenciales se guardan con services.secrets (llavero del sistema) y nunca se devuelven.
 """
+import base64
+import binascii
 import http.client
 import json
 import socket
@@ -25,6 +27,7 @@ from app.modules.integrations import egress
 from app.modules.integrations import egress_gateway as gw
 from app.modules.integrations import net_interfaces as ni
 from app.modules.integrations import providers as pv
+from app.modules.integrations import tls_trust
 from app.core import secrets
 from app.shared.errors_i18n import localize
 
@@ -105,6 +108,7 @@ def _public_git(conn: dict, used: dict | None = None) -> dict:
             "capabilities": list(cat.get("capabilities", ["git"])),
             "options": opts,
             "egress": gc.egress_public(conn["id"]), "egress_label": egress.route_label(conn["id"]),
+            "tls_trusted": tls_trust.trusted_public(conn["id"]),
             "keys": [{"field": "token", "key": conn["token_key"], "where": where,
                       "entry": f"{secrets.SERVICE} › {conn['token_key']}" if where == "keyring" else None}],
             "projects": (used or {}).get(conn["id"], [])}
@@ -317,8 +321,9 @@ def net_reason(err: BaseException, host: str = "") -> str:
     e = err.reason if isinstance(err, urllib.error.URLError) and isinstance(err.reason, BaseException) else err
     text = str(e)
     if isinstance(e, ssl.SSLCertVerificationError):
-        return ("su certificado no es válido ({}). Si la ruta pasa por un proxy que inspecciona HTTPS, falta su "
-                "certificado raíz en el sistema").format(e.verify_message or e.reason or "?")
+        return ("su certificado no es válido ({}). Si la ruta pasa por un proxy que inspecciona HTTPS, instala su "
+                "certificado raíz en el sistema o confía en él en esta conexión (Probar ruta)"
+                ).format(e.verify_message or e.reason or "?")
     if isinstance(e, (TimeoutError, socket.timeout)) or "timed out" in text:
         if "handshake" in text:
             return (f"la conexión se abrió, pero el servidor no completó el saludo TLS en {HTTP_TIMEOUT} s (suele "
@@ -401,7 +406,6 @@ def test_egress(iid: str, request: Request):
     t0 = time.monotonic()
     try:
         sock, info = gw.dial_info(iid, host, port)
-        sock.close()
     except (ni.EgressError, OSError) as e:
         code = e.code if isinstance(e, ni.EgressError) else "connect"
         err = egress.EgressRouteError(iid, code, getattr(e, "detail", ""))
@@ -413,12 +417,123 @@ def test_egress(iid: str, request: Request):
                interface_label=info.get("label", ""))
     if route["mode"] == "proxy":
         out["proxy_auth"] = route["proxy"]["auth"]
+    if u.scheme != "https":
+        sock.close()
+    else:  # S2S-128: el saludo TLS, sobre la misma conexión, con los certificados del sistema y el de confianza
+        status, reason = tls_trust.check(iid, host, port, sock=sock)
+        out["tls"] = _tls_report(iid, host, port, status, reason)
+        if status == "untrusted":  # la API fallaría igual: se muestra el certificado para decidir si confiar
+            msg = f"Conexión «{conn['name']}»: el servidor presenta un certificado que no es de confianza ({reason})"
+            _last_test[iid] = {"ok": False, "detail": msg, "at": out["at"]}
+            publish("integration.tested", {"id": iid, "ok": False})
+            return {**out, "ok": False, "stage": "tls", "code": "tls-untrusted",
+                    "error": localize(msg, request.headers)}
     if not gc.configured(conn):
         return {**out, "ok": True, "stage": "route", "api": None}
     ok, detail = _test(iid)
     _last_test[iid] = {"ok": ok, "detail": detail, "at": out["at"]}
     publish("integration.tested", {"id": iid, "ok": ok})
     return {**out, "ok": ok, "stage": "api", "api": {"ok": ok, "detail": localize(detail, request.headers)}}
+
+
+# ── S2S-128: certificado de confianza de una conexión ─────────────────────────────────────────────────────────
+
+class TlsTrustIn(BaseModel):
+    sha256: str = Field(min_length=32, max_length=200)  # huella que el usuario vio: se confía solo si sigue siendo esa
+
+
+class TlsImportIn(BaseModel):
+    data: str = Field(min_length=1, max_length=400_000)  # archivo .pem/.crt/.cer: texto PEM o DER en base64
+
+
+def _tls_report(iid: str, host: str, port: int, status: str, reason: str) -> dict:
+    """Estado TLS de «Probar ruta»: si se acepta el certificado, en cuál se confía y, si no se acepta, la cadena que
+    presenta el servidor y el certificado que se propone (sin PEM: solo lo que el usuario revisa)."""
+    out: dict = {"ok": status == "ok", "status": status, "reason": reason, "trusted": tls_trust.trusted_public(iid)}
+    if status == "untrusted":
+        try:
+            chain = tls_trust.peer_chain(iid, host, port)
+        except (ni.EgressError, OSError, ssl.SSLError):
+            chain = []
+        out["chain"] = [tls_trust.cert_info(d) for d in chain]
+        top = tls_trust.proposed(chain)
+        out["proposed"] = tls_trust.cert_info(top) if top else None
+    return out
+
+
+def _only_paired_panel(request: Request) -> None:
+    """Confiar en un certificado cambia a quién se envía el token: solo desde un navegador emparejado (un agente tiene
+    el token Bearer, pero no la cookie HttpOnly del panel)."""
+    from app.core import panel_session
+    if not panel_session.valid(request.cookies.get(panel_session.COOKIE)):
+        raise HTTPException(403, "Confiar en un certificado solo se puede desde un navegador emparejado con el panel")
+
+
+def _https_target(iid: str) -> tuple[dict, str, int]:
+    conn = gc.get(iid)
+    if conn is None:
+        raise HTTPException(404, f"No existe la conexión «{iid}»: créala en Ajustes › Integraciones")
+    u = urllib.parse.urlsplit(conn["url"])
+    if u.scheme != "https":
+        raise HTTPException(400, "La conexión no usa HTTPS")
+    return conn, u.hostname or conn["host"], u.port or 443
+
+
+def trust_tls(iid: str, body: TlsTrustIn, request: Request):
+    """Confía en el certificado que el servidor presenta AHORA por la ruta de la conexión, si su huella es la que vio
+    el usuario. Se comprueba después: si no basta (p. ej. el certificado es para otro nombre), se deshace."""
+    _only_paired_panel(request)
+    conn, host, port = _https_target(iid)
+    try:
+        chain = tls_trust.peer_chain(iid, host, port)
+    except (ni.EgressError, OSError, ssl.SSLError) as e:
+        raise HTTPException(502, f"No se pudo leer el certificado de {conn['name']}: {getattr(e, 'detail', '') or e}")
+    der = next((d for d in chain if tls_trust.same_fingerprint(tls_trust.fingerprint(d), body.sha256)), None)
+    if der is None:
+        raise HTTPException(409, "El servidor presenta ahora otro certificado: vuelve a probar la ruta y revísalo")
+    before = tls_trust.trusted(iid)
+    tls_trust.save(iid, der)
+    status, reason = tls_trust.check(iid, host, port)
+    if status != "ok":
+        if before:
+            tls_trust.save(iid, tls_trust.parse_certificates(before["pem"])[0])
+        else:
+            tls_trust.forget(iid)
+        raise HTTPException(400, f"Confiar en ese certificado no basta: {reason}")
+    _last_test.pop(iid, None)
+    return {"trusted": tls_trust.trusted_public(iid), "tls": {"ok": True, "status": "ok", "reason": ""}}
+
+
+def import_tls(iid: str, body: TlsImportIn, request: Request):
+    """Confía en un certificado de un archivo (el raíz del proxy que da el equipo de TI). Se guarda aunque el servidor
+    no responda ahora; el resultado dice si ya se acepta su certificado."""
+    _only_paired_panel(request)
+    conn, host, port = _https_target(iid)
+    raw = body.data.strip()
+    if "-----BEGIN" in raw:
+        data = raw.encode("ascii", errors="ignore")
+    else:
+        try:
+            data = base64.b64decode(raw, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "El archivo no contiene ningún certificado (PEM o DER)")
+    ders = tls_trust.parse_certificates(data)
+    if not ders:
+        raise HTTPException(400, "El archivo no contiene ningún certificado (PEM o DER)")
+    roots = [d for d in ders if tls_trust.cert_info(d)["self_signed"]]
+    tls_trust.save(iid, roots[0] if roots else ders[0])
+    status, reason = tls_trust.check(iid, host, port)
+    _last_test.pop(iid, None)
+    return {"trusted": tls_trust.trusted_public(iid), "tls": {"ok": status == "ok", "status": status, "reason": reason}}
+
+
+def untrust_tls(iid: str, request: Request):
+    _only_paired_panel(request)
+    if gc.get(iid) is None:
+        raise HTTPException(404, f"No existe la conexión «{iid}»: créala en Ajustes › Integraciones")
+    tls_trust.forget(iid)
+    _last_test.pop(iid, None)
+    return {"trusted": None}
 
 
 def list_provider_items(iid: str, query: str = "", limit: int = 20):

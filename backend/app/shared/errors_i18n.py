@@ -11,6 +11,12 @@ from ..core import settings
 
 EXACT = {
     "el servidor o el proxy cortaron la conexión": "the server or the proxy closed the connection",
+    "Confiar en un certificado solo se puede desde un navegador emparejado con el panel":
+        "Trusting a certificate is only possible from a browser paired with the panel",
+    "La conexión no usa HTTPS": "The connection does not use HTTPS",
+    "El servidor presenta ahora otro certificado: vuelve a probar la ruta y revísalo":
+        "The server now presents a different certificate: test the route again and review it",
+    "El archivo no contiene ningún certificado (PEM o DER)": "The file does not contain any certificate (PEM or DER)",
     "rechazó la conexión": "refused the connection",
     "no se encuentra el nombre del servidor": "cannot resolve the server name",
     "Emisión de sesiones desactivada: Enterprise está en vista previa sin validación OIDC del proveedor de identidad (ORCH_ENTERPRISE_PREVIEW=1 solo para pruebas)":
@@ -380,10 +386,15 @@ TEMPLATES = [
      "Could not connect to {0}. Check the address or your connection."),
     ("Conexión «{}», salida por {}: {}", "Connection “{0}”, route {1}: {2}"),
     # Motivo concreto de un fallo de red al llamar a la API (net_reason)
-    ("su certificado no es válido ({}). Si la ruta pasa por un proxy que inspecciona HTTPS, falta su certificado "
-     "raíz en el sistema",
-     "its certificate is not valid ({0}). If the route goes through a proxy that inspects HTTPS, its root "
-     "certificate is missing on the system"),
+    ("su certificado no es válido ({}). Si la ruta pasa por un proxy que inspecciona HTTPS, instala su certificado "
+     "raíz en el sistema o confía en él en esta conexión (Probar ruta)",
+     "its certificate is not valid ({0}). If the route goes through a proxy that inspects HTTPS, install its root "
+     "certificate on the system or trust it in this connection (Test route)"),
+    # S2S-128: certificado de confianza por conexión
+    ("Conexión «{}»: el servidor presenta un certificado que no es de confianza ({})",
+     "Connection “{0}”: the server presents a certificate that is not trusted ({1})"),
+    ("No se pudo leer el certificado de {}: {}", "Could not read the certificate of {0}: {1}"),
+    ("Confiar en ese certificado no basta: {}", "Trusting that certificate is not enough: {0}"),
     ("la conexión se abrió, pero el servidor no completó el saludo TLS en {} s (suele ser la red de destino: VPN o "
      "cortafuegos)",
      "the connection opened, but the server did not complete the TLS handshake within {0} s (usually the "

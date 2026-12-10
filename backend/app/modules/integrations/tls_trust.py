@@ -14,6 +14,7 @@ import binascii
 import hashlib
 import os
 import re
+import socket
 import ssl
 import subprocess
 import sys
@@ -231,19 +232,28 @@ def proposed(chain: list[bytes]) -> bytes | None:
     return chain[-1] if chain else None
 
 
-def check(conn_id: str, host: str, port: int) -> str:
-    """Saludo TLS verificado por la ruta de la conexión con su contexto. Vacío si pasa; si no, el motivo."""
+def check(conn_id: str, host: str, port: int, sock: socket.socket | None = None) -> tuple[str, str]:
+    """Saludo TLS verificado por la ruta de la conexión con su contexto: ("ok", ""), ("untrusted", motivo) si el
+    certificado no se acepta, o ("error", motivo) si falla otra cosa (red, saludo incompleto…). Con `sock`, sobre esa
+    conexión ya abierta por la ruta (y la cierra)."""
     from app.modules.integrations import egress_gateway as gw
+    from app.modules.integrations import net_interfaces as ni
 
-    sock, _info = gw.dial_info(conn_id, host, port)
+    if sock is None:
+        try:
+            sock, _info = gw.dial_info(conn_id, host, port)
+        except (ni.EgressError, OSError) as e:
+            return "error", str(getattr(e, "detail", "") or e)
     sock.settimeout(TLS_TIMEOUT)
     try:
         with context_for(conn_id).wrap_socket(sock, server_hostname=host):
-            return ""
+            return "ok", ""
     except ssl.SSLCertVerificationError as e:
-        return str(e.verify_message or e.reason or e)
+        return "untrusted", str(e.verify_message or e.reason or e)
     except (ssl.SSLError, OSError) as e:
-        return str(e)
+        return "error", str(e)
+    finally:
+        sock.close()
 
 
 # ── git ──────────────────────────────────────────────────────────────────────────────────────────────────────────
