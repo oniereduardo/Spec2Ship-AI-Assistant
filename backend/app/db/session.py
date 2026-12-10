@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from collections.abc import Generator, Mapping, Sequence
@@ -14,8 +15,11 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..core import config as _config
+from ..shared.jsonfile import read_json
 from .helpers import now
 from .models import Base
+
+_log = logging.getLogger(__name__)
 
 # Referencias actualizables (también usadas por tests vía monkeypatch)
 DB_PATH: Path = _config.DB_PATH
@@ -237,7 +241,14 @@ def seed_projects(url: str | None = None) -> None:
     """Registra en la BD los proyectos descritos en projects/<slug>/project.json."""
     with get_conn(url) as conn:
         for meta_file in sorted(PROJECTS_DIR.glob("*/project.json")):
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            try:
+                meta = read_json(meta_file)  # S2S-133: repara los guardados en cp1252
+                if not isinstance(meta, dict) or not meta.get("id") or not meta.get("path"):
+                    raise ValueError("faltan «id» o «path»")
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                # Un project.json ilegible no impide arrancar: el proyecto no se registra y queda el motivo en el log
+                _log.warning("Se omite %s: %s", meta_file, e)
+                continue
             exists = conn.execute(
                 "SELECT 1 FROM projects WHERE id=? OR path=?",
                 (meta["id"], meta["path"]),

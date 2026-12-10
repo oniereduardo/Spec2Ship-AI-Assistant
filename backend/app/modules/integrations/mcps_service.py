@@ -19,6 +19,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app.shared.jsonfile import read_json
 from app.core.config import ADAPTERS_DIR, MCP_CLIENT_CONFIGS, MCPS_REGISTRY, ORCH_ROOT, PROJECTS_DIR
 from .repository import session, now, row
 from app.core.events import publish
@@ -97,10 +98,15 @@ def _discover_client_servers() -> list[dict]:
                               "command": cfg.get("command"), "args": cfg.get("args", []), "url": url,
                               "config": redact({k: v for k, v in cfg.items() if not k.startswith("$")})})
     for pf in PROJECTS_DIR.glob("*/project.json"):
-        meta = json.loads(pf.read_text())
-        mcp_json = Path(meta["path"]) / ".mcp.json"
-        if mcp_json.exists():
-            for name, cfg in (json.loads(mcp_json.read_text()).get("mcpServers") or {}).items():
+        try:
+            meta = read_json(pf)  # S2S-133: repara los guardados en cp1252
+            mcp_json = Path(meta["path"]) / ".mcp.json"
+            servers = (json.loads(mcp_json.read_text(encoding="utf-8-sig")).get("mcpServers") or {}) \
+                if mcp_json.exists() else {}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue  # un proyecto con metadatos o .mcp.json ilegibles no rompe el listado
+        if servers:
+            for name, cfg in servers.items():
                 found.append({"client": f"project:{meta['id']}", "name": name, "config_file": str(mcp_json),
                               "type": "stdio" if cfg.get("command") else "http", "command": cfg.get("command"),
                               "args": cfg.get("args", []), "url": cfg.get("url"), "config": redact(cfg)})

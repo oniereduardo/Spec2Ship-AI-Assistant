@@ -50,7 +50,7 @@ def _stack(d: Path) -> str:
         return " · ".join(["Flutter", *extras[:2]])
     if (d / "package.json").exists():
         try:
-            deps = json.loads((d / "package.json").read_text()).get("dependencies", {})
+            deps = json.loads((d / "package.json").read_text(encoding="utf-8", errors="replace")).get("dependencies", {})
         except json.JSONDecodeError:
             deps = {}
         for k, label in [("@nestjs/core", "NestJS"), ("next", "Next.js"), ("react", "React"), ("vue", "Vue"), ("express", "Express")]:
@@ -176,7 +176,8 @@ def register(body: RegisterIn):
             d = PROJECTS_DIR / pid
             (d / "context").mkdir(parents=True, exist_ok=True)
             (d / "project.json").write_text(json.dumps({"id": pid, "name": item.name, "path": path, "description": "",
-                                                        "stack": item.stack, "color": color, "analyzer": analyzer}, indent=2, ensure_ascii=False))
+                                                        "stack": item.stack, "color": color, "analyzer": analyzer}, indent=2, ensure_ascii=False),
+                                                encoding="utf-8")
             ids.add(pid)
             paths.add(path)
             created.append({"id": pid, "name": item.name, "color": color})
