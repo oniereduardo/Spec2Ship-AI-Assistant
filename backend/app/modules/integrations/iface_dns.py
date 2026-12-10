@@ -28,12 +28,14 @@ import time
 from typing import Any, Callable
 
 DNS_PORT = 53
-DNS_TIMEOUT = 2.5          # por servidor y consulta
-CACHE_SECONDS = 30.0       # servidores DNS de una interfaz (cambian al cambiar de red)
+DNS_TIMEOUT = 5.0          # por servidor y consulta, repartido en tres envíos UDP (20 %, 30 % y 50 %)
+RETRY_SHARES = (0.2, 0.3, 0.5)   # un DNS de oficina pierde a veces una consulta UDP: se repite, como el sistema
+CACHE_SECONDS = 30.0       # servidores DNS de una interfaz (cambian al cambiar de red) y respuestas buenas
 QTYPE = {socket.AF_INET: 1, socket.AF_INET6: 28}
 ENETUNREACH = {51, 101, 10051}   # macOS, Linux, Windows
 
 _cache: dict[str, tuple[float, tuple[list[str], list[str]]]] = {}
+_answers: dict[tuple, tuple[float, list[tuple[int, str]]]] = {}
 
 
 class DnsError(Exception):
@@ -201,17 +203,25 @@ def _ask(server: str, name: str, qtype: int, bind: Callable[[socket.socket, int,
     s = socket.socket(fam, socket.SOCK_DGRAM)
     try:
         bind(s, fam, server)
-        s.settimeout(DNS_TIMEOUT)
-        s.sendto(query, (server, DNS_PORT))
-        deadline = time.monotonic() + DNS_TIMEOUT
-        while True:
-            data, _ = s.recvfrom(4096)
-            try:
-                rcode, truncated, ips = parse_response(data, tid, qtype)
+        reply = None
+        for share in RETRY_SHARES:           # mismo id en cada reenvío: vale la respuesta a cualquiera de ellos
+            s.sendto(query, (server, DNS_PORT))
+            deadline = time.monotonic() + DNS_TIMEOUT * share
+            while reply is None and (left := deadline - time.monotonic()) > 0:
+                s.settimeout(left)
+                try:
+                    data, _ = s.recvfrom(4096)
+                except socket.timeout:
+                    break
+                try:
+                    reply = parse_response(data, tid, qtype)
+                except (_BadReply, struct.error, IndexError):
+                    continue                     # otra respuesta (o rota): seguir esperando la nuestra
+            if reply is not None:
                 break
-            except (_BadReply, struct.error, IndexError):
-                if time.monotonic() > deadline:
-                    raise socket.timeout() from None
+        if reply is None:
+            raise socket.timeout()
+        rcode, truncated, ips = reply
     finally:
         s.close()
     if truncated:
@@ -251,6 +261,10 @@ def resolve(host: str, iface: str, families: list[int], bind: Callable[[socket.s
         servers, search = dns_servers(iface)
     if not servers:
         return None
+    key = (iface, tuple(servers), host.lower(), tuple(families))
+    hit = _answers.get(key)
+    if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+        return list(hit[1])
     names = [host] if "." in host.rstrip(".") else [f"{host}.{d}" for d in (search or [])] + [host]
     unreachable = timeouts = 0
     not_found = False
@@ -277,6 +291,7 @@ def resolve(host: str, iface: str, families: list[int], bind: Callable[[socket.s
                     break
                 timeouts += 1       # SERVFAIL/REFUSED: probar el siguiente servidor de la red
         if found:
+            _answers[key] = (time.monotonic(), found)
             return found
     who = "/".join(servers)
     if not_found or (not unreachable and not timeouts):
@@ -288,3 +303,4 @@ def resolve(host: str, iface: str, families: list[int], bind: Callable[[socket.s
 
 def _reset_for_tests() -> None:
     _cache.clear()
+    _answers.clear()

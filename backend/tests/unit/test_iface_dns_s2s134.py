@@ -97,8 +97,8 @@ def _answer(query: bytes, zone: dict[str, object], tc: bool = False) -> bytes:
 
 
 class FakeDns:
-    def __init__(self, zone: dict[str, object], truncate: bool = False, silent: bool = False) -> None:
-        self.zone, self.truncate, self.silent = zone, truncate, silent
+    def __init__(self, zone: dict[str, object], truncate: bool = False, silent: bool = False, drop: int = 0) -> None:
+        self.zone, self.truncate, self.silent, self.drop = zone, truncate, silent, drop
         self.queries: list[str] = []
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.bind(("127.0.0.1", 0))
@@ -117,6 +117,9 @@ class FakeDns:
             except OSError:
                 return
             self.queries.append("udp:" + _name(q, 12)[0])
+            if self.drop:                                      # pierde consultas UDP, como el DNS de la oficina
+                self.drop -= 1
+                continue
             if not self.silent:
                 self.udp.sendto(_answer(q, self.zone, tc=self.truncate), addr)
 
@@ -147,7 +150,7 @@ def dns(monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(iface_dns, "DNS_PORT", d.port)
         servers.append(d)
         return d
-    monkeypatch.setattr(iface_dns, "DNS_TIMEOUT", 0.5)
+    monkeypatch.setattr(iface_dns, "DNS_TIMEOUT", 1.0)
     iface_dns._reset_for_tests()
     yield make
     for d in servers:
@@ -186,6 +189,18 @@ def test_cname_truncation_search_domain_and_literals(dns) -> None:
     d.queries.clear()
     assert iface_dns.resolve("big.cu", "en0", V4, _bind, servers=["127.0.0.1"]) == [(socket.AF_INET, "10.0.0.7")]
     assert d.queries == ["udp:big.cu", "tcp:big.cu"]
+
+
+def test_lost_udp_queries_are_retried_and_good_answers_cached(dns) -> None:
+    """Prueba real: el DNS de la Wi-Fi (10.10.1.2) pierde 1 de cada 8 consultas; el sistema reintenta y nosotros también.
+    La API, justo después de «Probar ruta», usa la misma respuesta."""
+    d = dns({"gitlab.xutil.cu": "10.50.0.204"}, drop=2)
+    assert iface_dns.resolve("gitlab.xutil.cu", "en0", V4, _bind, servers=["127.0.0.1"]) == \
+        [(socket.AF_INET, "10.50.0.204")]
+    assert d.queries == ["udp:gitlab.xutil.cu"] * 3
+    assert iface_dns.resolve("GitLab.xutil.cu", "en0", V4, _bind, servers=["127.0.0.1"]) == \
+        [(socket.AF_INET, "10.50.0.204")]
+    assert len(d.queries) == 3                                 # de la caché, sin preguntar otra vez
 
 
 def test_unknown_name_never_falls_back_to_another_dns(dns, monkeypatch: pytest.MonkeyPatch) -> None:
