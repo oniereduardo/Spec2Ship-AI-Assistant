@@ -238,6 +238,24 @@ $script:OrchDbError = ''
 # S2S-117: con el backend parado, el backend decide la base (python -m app.db.migration auto): crea «spec2ship» si
 # falta y copia los datos de SQLite cuando PostgreSQL está vacío. Devuelve su JSON o $null si no se pudo ejecutar
 # (entonces se usa la detección con psql de Resolve-OrchDatabaseUrl).
+# S2S-132: guarda «pg_port» en config.json con el propio backend (conserva el resto de claves y los permisos del archivo)
+function Save-OrchConfigPgPort([int]$Port) {
+  $py = Join-Path $Backend $(if (Test-IsWindowsPlatform) { '.venv\Scripts\python.exe' } else { '.venv/bin/python' })
+  if (-not (Test-Path $py)) { return $false }
+  $prevPref = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  Push-Location $Backend
+  try {
+    $global:LASTEXITCODE = 0
+    & $py -c "import sys; from app.core import settings; settings.update({'pg_port': int(sys.argv[1])})" $Port 2>$null | Out-Null
+    return ($LASTEXITCODE -eq 0)
+  } catch {
+    return $false
+  } finally {
+    Pop-Location
+    $ErrorActionPreference = $prevPref
+  }
+}
+
 function Invoke-OrchDatabaseAuto {
   if ($env:ORCH_USE_SQLITE -or $env:ORCH_DATABASE_URL) { return $null }
   $py = Join-Path $Backend $(if (Test-IsWindowsPlatform) { '.venv\Scripts\python.exe' } else { '.venv/bin/python' })
@@ -273,7 +291,7 @@ function Resolve-OrchDatabaseUrl {
   if (-not $env:PGCONNECT_TIMEOUT) { $env:PGCONNECT_TIMEOUT = '3' }
   try {
     $global:LASTEXITCODE = 0
-    $pgPort = if ($env:ORCH_PG_PORT) { $env:ORCH_PG_PORT } else { '5432' }
+    $pgPort = $script:OrchPgPort  # S2S-132: ORCH_PG_PORT, config.json o 5432 (antes ignoraba config.json)
     & $pgReady -h localhost -p $pgPort -q 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { $script:OrchDbReason = 'no-server'; return $null }
     $global:LASTEXITCODE = 0
@@ -302,7 +320,7 @@ function Resolve-OrchDatabaseUrl {
 function Get-OrchSqliteFallbackMessage {
   $pgUser = if ($env:PGUSER) { $env:PGUSER } else { $env:USERNAME }
   $why = switch ($script:OrchDbReason) {
-    'no-server' { "PostgreSQL está instalado pero no responde en localhost:$(if ($env:ORCH_PG_PORT) { $env:ORCH_PG_PORT } else { '5432' }) (¿servicio parado?)" }
+    'no-server' { "PostgreSQL está instalado pero no responde en localhost:$($script:OrchPgPort) (¿servicio parado?)" }
     'auth'      { "PostgreSQL rechazó la contraseña del usuario «$pgUser» o no hay ninguna guardada" }
     'role'      { "PostgreSQL no tiene el usuario «$pgUser» (define PGUSER=postgres)" }
     'no-db'     { 'falta la base spec2ship en PostgreSQL' }
@@ -461,6 +479,15 @@ if ($pgBin -and (($env:PATH -split [IO.Path]::PathSeparator) -notcontains $pgBin
   $env:PATH = $pgBin + [IO.Path]::PathSeparator + $env:PATH
 }
 $backendUp = [bool](Test-OrchHealth)
+# S2S-132: sin «pg_port» guardado (p. ej. se instaló con el PostgreSQL 16 parado o desactivado), se toma el del
+# PostgreSQL 16+ que está en marcha y se guarda en config.json, donde lo lee el backend. Una ORCH_PG_PORT del usuario manda.
+if (-not $backendUp -and (Test-IsWindowsPlatform) -and $env:ORCH_PG_PORT -notmatch '^\d+$' -and -not (Get-OrchConfigPgPort)) {
+  $runningPg = Find-OrchRunningPgPort -Prefer $script:OrchPgPort
+  if ($runningPg -and $runningPg -ne $script:OrchPgPort -and (Save-OrchConfigPgPort $runningPg)) {
+    $script:OrchPgPort = $runningPg
+    Write-Host "• PostgreSQL de Spec2Ship: puerto $runningPg (guardado en config.json)"
+  }
+}
 $auto = if ($backendUp) { $null } else { Invoke-OrchDatabaseAuto }
 if ($auto) {
   # S2S-117: decisión de app.db.migration auto (crea la base y copia los datos de SQLite si hace falta)

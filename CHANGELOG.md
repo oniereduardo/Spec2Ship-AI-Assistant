@@ -26,6 +26,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
   - La contraseña nunca va en la línea de comandos de ningún proceso.
 
 ### Corregido
+- **Puerto de PostgreSQL en Windows (`S2S-132`):** `start.ps1` y `stop.ps1` ya no dejan `ORCH_PG_PORT` fijada en la consola, que mandaba sobre `config.json` aunque este cambiara (Spec2Ship buscaba PostgreSQL en el 5432 estando en el 5433). Si se instaló con el PostgreSQL 16 parado, al arrancar se detecta el puerto del PostgreSQL 16 o posterior en marcha y se guarda. La comprobación de respaldo de `start.ps1` y su mensaje usan el puerto de `config.json`.
 - **Selector de proyecto con la barra lateral contraída (`S2S-131`):** ya no expande la barra; la lista de proyectos se abre como menú flotante a su derecha y se cierra al elegir, al pulsar fuera o con Escape.
 - **Tirador de la barra lateral (`S2S-130`):** al contraer o expandir el menú, el botón del borde se desplaza a la vez que la barra; antes saltaba de golpe a su sitio porque otra regla de estilos le quitaba la animación. Con la ventana a 820 px o menos, donde no hay tirador, vuelve a estar el botón «Contraer menú» en el pie.
 - **Emparejar el navegador en Windows (`S2S-129`):** la ventana con el código no aparecía, porque PowerShell fallaba en silencio, y el panel pedía un código que nunca llegó. Ahora la abre el propio Spec2Ship, encima del navegador y con los acentos bien, y si Windows no puede mostrarla el panel lo dice. Sin emparejar, la tarjeta de la base de datos no dejaba poner la contraseña.

@@ -134,7 +134,7 @@ def test_env_sh_exports_the_saved_port(tmp_path: Path) -> None:
 
 def test_start_ps1_and_env_ps1_use_the_saved_port() -> None:
     env_ps1 = (APP / "bin" / "_env.ps1").read_text(encoding="utf-8-sig")
-    assert ").pg_port" in env_ps1 and "$env:ORCH_PG_PORT = '5432'" in env_ps1
+    assert ").pg_port" in env_ps1 and "return 5432" in env_ps1  # S2S-132: en $OrchPgPort, sin exportarlo
     start = (APP / "start.ps1").read_text(encoding="utf-8-sig")
     assert "& $pgReady -h localhost -p $pgPort -q" in start
     assert '"postgresql+psycopg://localhost:$pgPort/spec2ship"' in start
