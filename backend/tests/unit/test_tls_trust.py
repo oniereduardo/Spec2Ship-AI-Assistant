@@ -439,8 +439,21 @@ def git_https(tmp_path: Path, pki):
         def log_message(self, *a) -> None:  # noqa: D401
             pass
 
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(srv_root)))
-    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    class TlsHttpServer(http.server.ThreadingHTTPServer):
+        """El saludo TLS en el hilo de cada conexión y con tiempo límite. Con el socket de escucha envuelto, el saludo
+        iba dentro de accept(), en el único hilo que acepta: un cliente que no lo terminaba (git en Windows, CI)
+        dejaba a los siguientes esperando hasta el timeout de 60 s de ls-remote."""
+        daemon_threads = True
+
+        def finish_request(self, request, client_address) -> None:
+            request.settimeout(10)
+            try:
+                tls = ctx.wrap_socket(request, server_side=True)
+            except OSError:
+                return
+            super().finish_request(tls, client_address)
+
+    httpd = TlsHttpServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(srv_root)))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield git, f"https://localhost:{httpd.server_address[1]}/repo.git"
     httpd.shutdown()
